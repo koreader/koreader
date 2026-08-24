@@ -190,7 +190,13 @@ end
 function KOSync:onReaderReady()
     if self.settings.auto_sync then
         UIManager:nextTick(function()
-            self:getProgress(true, false)
+            if NetworkMgr:isOnline() then
+                self:drainQueue(function()
+                    self:getProgress(true, false)
+                end)
+            else
+                self:getProgress(true, false)
+            end
         end)
     end
     -- NOTE: Keep in mind that, on Android, turning on WiFi requires a focus switch, which will trip a Suspend/Resume pair.
