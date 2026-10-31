@@ -417,6 +417,71 @@ describe("KOSyncQueue module", function()
         end)
     end)
 
+    describe("on progress push", function()
+        local sync, pending
+
+        local function queued()
+            local entries = {}
+            for _, entry in ipairs(KOSyncQueue:load()) do
+                table.insert(entries, { entry.document, entry.progress })
+            end
+            return entries
+        end
+
+        before_each(function()
+            local KOSync = dofile("plugins/kosync.koplugin/main.lua")
+            pending = nil
+            client_stub = stub(require("KOSyncClient"), "new", function()
+                return {
+                    update_progress = function(_, _, _, _, _, _, _, _, _, callback)
+                        pending = callback
+                    end,
+                }
+            end)
+            sync = setmetatable({
+                settings = { username = "user", userkey = "key" },
+                path = "plugins/kosync.koplugin",
+                push_timestamp = -math.huge,
+                view = { document = { file = "a.epub" } },
+                getDocumentDigest = function() return "a" end,
+                getMetadata = function() end,
+                getLastProgress = function() return "2" end,
+                getLastPercent = function() return 0.5 end,
+            }, { __index = KOSync })
+            local yesterday = os.time() - 86400
+            os.time = function() return yesterday end -- luacheck: ignore
+            KOSyncQueue:push({ document = "a", progress = "1" })
+            os.time = orig_time -- luacheck: ignore
+            KOSyncQueue:push({ document = "b", progress = "1" })
+        end)
+
+        it("should drop queued progress of the document before the push", function()
+            sync:updateProgress()
+            assert.are.same({ { "b", "1" } }, queued())
+            pending(true, 200)
+            assert.are.same({ { "b", "1" } }, queued())
+        end)
+
+        it("should queue only the current progress after a failed push", function()
+            sync:updateProgress()
+            pending(false, 503)
+            assert.are.same({ { "b", "1" }, { "a", "2" } }, queued())
+        end)
+    end)
+
+    it("should remove all queued progress for a document", function()
+        local yesterday = os.time() - 86400
+        os.time = function() return yesterday end -- luacheck: ignore
+        KOSyncQueue:push({ document = "a", progress = "1" })
+        os.time = orig_time -- luacheck: ignore
+        KOSyncQueue:push({ document = "a", progress = "2" })
+        KOSyncQueue:push({ document = "b", progress = "3" })
+        KOSyncQueue:remove("a")
+        local queue = KOSyncQueue:load()
+        assert.are.equal(1, #queue)
+        assert.are.equal("b", queue[1].document)
+    end)
+
     it("should clear the queue", function()
         KOSyncQueue:push({ document = "a", progress = "1", percentage = 0.1, device = "D", device_id = "d1" })
         KOSyncQueue:clear()
