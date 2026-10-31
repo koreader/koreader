@@ -753,6 +753,10 @@ function KOSync:updateProgress(ensure_networking, interactive, on_suspend)
         device = chosen_device_name,
         device_id = self.device_id,
     }
+    -- Drop older queued progress so a drain can't send it after this push.
+    -- If the push fails, its own progress gets queued.
+    local KOSyncQueue = require("KOSyncQueue")
+    KOSyncQueue:remove(doc_digest)
     local ok, err = pcall(client.update_progress,
         client,
         self.settings.username,
@@ -776,7 +780,6 @@ function KOSync:updateProgress(ensure_networking, interactive, on_suspend)
             else
                 -- Queue for retry unless it's an auth failure
                 if status ~= 401 then
-                    local KOSyncQueue = require("KOSyncQueue")
                     KOSyncQueue:push(queue_item)
                 end
                 if interactive then showSyncError() end
@@ -786,7 +789,6 @@ function KOSync:updateProgress(ensure_networking, interactive, on_suspend)
         if interactive then showSyncError() end
         if err then logger.dbg("err:", err) end
         -- Network unreachable: queue for retry
-        local KOSyncQueue = require("KOSyncQueue")
         KOSyncQueue:push(queue_item)
     else
         -- This is solely for onSuspend's sake, to clear the ghosting left by the "Connected" InfoMessage
