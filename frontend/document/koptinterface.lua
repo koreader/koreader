@@ -23,6 +23,8 @@ require "ffi/posix_h"
 
 -- see KoptInterface:getPanelDetectionContext()
 local PANEL_DETECTION_PIXELS = 1000000
+-- see KoptInterface:getPanelProfile(): the pages measured, as shares of the document
+local PANEL_PROFILE_PAGES = { 0.25, 0.33, 0.47, 0.62, 0.79 }
 
 local KoptInterface = {
     ocrengine = "ocrengine",
@@ -835,15 +837,49 @@ local function panelToNative(panel, zoom)
     }
 end
 
+--[[--
+Get the profile of a document for panel detection: what is known of the book that its pages are
+from, see KOPTContext:getAllPanelsFromPage(). It is measured once, and kept in doc.panel_profile
+(ReaderPanelNav keeps it in the document settings).
+
+Its page_aspect is the usual width / height of the pages of the document: the median of that of five
+pages, at 25, 33, 47, 62 and 79% of the document, away from the covers and the end pages, the least
+typical. Only their sizes are read: no page is rendered.
+
+@param doc document object
+@treturn table the profile
+--]]
+function KoptInterface:getPanelProfile(doc)
+    if not doc.panel_profile then
+        local count, aspects = doc:getPageCount(), {}
+        for _, share in ipairs(count > 0 and PANEL_PROFILE_PAGES or {}) do
+            local pageno = math.min(count, math.max(1, math.floor(share * count + 0.5)))
+            local page_size = Document.getNativePageDimensions(doc, pageno)
+            if page_size.w > 0 and page_size.h > 0 then
+                table.insert(aspects, page_size.w / page_size.h)
+            end
+        end
+        table.sort(aspects)
+        doc.panel_profile = { page_aspect = aspects[math.ceil(#aspects / 2)] }
+    end
+    return doc.panel_profile
+end
+
+-- The profile of panel detection as a short text, for the cache keys of what depends on it
+local function panelProfileKey(profile)
+    return profile.page_aspect and string.format("%.3f", profile.page_aspect) or ""
+end
+
 function KoptInterface:getPanelFromPage(doc, pageno, ges)
     local kc, zoom = self:getPanelDetectionContext(doc, pageno)
-    local panel = kc:getPanelFromPage({ x = ges.x * zoom, y = ges.y * zoom })
+    local panel = kc:getPanelFromPage({ x = ges.x * zoom, y = ges.y * zoom }, self:getPanelProfile(doc))
     kc:free()
     return panel and panelToNative(panel, zoom)
 end
 
 --[[--
-Get the bounding boxes of all the panels detected on a page.
+Get the bounding boxes of all the panels detected on a page, given the profile of the document, see
+getPanelProfile().
 
 @param doc document object
 @param pageno page number
@@ -851,14 +887,15 @@ Get the bounding boxes of all the panels detected on a page.
 if the page has no panels to show one at a time (it is shown whole)
 --]]
 function KoptInterface:getAllPanelsFromPage(doc, pageno)
-    local hash = "allpanels|"..doc.file.."|"..pageno
+    local profile = self:getPanelProfile(doc)
+    local hash = "allpanels|"..doc.file.."|"..pageno.."|"..panelProfileKey(profile)
     local cached = DocCache:check(hash)
     if cached then
         return cached.panels
     end
 
     local kc, zoom = self:getPanelDetectionContext(doc, pageno)
-    local panels = kc:getAllPanelsFromPage()
+    local panels = kc:getAllPanelsFromPage(nil, profile)
     kc:free()
     if panels then
         for i, panel in ipairs(panels) do
