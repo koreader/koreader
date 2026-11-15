@@ -217,6 +217,26 @@ describe("Koptinterface module", function()
             doc:close()
         end)
 
+        -- a comic book archive of blank pages of the sizes given ({w, h} in pixels), in the data directory
+        local function newBlankCBZ(name, sizes)
+            local cbz = DataStorage:getDataDir() .. "/" .. name
+            local writer = Archiver.Writer:new{}
+            assert.is_true(writer:open(cbz, "zip"))
+            for i, size in ipairs(sizes) do
+                local page = Blitbuffer.new(size[1], size[2], Blitbuffer.TYPE_BB8)
+                page:fill(Blitbuffer.COLOR_WHITE)
+                local png = DataStorage:getDataDir() .. "/blank.png"
+                page:writePNG(png)
+                page:free()
+                local f = io.open(png, "rb")
+                writer:addFileFromMemory(string.format("%02d.png", i), f:read("*a"))
+                f:close()
+                os.remove(png)
+            end
+            writer:close()
+            return cbz
+        end
+
         it("should render the page at about a million pixels", function()
             local size = doc:getNativePageDimensions(1)
             assert.are.equal(1600 * scale, size.w)
@@ -241,6 +261,55 @@ describe("Koptinterface module", function()
             assert.is_nil(doc:getPanelFromPage(1, { x = 800 * scale, y = 1200 * scale }))
             -- a page without panels has none
             assert.is_nil(doc:getAllPanelsFromPage(2))
+        end)
+
+        it("should measure the profile of a document once, from the sizes of five of its pages", function()
+            -- ten pages: those at 25, 33, 47, 62 and 79% of the document are pages 3, 3, 5, 6 and 8, whose
+            -- median width / height is that of page 6; the others are wide
+            local sizes = {}
+            for i = 1, 10 do
+                sizes[i] = { 400, 200 }
+            end
+            sizes[3], sizes[5], sizes[6] = { 100, 200 }, { 150, 200 }, { 140, 200 }
+            local cbz = newBlankCBZ("profile.cbz", sizes)
+            local book = DocumentRegistry:openDocument(cbz)
+            local Document = require("document/document")
+            local measure = spy.on(Document, "getNativePageDimensions")
+            local profile = Koptinterface:getPanelProfile(book)
+            assert.is.near(0.7, profile.page_aspect, 0.001)
+            assert.are.equal(profile, book.panel_profile)
+            assert.are.equal(profile, Koptinterface:getPanelProfile(book))
+            assert.spy(measure).was.called(5)
+            measure:revert()
+            book:close()
+            os.remove(cbz)
+        end)
+
+        it("should give the profile of the document to the detection, and keep the panels of a page per profile", function()
+            -- (the profile is the third argument of the detection)
+            local PanelDetection = require("ffi/paneldetection")
+            local detect = spy.on(PanelDetection, "findPanels")
+            local wide, upright = { page_aspect = 1.5 }, { page_aspect = 0.75 }
+            doc.panel_profile = wide
+            assert.are.equal(2, #doc:getAllPanelsFromPage(1))
+            assert.spy(detect).was.called(1)
+            assert.are.equal(wide, detect.calls[1].refs[3])
+            doc:getAllPanelsFromPage(1)
+            assert.spy(detect).was.called(1)
+            -- the panels found with another profile are other panels
+            doc.panel_profile = upright
+            doc:getAllPanelsFromPage(1)
+            assert.spy(detect).was.called(2)
+            assert.are.equal(upright, detect.calls[2].refs[3])
+            doc.panel_profile = wide
+            doc:getAllPanelsFromPage(1)
+            assert.spy(detect).was.called(2)
+            -- the panel at a position, too
+            assert.is_truthy(doc:getPanelFromPage(1, { x = 800 * scale, y = 1800 * scale }))
+            assert.spy(detect).was.called(3)
+            assert.are.equal(wide, detect.calls[3].refs[3])
+            detect:revert()
+            doc.panel_profile = nil
         end)
     end)
 

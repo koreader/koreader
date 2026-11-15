@@ -16,7 +16,9 @@ page of the last panel shown.
 
 Panels are only detected for the pages shown in the viewer (or with the debug panel boxes). Pages
 that are not made of panels (text, title and illustration pages, splash pages) have none: they are
-shown whole, see KOPTContext:getAllPanelsFromPage().
+shown whole, see KOPTContext:getAllPanelsFromPage(). The profile of the book that the detection is
+given (the usual shape of its pages, see KoptInterface:getPanelProfile()) is kept in the document
+settings, so that it is measured once.
 
 @module readerpanelnav
 --]]
@@ -86,6 +88,10 @@ local function isOverlayZoom(zoom)
     return zoom == "fit" or type(zoom) == "number" and zoom > 0
 end
 
+local function isPanelProfile(profile)
+    return type(profile) == "table" and (profile.page_aspect == nil or type(profile.page_aspect) == "number")
+end
+
 --[[--
 Get how the panels of newly opened books are shown.
 
@@ -131,6 +137,12 @@ function ReaderPanelNav:onReadSettings(config)
     else
         self.show_panel_boxes = G_reader_settings:isTrue("show_panel_boxes")
     end
+    -- the profile of the book, if measured already, see KoptInterface:getPanelProfile() (given to the
+    -- document, if there is one: see onSaveSettings())
+    local profile = config:readSetting("panel_profile")
+    if self.ui.document and isPanelProfile(profile) then
+        self.ui.document.panel_profile = profile
+    end
 end
 
 -- The book only keeps the settings that differ from the defaults for newly opened books
@@ -155,6 +167,11 @@ function ReaderPanelNav:onSaveSettings()
         G_reader_settings:isTrue("highlight_current_panel"))
     saveSettingIfNotDefault(doc_settings, "show_panel_boxes", self.show_panel_boxes,
         G_reader_settings:isTrue("show_panel_boxes"))
+    -- (the settings are saved again once the reader has closed its document: the profile saved before stays)
+    local document = self.ui.document
+    if document and document.panel_profile then
+        doc_settings:saveSetting("panel_profile", document.panel_profile)
+    end
 end
 
 --[[--
