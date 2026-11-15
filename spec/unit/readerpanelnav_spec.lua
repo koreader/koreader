@@ -720,6 +720,40 @@ describe("ReaderPanelNav module", function()
             panelnav:onSaveSettings()
             assert.are.same({ panel_view_mode = "overlay", panel_overlay_zoom = 1.5 }, doc_settings.data)
         end)
+
+        it("should keep the profile of the book for panel detection in its settings", function()
+            local LuaSettings = require("luasettings")
+            local doc_settings = LuaSettings:wrap{}
+            panelnav.ui.doc_settings = doc_settings
+            -- not measured yet: nothing to keep
+            panelnav:onReadSettings(LuaSettings:wrap{})
+            assert.is_nil(panelnav.ui.document.panel_profile)
+            panelnav:onSaveSettings()
+            assert.is_nil(doc_settings.data.panel_profile)
+            -- measured: kept with the book, and given to the document when the book is opened again
+            panelnav.ui.document.panel_profile = { page_aspect = 0.7 }
+            panelnav:onSaveSettings()
+            assert.are.same({ page_aspect = 0.7 }, doc_settings.data.panel_profile)
+            panelnav.ui.document.panel_profile = nil
+            panelnav:onReadSettings(doc_settings)
+            assert.are.same({ page_aspect = 0.7 }, panelnav.ui.document.panel_profile)
+            -- (what is not a profile is not given)
+            panelnav.ui.document.panel_profile = nil
+            panelnav:onReadSettings(LuaSettings:wrap{ panel_profile = { page_aspect = "wide" } })
+            assert.is_nil(panelnav.ui.document.panel_profile)
+        end)
+
+        it("should save and read its settings without a document, keeping no profile", function()
+            -- (the reader saves its settings again once it has closed its document)
+            local LuaSettings = require("luasettings")
+            local doc_settings = LuaSettings:wrap{}
+            panelnav.ui.doc_settings = doc_settings
+            panelnav.ui.document = nil
+            panelnav:onSaveSettings()
+            assert.is_nil(doc_settings.data.panel_profile)
+            panelnav:onReadSettings(LuaSettings:wrap{ panel_profile = { page_aspect = 0.7 } })
+            assert.is_nil(panelnav.ui.document)
+        end)
     end)
 
     describe("navigation", function()
