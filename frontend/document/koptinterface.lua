@@ -878,8 +878,59 @@ function KoptInterface:getPanelFromPage(doc, pageno, ges)
 end
 
 --[[--
+Get the key that the panels of a page are cached with, see getAllPanelsFromPage(): the page, and all
+that their detection depends on, the file, how it is rendered (as for the page tiles, see
+Document:getFullPageHash()) and the profile of the document.
+
+@param doc document object
+@param pageno page number
+@treturn string
+--]]
+function KoptInterface:getPanelsHash(doc, pageno)
+    return "allpanels|"..doc.file.."|"..doc.mod_time.."|"..pageno.."|"
+        ..(doc.configurable.background_cleanup or 0).."|"..doc.render_mode..(doc.render_color and "|color" or "|bw")
+        ..(doc.reflowable_font_size and "|"..doc.reflowable_font_size or "")
+        .."|"..panelProfileKey(self:getPanelProfile(doc))
+end
+
+--[[--
+Get the panels of a page if they are known, without detecting them: if getAllPanelsFromPage() or
+cachePanels() has cached them, and the document cache still has them.
+
+@string hash the key of the panels of the page, see getPanelsHash()
+@treturn bool true if they are known
+@treturn table the panels, as getAllPanelsFromPage() gives them: nil if the page has none
+--]]
+function KoptInterface:getCachedPanels(hash)
+    local cached = DocCache:check(hash)
+    if cached then
+        return true, cached.panels or nil
+    end
+    return false
+end
+
+--[[--
+Cache the panels of a page, as getAllPanelsFromPage() does with those it detects: for panels detected
+elsewhere, in a subprocess, on a copy of the document.
+
+@string hash the key of the panels of the page when they were detected, see getPanelsHash()
+@param panels array of panel rectangles {x, y, w, h} in native page coordinates, or nil if the page has
+none (it is cached too)
+--]]
+function KoptInterface:cachePanels(hash, panels)
+    if panels then
+        -- estimation: each {x, y, w, h} table takes 160 bytes, like the bboxes above, plus its array slot
+        DocCache:insert(hash, CacheItem:new{ panels = panels, size = #panels * (160 + 8) })
+    else
+        DocCache:insert(hash, CacheItem:new{ panels = false })
+    end
+end
+
+--[[--
 Get the bounding boxes of all the panels detected on a page, given the profile of the document, see
 getPanelProfile().
+
+They are cached (a page without panels too), see getCachedPanels().
 
 @param doc document object
 @param pageno page number
@@ -887,26 +938,21 @@ getPanelProfile().
 if the page has no panels to show one at a time (it is shown whole)
 --]]
 function KoptInterface:getAllPanelsFromPage(doc, pageno)
-    local profile = self:getPanelProfile(doc)
-    local hash = "allpanels|"..doc.file.."|"..pageno.."|"..panelProfileKey(profile)
-    local cached = DocCache:check(hash)
-    if cached then
-        return cached.panels
+    local hash = self:getPanelsHash(doc, pageno)
+    local known, panels = self:getCachedPanels(hash)
+    if known then
+        return panels
     end
 
     local kc, zoom = self:getPanelDetectionContext(doc, pageno)
-    local panels = kc:getAllPanelsFromPage(nil, profile)
+    panels = kc:getAllPanelsFromPage(nil, self:getPanelProfile(doc))
     kc:free()
     if panels then
         for i, panel in ipairs(panels) do
             panels[i] = panelToNative(panel, zoom)
         end
     end
-
-    if panels then
-        -- estimation: each {x, y, w, h} table takes 160 bytes, like the bboxes above, plus its array slot
-        DocCache:insert(hash, CacheItem:new{ panels = panels, size = #panels * (160 + 8) })
-    end
+    self:cachePanels(hash, panels)
     return panels
 end
 
