@@ -14,17 +14,20 @@ Navigation starts with a long-press on a panel when panel zoom is allowed, or wi
 navigation", "Next panel" and "Previous panel" actions. It ends when the viewer is closed, on the
 page of the last panel shown.
 
-Panels are only detected for the pages shown in the viewer (or with the debug panel boxes). Pages
-that are not made of panels (text, title and illustration pages, splash pages) have none: they are
-shown whole, see KOPTContext:getAllPanelsFromPage(). The profile of the book that the detection is
-given (the usual shape of its pages, see KoptInterface:getPanelProfile()) is kept in the document
-settings, so that it is measured once.
+Panels are only detected for the pages shown in the viewer (or with the debug panel boxes), and for
+the page it turns to next. While the panels of a page are read in the viewer, those of the next page
+(of the previous one, after a page turn backwards) are detected ahead in a subprocess, so that the
+page turn does not wait for them. Pages that are not made of panels (text, title and illustration
+pages, splash pages) have none: they are shown whole, see KOPTContext:getAllPanelsFromPage(). The
+profile of the book that the detection is given (the usual shape of its pages, see
+KoptInterface:getPanelProfile()) is kept in the document settings, so that it is measured once.
 
 @module readerpanelnav
 --]]
 
 local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
+local CanvasContext = require("document/canvascontext")
 local Device = require("device")
 local Event = require("ui/event")
 local Font = require("ui/font")
@@ -35,13 +38,29 @@ local RenderText = require("ui/rendertext")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local dbg = require("dbg")
+local ffi = require("ffi")
+local ffiutil = require("ffi/util")
 local logger = require("logger")
 local optionsutil = require("ui/data/optionsutil")
+local time = require("ui/time")
 local _ = require("gettext")
 local N_ = _.ngettext
+local C = ffi.C
 local Input = Device.input
 local Screen = Device.screen
-local T = require("ffi/util").template
+local T = ffiutil.template
+
+require("ffi/posix_h")
+
+-- Detection ahead, see ReaderPanelNav:startDetectionAhead(), in seconds: how long after the first panel
+-- of a page is shown it starts, how often the subprocess is checked, the most a page turn waits for it,
+-- the most it may run
+local AHEAD_DELAY = 0.5
+local AHEAD_CHECK_INTERVAL = 0.25
+local AHEAD_WAIT_LIMIT = 8
+local AHEAD_RUN_LIMIT = 30
+-- the subprocess writes its result at once, in a message no longer than PIPE_BUF (on Linux)
+local AHEAD_MESSAGE_MAX = 4096
 
 local ReaderPanelNav = WidgetContainer:extend{
     name = "readerpanelnav",
@@ -51,6 +70,12 @@ local ReaderPanelNav = WidgetContainer:extend{
     panels_direction = nil,
     current_panel_index = 0, -- of the last panel shown, in current_page_panels: 0 if none (or the whole page)
     _panel_viewer = nil, -- the PanelViewer, while navigating
+    -- Detection ahead, see startDetectionAhead()
+    _turn_direction = 1, -- of the last page turn in the viewer: 1 forward, -1 backward
+    _ahead_page_shown = nil, -- the page shown in the viewer that it is scheduled for
+    _ahead = nil, -- the subprocess, while it runs: {pid, fd, page, from, hash, document, start, ...}
+    _ahead_ready = nil, -- the panels it has given, until their page is shown: {page, from, hash, panels}
+    _ahead_off = false, -- true once it has failed: no more for this document
 
     -- Settings
     panel_view_mode = "overlay", -- "overlay": over the page, "fullscreen": alone, see getDefaultViewMode()
@@ -78,6 +103,8 @@ local ReaderPanelNav = WidgetContainer:extend{
 function ReaderPanelNav:init()
     -- to draw the panel boxes
     self.view:registerViewModule("panel_nav", self)
+    self._ahead_start_task = function() self:startDetectionAhead() end
+    self._ahead_check_task = function() self:checkDetectionAhead(true) end
 end
 
 local function isViewMode(mode)
@@ -90,6 +117,86 @@ end
 
 local function isPanelProfile(profile)
     return type(profile) == "table" and (profile.page_aspect == nil or type(profile.page_aspect) == "number")
+end
+
+--[[
+The message giving the panels of a page (nil if it has none) from the subprocess to the reader: a line
+"panels <count>", a line "<x> <y> <w> <h>" per panel, with 17 significant digits (they read back to the
+same numbers), and a line "end". Or a line "failed <why>".
+--]]
+local function encodePanels(panels)
+    local lines = { "panels " .. (panels and #panels or 0) }
+    for i, panel in ipairs(panels or {}) do
+        lines[i + 1] = string.format("%.17g %.17g %.17g %.17g", panel.x, panel.y, panel.w, panel.h)
+    end
+    table.insert(lines, "end\n")
+    return table.concat(lines, "\n")
+end
+
+-- Read a message of the subprocess, see encodePanels(): true and the panels (nil if none), or false and why not
+local function decodePanels(message)
+    local lines = {}
+    for line in message:gmatch("([^\n]*)\n") do
+        table.insert(lines, line)
+    end
+    local why = lines[1] and lines[1]:match("^failed (.*)$")
+    if why then
+        return false, why
+    end
+    local count = lines[1] and tonumber(lines[1]:match("^panels (%d+)$"))
+    if not count or #lines ~= count + 2 or lines[#lines] ~= "end" or message:sub(-4) ~= "end\n" then
+        return false, message == "" and "no result" or "incomplete or malformed result"
+    end
+    local panels = {}
+    for i = 1, count do
+        local x, y, w, h = lines[i + 1]:match("^(%S+) (%S+) (%S+) (%S+)$")
+        x, y, w, h = tonumber(x or ""), tonumber(y or ""), tonumber(w or ""), tonumber(h or "")
+        if not (x and y and w and h) then
+            return false, "malformed result"
+        end
+        panels[i] = { x = x, y = y, w = w, h = h }
+    end
+    return true, count > 0 and panels or nil
+end
+
+--[[
+In the subprocess: detect the panels of a page of the reader's document, as the reader does, and give them
+as a message to the reader, see encodePanels().
+
+They are detected on a copy of the document, opened with its class: MuPDF reads files with fseeko() and
+fread(), and reading through the reader's document would move the offset of the file that the reader
+shares. The copy is never closed: the subprocess ends with _exit().
+--]]
+local function detectInSubprocess(document, pageno)
+    -- no finalizer of the reader's objects may run here
+    collectgarbage("stop")
+    -- (a single core is all some devices have: the reader must get it back at once whenever it has work)
+    C.setpriority(C.PRIO_PROCESS, 0, 19)
+    local ok, message = pcall(function()
+        -- the copy is rendered in color if the color rendering setting is on when it opens: set it as the reader's
+        -- document has it (as it was when that one opened, or when it was last told of a change)
+        CanvasContext:setColorRenderingEnabled(document.render_color)
+        local copy = getmetatable(document):new{ file = document.file }
+        if copy.is_locked then
+            error("the document is locked", 0)
+        elseif copy.mod_time ~= document.mod_time then
+            error("the file has changed", 0)
+        elseif copy.render_color ~= document.render_color then
+            error("the copy is not rendered in the same colors", 0)
+        end
+        -- what the detection depends on, as the reader's document has it, see KoptInterface:getPanelsHash()
+        copy.panel_profile = document.panel_profile
+        copy.render_mode = document.render_mode
+        copy.configurable = document.configurable
+        return encodePanels(copy:getAllPanelsFromPage(pageno))
+    end)
+    if ok and #message > AHEAD_MESSAGE_MAX then
+        ok, message = false, "too many panels"
+    end
+    if not ok then
+        message = "failed " .. tostring(message):gsub("%s+", " "):sub(1, 200) .. "\n"
+    end
+    return message
 end
 
 --[[--
@@ -432,8 +539,9 @@ end
 --[[--
 Get the panels of a page, sorted in the panel reading direction.
 
-They are detected the first time they are needed, and kept until the page changes. Panels within
-others (insets) are kept: the detection only gives the panels to show.
+They are detected the first time they are needed (unless they have been detected ahead, see
+useDetectionAhead()), and kept until the page changes. Panels within others (insets) are kept: the
+detection only gives the panels to show.
 
 @param pageno page number
 @treturn table array of panel rectangles {x, y, w, h} in native page coordinates, with their row
@@ -448,6 +556,7 @@ function ReaderPanelNav:getPanelsForPage(pageno)
         return self.current_page_panels
     end
 
+    self:useDetectionAhead(pageno)
     local panels = self.ui.document:getAllPanelsFromPage(pageno)
     local page_size = self.ui.document:getNativePageDimensions(pageno)
     if panels and page_size then
@@ -618,7 +727,11 @@ function ReaderPanelNav:showPanel(panel)
         inverse_reading_order = self.view.inverse_reading_order,
         next_callback = function() self:onGotoNextPanel() end,
         prev_callback = function() self:onGotoPrevPanel() end,
-        close_callback = function() self._panel_viewer = nil end,
+        close_callback = function()
+            self._panel_viewer = nil
+            -- (a subprocess detecting a page ahead goes on: its result may serve if navigation resumes)
+            self:unscheduleDetectionAhead()
+        end,
         rotation_callback = function(mode) self:rotateAndShowPanel(mode) end,
     }
     UIManager:show(self._panel_viewer)
@@ -645,6 +758,7 @@ function ReaderPanelNav:showPanelIndex(index)
         local page_size = self.ui.document:getNativePageDimensions(pageno)
         self:showPanel({ x = 0, y = 0, w = page_size.w, h = page_size.h })
     end
+    self:scheduleDetectionAhead(pageno)
 end
 
 --[[--
@@ -701,6 +815,8 @@ function ReaderPanelNav:turnPage(direction)
             Notification.SOURCE_ALWAYS_SHOW)
         return
     end
+    -- the page detected ahead is the next one in that direction, see startDetectionAhead()
+    self._turn_direction = direction
     -- rather than GotoViewRel, which can scroll within the page, or end the document
     self.ui:handleEvent(Event:new("GotoPage", new_pageno))
     self:showPanelIndex(direction > 0 and 1 or -1)
@@ -852,6 +968,235 @@ function ReaderPanelNav:paintTo(bb, x, y)
 end
 
 --[[--
+Schedule the detection ahead (see startDetectionAhead()) when a page is shown in the viewer: once per
+page shown, when its first panel is (not again with its next panels, which would put it off while
+they are tapped through fast).
+
+@param pageno page number of the page shown
+--]]
+function ReaderPanelNav:scheduleDetectionAhead(pageno)
+    if self._panel_viewer and self._ahead_page_shown ~= pageno then
+        self._ahead_page_shown = pageno
+        UIManager:unschedule(self._ahead_start_task)
+        UIManager:scheduleIn(AHEAD_DELAY, self._ahead_start_task)
+    end
+end
+
+--[[--
+Unschedule the detection ahead if it has not started: the page has changed, or the viewer has closed.
+--]]
+function ReaderPanelNav:unscheduleDetectionAhead()
+    self._ahead_page_shown = nil
+    UIManager:unschedule(self._ahead_start_task)
+end
+
+--[[--
+Detect ahead the panels of the page the viewer turns to next, in a subprocess: the next page, or the
+previous one if the last page turn in the viewer went backwards.
+
+Nothing is started if there is no such page, if its panels are known, while a subprocess still runs (one at
+a time), or once one has failed for this document. The subprocess runs at the lowest priority, and writes
+the panels to a pipe, see detectInSubprocess(); checkDetectionAhead() then caches them as the reader would
+have (see KoptInterface:cachePanels()). Standby is prevented until it has ended.
+--]]
+function ReaderPanelNav:startDetectionAhead()
+    local document = self.ui.document
+    -- (the pages of a reflowable document depend on its layout, which a copy of it may not have)
+    if not self._panel_viewer or self._ahead_off or not document.getPanelsHash or document.is_reflowable then
+        return
+    end
+    if self._ahead then
+        -- (it may have ended, and only wait to be collected)
+        self:checkDetectionAhead()
+        if self._ahead then
+            return
+        end
+    end
+    local from = self.ui.paging.current_page
+    local pageno
+    if self._turn_direction < 0 then
+        pageno = document:getPrevPage(from)
+    else
+        pageno = document:getNextPage(from)
+    end
+    if pageno == 0 then
+        return
+    end
+    local hash = document:getPanelsHash(pageno)
+    local ready = self._ahead_ready
+    if document:getCachedPanels(hash) or ready and ready.page == pageno and ready.hash == hash then
+        return
+    end
+    local pid, fd = ffiutil.runInSubProcess(function(_, write_fd)
+        ffiutil.writeToFD(write_fd, detectInSubprocess(document, pageno), true)
+    end, true)
+    if not pid then
+        self:failDetectionAhead(fd)
+        return
+    end
+    UIManager:preventStandby()
+    self._ahead = {
+        pid = pid,
+        fd = fd, -- until the result is read
+        page = pageno,
+        from = from,
+        hash = hash, -- the cache key of the result, now
+        document = document,
+        start = time.now(),
+    }
+    logger.dbg("ReaderPanelNav: detecting ahead the panels of page", pageno,
+        self._turn_direction < 0 and "(previous page: the last page turn went backwards)" or "(next page)")
+    UIManager:scheduleIn(AHEAD_CHECK_INTERVAL, self._ahead_check_task)
+end
+
+--[[--
+Check the subprocess detecting a page ahead: once it has written its result or has ended, take its
+result; once it has ended, collect it, and allow standby again. It is checked every
+AHEAD_CHECK_INTERVAL while it runs, and no more once it has ended.
+
+@bool reschedule schedule the next check, if it still runs
+@treturn bool true if there is no result to wait for: it has been taken, or the subprocess has been
+stopped (or there is none)
+--]]
+function ReaderPanelNav:checkDetectionAhead(reschedule)
+    local ahead = self._ahead
+    if not ahead then
+        return true
+    end
+    if not ahead.ended and ffiutil.isSubProcessDone(ahead.pid) then
+        ahead.ended = true
+    end
+    if ahead.fd and (ahead.ended or (ffiutil.getNonBlockingReadSize(ahead.fd) or 0) > 0) then
+        -- the whole message: the subprocess writes it at once, then closes the pipe and exits
+        local message = ffiutil.readAllFromFD(ahead.fd)
+        ahead.fd = nil
+        if not ahead.dropped then
+            self:takeDetectionAhead(ahead, message)
+        end
+    end
+    if ahead.ended then
+        self._ahead = nil
+        UIManager:unschedule(self._ahead_check_task)
+        UIManager:allowStandby()
+        return true
+    end
+    if ahead.fd and not ahead.dropped and time.since(ahead.start) >= time.s(AHEAD_RUN_LIMIT) then
+        self:failDetectionAhead("page " .. ahead.page .. " still not detected after " .. AHEAD_RUN_LIMIT .. " s")
+    end
+    if reschedule then
+        UIManager:scheduleIn(AHEAD_CHECK_INTERVAL, self._ahead_check_task)
+    end
+    return not ahead.fd or ahead.dropped
+end
+
+--[[--
+Take the result of the subprocess detecting a page ahead: cache the panels under the key they had when it
+started, unless the reader has another document now. They are also kept until their page is shown (see
+useDetectionAhead()): the document cache drops half of what it has when memory runs low, at each page
+rendered ahead (see DocCache:memoryPressureCheck()), while their page is still to come.
+
+@param ahead the subprocess, see startDetectionAhead()
+@string message what it has written, see encodePanels()
+--]]
+function ReaderPanelNav:takeDetectionAhead(ahead, message)
+    local ok, panels = decodePanels(message)
+    if not ok then
+        self:failDetectionAhead(panels)
+    elseif ahead.document ~= self.ui.document then
+        logger.dbg("ReaderPanelNav: detection ahead: the panels of page", ahead.page, "dropped, the document has changed")
+    else
+        ahead.document:cachePanels(ahead.hash, panels)
+        self._ahead_ready = { page = ahead.page, from = ahead.from, hash = ahead.hash, panels = panels }
+        logger.dbg("ReaderPanelNav: detection ahead: the panels of page", ahead.page, "ready in",
+            time.to_s(time.since(ahead.start)), "s:", panels and #panels or 0)
+    end
+end
+
+--[[--
+Stop the subprocess detecting a page ahead, if it still runs, and drop its result. It is collected later,
+see checkDetectionAhead().
+--]]
+function ReaderPanelNav:stopDetectionAhead()
+    local ahead = self._ahead
+    if ahead and not ahead.dropped then
+        ahead.dropped = true
+        if not ahead.ended then
+            ffiutil.terminateSubProcess(ahead.pid)
+        end
+    end
+end
+
+--[[--
+The detection ahead has failed: stop the subprocess if it still runs, and detect no more ahead for this
+document.
+
+@string why
+--]]
+function ReaderPanelNav:failDetectionAhead(why)
+    logger.dbg("ReaderPanelNav: detection ahead failed:", why)
+    self:stopDetectionAhead()
+    if not self._ahead_off then
+        self._ahead_off = true
+        logger.dbg("ReaderPanelNav: no more detection ahead for this document")
+    end
+end
+
+--[[--
+Before the panels of a page are detected: if a subprocess is detecting them ahead, wait for it (it has a
+head start, and has the whole CPU while the reader waits), at most AHEAD_WAIT_LIMIT seconds. The panels
+detected ahead for this page are then cached again, in case the document cache has dropped them meanwhile.
+Log whether they serve.
+
+@param pageno page number
+--]]
+function ReaderPanelNav:useDetectionAhead(pageno)
+    local ahead = self._ahead
+    local waited
+    if ahead and ahead.page == pageno and ahead.fd and not ahead.dropped
+            and ahead.hash == self.ui.document:getPanelsHash(pageno) then
+        local start = time.now()
+        while not self:checkDetectionAhead() do
+            if time.since(start) >= time.s(AHEAD_WAIT_LIMIT) then
+                self:failDetectionAhead("page " .. pageno .. " still not detected after waiting "
+                    .. AHEAD_WAIT_LIMIT .. " s for it")
+                break
+            end
+            ffiutil.usleep(10000)
+        end
+        waited = time.to_s(time.since(start))
+        logger.dbg("ReaderPanelNav: waited", waited, "s for the detection ahead of page", pageno)
+    end
+    local ready = self._ahead_ready
+    if ready and ready.page == pageno then
+        self._ahead_ready = nil
+        if ready.hash == self.ui.document:getPanelsHash(pageno) then
+            self.ui.document:cachePanels(ready.hash, ready.panels)
+            logger.dbg("ReaderPanelNav: detection ahead: the panels of page", pageno, "used,",
+                waited and "after waiting " .. waited .. " s" or "ready")
+        else
+            logger.dbg("ReaderPanelNav: detection ahead: the panels of page", pageno, "not used: other settings now")
+        end
+    elseif ready and pageno ~= ready.from then
+        self._ahead_ready = nil
+        logger.dbg("ReaderPanelNav: detection ahead: the panels of page", ready.page, "wasted, page left")
+    end
+end
+
+--[[--
+Stop the detection ahead, the document closes or the device suspends: unschedule it, stop the subprocess
+if one runs, and drop its result.
+--]]
+function ReaderPanelNav:cancelDetectionAhead()
+    self:unscheduleDetectionAhead()
+    if self._ahead and not self._ahead.dropped then
+        logger.dbg("ReaderPanelNav: detection ahead of page", self._ahead.page, "cancelled")
+        self:stopDetectionAhead()
+        -- collected now if it has ended already, or else by the next check
+        self:checkDetectionAhead()
+    end
+end
+
+--[[--
 Forget the panels of the previous page on page change.
 --]]
 function ReaderPanelNav:onPageUpdate(new_page_no)
@@ -861,11 +1206,23 @@ function ReaderPanelNav:onPageUpdate(new_page_no)
         self.panels_direction = nil
         self.current_panel_index = 0
     end
+    if self._ahead_page_shown ~= new_page_no then
+        self:unscheduleDetectionAhead()
+    end
+end
+
+function ReaderPanelNav:onSuspend()
+    self:cancelDetectionAhead()
 end
 
 function ReaderPanelNav:onCloseDocument()
     if self._panel_viewer then
         UIManager:close(self._panel_viewer)
+    end
+    self:cancelDetectionAhead()
+    if self._ahead_ready then
+        logger.dbg("ReaderPanelNav: detection ahead: the panels of page", self._ahead_ready.page, "wasted, document closed")
+        self._ahead_ready = nil
     end
     self.current_page_panels = nil
     self.panels_page = nil

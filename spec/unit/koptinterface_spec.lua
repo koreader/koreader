@@ -311,6 +311,92 @@ describe("Koptinterface module", function()
             detect:revert()
             doc.panel_profile = nil
         end)
+
+        it("should key the panels of a page with the page and all their detection depends on", function()
+            local hash = Koptinterface:getPanelsHash(doc, 1)
+            assert.are.equal(hash, doc:getPanelsHash(1))
+            assert.are_not.equal(hash, doc:getPanelsHash(2))
+            local function assertKeyed(owner, field, value)
+                local old = owner[field]
+                owner[field] = value
+                local other = doc:getPanelsHash(1)
+                owner[field] = old
+                assert.are_not.equal(hash, other, field)
+                assert.are.equal(hash, doc:getPanelsHash(1))
+            end
+            assertKeyed(doc, "file", doc.file .. ".copy")
+            assertKeyed(doc, "mod_time", doc.mod_time + 1)
+            assertKeyed(doc, "render_mode", doc.render_mode + 1)
+            assertKeyed(doc, "render_color", not doc.render_color)
+            assertKeyed(doc, "reflowable_font_size", doc.reflowable_font_size + 1)
+            assertKeyed(doc.configurable, "background_cleanup", 1 - doc.configurable.background_cleanup)
+            assertKeyed(doc, "panel_profile", { page_aspect = 3 })
+            doc.panel_profile = nil
+        end)
+
+        it("should cache the panels of a page without panels too, never a failed detection", function()
+            local PanelDetection = require("ffi/paneldetection")
+            local cbz = newBlankCBZ("blank.cbz", { { 160, 240 }, { 160, 240 } })
+            local book = DocumentRegistry:openDocument(cbz)
+            local render = spy.on(Koptinterface, "getPanelDetectionContext")
+            local detect = spy.on(PanelDetection, "findPanels")
+            assert.is_nil(book:getAllPanelsFromPage(1))
+            assert.is_nil(book:getAllPanelsFromPage(1))
+            assert.spy(render).was.called(1)
+            assert.spy(detect).was.called(1)
+            detect:revert()
+            local fail = stub(PanelDetection, "findPanels", function() error("no detection") end)
+            assert.has_error(function() book:getAllPanelsFromPage(2) end)
+            fail:revert()
+            assert.is_false(book:getCachedPanels(book:getPanelsHash(2)))
+            assert.is_nil(book:getAllPanelsFromPage(2))
+            assert.spy(render).was.called(3)
+            render:revert()
+            book:close()
+            os.remove(cbz)
+        end)
+
+        it("should tell the panels of a page known without detecting them, and cache panels detected elsewhere", function()
+            local PanelDetection = require("ffi/paneldetection")
+            local detect = spy.on(PanelDetection, "findPanels")
+            -- known once detected: the panels, or none
+            local panels = doc:getAllPanelsFromPage(1)
+            local known, cached = doc:getCachedPanels(doc:getPanelsHash(1))
+            assert.is_true(known)
+            assert.are.equal(panels, cached)
+            assert.is_nil(doc:getAllPanelsFromPage(2))
+            known, cached = doc:getCachedPanels(doc:getPanelsHash(2))
+            assert.is_true(known)
+            assert.is_nil(cached)
+            -- unknown with another profile, and given as cached, without detecting them
+            local calls = #detect.calls
+            doc.panel_profile = { page_aspect = 2.5 }
+            assert.is_false(doc:getCachedPanels(doc:getPanelsHash(1)))
+            local elsewhere = { { x = 1 / 3, y = 2, w = 3, h = 4 } }
+            doc:cachePanels(doc:getPanelsHash(1), elsewhere)
+            assert.are.equal(elsewhere, doc:getAllPanelsFromPage(1))
+            assert.is_false(doc:getCachedPanels(doc:getPanelsHash(2)))
+            doc:cachePanels(doc:getPanelsHash(2), nil)
+            assert.is_true(doc:getCachedPanels(doc:getPanelsHash(2)))
+            assert.is_nil(doc:getAllPanelsFromPage(2))
+            assert.spy(detect).was.called(calls)
+            detect:revert()
+            doc.panel_profile = nil
+        end)
+
+        it("should cache the panels of the pages of DjVu documents the same way", function()
+            local book = DocumentRegistry:openDocument("spec/front/unit/data/djvu3spec.djvu")
+            local hash = book:getPanelsHash(1)
+            assert.are.equal(Koptinterface:getPanelsHash(book, 1), hash)
+            assert.is_false(book:getCachedPanels(hash))
+            local elsewhere = { { x = 1, y = 2, w = 3, h = 4 } }
+            book:cachePanels(hash, elsewhere)
+            local known, cached = book:getCachedPanels(hash)
+            assert.is_true(known)
+            assert.are.equal(elsewhere, cached)
+            assert.are.equal(elsewhere, book:getAllPanelsFromPage(1))
+            book:close()
+        end)
     end)
 
 end)
