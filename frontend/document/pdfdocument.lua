@@ -119,6 +119,18 @@ function PdfDocument:getAllPanelsFromPage(pageno)
     return self.koptinterface:getAllPanelsFromPage(self, pageno)
 end
 
+function PdfDocument:getPanelsHash(pageno)
+    return self.koptinterface:getPanelsHash(self, pageno)
+end
+
+function PdfDocument:getCachedPanels(hash)
+    return self.koptinterface:getCachedPanels(hash)
+end
+
+function PdfDocument:cachePanels(hash, panels)
+    return self.koptinterface:cachePanels(hash, panels)
+end
+
 function PdfDocument:getWordFromPosition(spos)
     return self.koptinterface:getWordFromPosition(self, spos)
 end

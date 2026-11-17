@@ -1295,6 +1295,20 @@ describe("ReaderPanelNav module", function()
             assert.are.same({ w = Screen:getWidth(), h = Screen:getHeight() }, drawn[1][5])
         end)
 
+        it("should unschedule the detection ahead when the viewer closes, and let its subprocess go on", function()
+            panelnav:showPanel({ x = 0, y = 0, w = 100, h = 150 })
+            local viewer = panelnav._panel_viewer
+            panelnav:scheduleDetectionAhead(2)
+            assert.are.equal(2, panelnav._ahead_page_shown)
+            local running = { page = 3 }
+            panelnav._ahead = running
+            UIManager:close(viewer)
+            assert.is_nil(panelnav._ahead_page_shown)
+            assert.is_false(UIManager:unschedule(panelnav._ahead_start_task))
+            assert.are.equal(running, panelnav._ahead)
+            panelnav._ahead = nil
+        end)
+
         it("should tell wide panels from the area they are shown in", function()
             -- 3 times as wide as tall, shown in a portrait area 4 or 2 times as tall as wide
             assert.is_false(panelnav:isWidePanel({ x = 0, y = 0, w = 300, h = 100 }, { w = 100, h = 400 }))
@@ -1460,6 +1474,646 @@ describe("ReaderPanelNav module", function()
                 panelnav:showPanel({ x = 0, y = 0, w = 100, h = 50 })
                 assert.is_false(panelnav._panel_viewer.overlay)
             end)
+        end)
+    end)
+
+    describe("detection ahead", function()
+        local Document, Input, UIManager, ffi, ffiutil, time, C
+        local panelnav, document, cache, detections, version, shown
+        local tasks, children, kills, clock, on_sleep, standby
+        -- the panels the reader detects, by page, in native page coordinates; page 3 has none
+        local pages = {
+            [1] = {
+                { x = 300, y = 100, w = 200, h = 150 },
+                { x = 50, y = 100, w = 200, h = 150 },
+            },
+            [2] = {
+                { x = 50, y = 100, w = 450, h = 150 },
+                { x = 50, y = 300, w = 450, h = 150 },
+            },
+            [4] = {
+                { x = 50, y = 100, w = 450, h = 600 },
+            },
+        }
+        -- the panels of page 2 that the subprocess gives: other ones, to tell them apart, not round numbers
+        local ahead_panels = {
+            { x = 300.5, y = 50.25, w = 200 / 3, h = 200.1 },
+            { x = 100 / 3, y = 50.25, w = 1000 / 7, h = 200.1 },
+        }
+        local ahead_shown = string.format("page 2 panel 1 %g,%g %gx%g", 100 / 3, 50.25, 1000 / 7, 200.1)
+
+        setup(function()
+            Document = require("document/document")
+            Input = require("device").input
+            UIManager = require("ui/uimanager")
+            ffi = require("ffi")
+            ffiutil = require("ffi/util")
+            time = require("ui/time")
+            require("ffi/posix_h")
+            C = ffi.C
+        end)
+
+        -- the message of a subprocess giving panels
+        local function message(panels)
+            local lines = { "panels " .. #panels }
+            for _, p in ipairs(panels) do
+                table.insert(lines, string.format("%.17g %.17g %.17g %.17g", p.x, p.y, p.w, p.h))
+            end
+            return table.concat(lines, "\n") .. "\nend\n"
+        end
+
+        -- a subprocess writes, or ends (its end of the pipe is closed)
+        local function write(pid, text)
+            ffiutil.writeToFD(children[pid].fd, text, true)
+            children[pid].fd = nil
+        end
+        local function exit(pid)
+            if children[pid].fd then
+                C.close(children[pid].fd)
+                children[pid].fd = nil
+            end
+            children[pid].exited = true
+        end
+
+        -- the delays of the scheduled runs of a task
+        local function delays(action)
+            local found = {}
+            for _, task in ipairs(tasks) do
+                if task.action == action then
+                    table.insert(found, task.delay)
+                end
+            end
+            return found
+        end
+        -- run a scheduled task, as UIManager does once it is due
+        local function run(action)
+            for i, task in ipairs(tasks) do
+                if task.action == action then
+                    table.remove(tasks, i)
+                    return action()
+                end
+            end
+            error("the task is not scheduled")
+        end
+        local function start() run(panelnav._ahead_start_task) end
+        local function check() run(panelnav._ahead_check_task) end
+        -- as the viewer does when it closes
+        local function closeViewer()
+            panelnav._panel_viewer = nil
+            panelnav:unscheduleDetectionAhead()
+        end
+
+        before_each(function()
+            cache, detections, version, shown = {}, {}, 1, {}
+            tasks, children, kills, clock, on_sleep = {}, {}, {}, 0, nil
+            standby = UIManager._prevent_standby_count
+            document = {
+                info = { number_of_pages = 4 },
+                getNextPage = Document.getNextPage,
+                getPrevPage = Document.getPrevPage,
+                getNativePageDimensions = function()
+                    return { w = 550, h = 800 }
+                end,
+                -- the panels cache, as KoptInterface keeps it
+                getPanelsHash = function(_, pageno)
+                    return "panels|" .. pageno .. "|" .. version
+                end,
+                getCachedPanels = function(_, hash)
+                    if cache[hash] ~= nil then
+                        return true, cache[hash] or nil
+                    end
+                    return false
+                end,
+                cachePanels = function(_, hash, panels)
+                    cache[hash] = panels or false
+                end,
+                getAllPanelsFromPage = function(self, pageno)
+                    local hash = self:getPanelsHash(pageno)
+                    local known, panels = self:getCachedPanels(hash)
+                    if known then
+                        return panels
+                    end
+                    table.insert(detections, pageno)
+                    if pages[pageno] then
+                        panels = {}
+                        for i, p in ipairs(pages[pageno]) do
+                            panels[i] = { x = p.x, y = p.y, w = p.w, h = p.h }
+                        end
+                    end
+                    self:cachePanels(hash, panels)
+                    return panels
+                end,
+            }
+            local ui = { document = document, paging = { current_page = 1 } }
+            -- ReaderUI: page changes, as ReaderPaging would do them
+            function ui:handleEvent(event)
+                if event.handler == "onGotoPage" then
+                    self.paging.current_page = event.args[1]
+                    panelnav:onPageUpdate(event.args[1])
+                end
+                return true
+            end
+            panelnav = ReaderPanelNav:new{
+                ui = ui,
+                view = {
+                    registerViewModule = function() end,
+                },
+            }
+            -- the viewer is open once a panel is shown
+            panelnav.showPanel = function(self, panel)
+                table.insert(shown, string.format("page %d panel %d %g,%g %gx%g", self.ui.paging.current_page,
+                    self.current_panel_index, panel.x, panel.y, panel.w, panel.h))
+                self._panel_viewer = self._panel_viewer or {}
+            end
+            stub(Input, "inhibitInputUntil")
+            -- UIManager's tasks, run by the tests
+            stub(UIManager, "scheduleIn", function(_, delay, action)
+                table.insert(tasks, { delay = delay, action = action })
+            end)
+            stub(UIManager, "unschedule", function(_, action)
+                for i = #tasks, 1, -1 do
+                    if tasks[i].action == action then
+                        table.remove(tasks, i)
+                    end
+                end
+            end)
+            -- subprocesses that write what the tests write to a real pipe, and end when the tests end them
+            stub(ffiutil, "runInSubProcess", function(_, with_pipe)
+                assert.is_true(with_pipe)
+                local fds = ffi.new("int[2]")
+                assert.are.equal(0, C.pipe(fds))
+                table.insert(children, { fd = fds[1] })
+                return #children, fds[0]
+            end)
+            stub(ffiutil, "isSubProcessDone", function(pid)
+                return children[pid].exited == true
+            end)
+            stub(ffiutil, "terminateSubProcess", function(pid)
+                table.insert(kills, pid)
+            end)
+            -- a clock that only goes on while the reader waits
+            stub(time, "now", function()
+                return clock
+            end)
+            stub(ffiutil, "usleep", function(us)
+                clock = clock + time.us(us)
+                if on_sleep then
+                    on_sleep()
+                end
+            end)
+        end)
+
+        after_each(function()
+            Input.inhibitInputUntil:revert()
+            UIManager.scheduleIn:revert()
+            UIManager.unschedule:revert()
+            ffiutil.runInSubProcess:revert()
+            ffiutil.isSubProcessDone:revert()
+            ffiutil.terminateSubProcess:revert()
+            time.now:revert()
+            ffiutil.usleep:revert()
+            for _, child in ipairs(children) do
+                if child.fd then
+                    C.close(child.fd)
+                end
+            end
+            if panelnav._ahead and panelnav._ahead.fd then
+                C.close(panelnav._ahead.fd)
+            end
+            UIManager._prevent_standby_count = standby
+        end)
+
+        it("should be scheduled once per page shown in the viewer, when its first panel is", function()
+            panelnav:onGotoNextPanel()
+            assert.are.same({ 0.5 }, delays(panelnav._ahead_start_task))
+            -- not again with the next panel: it would be put off while the panels are tapped through
+            panelnav:onGotoNextPanel()
+            assert.spy(UIManager.scheduleIn).was.called(1)
+            -- the page changes before it starts: for the new page
+            panelnav:onGotoNextPanel()
+            assert.spy(UIManager.scheduleIn).was.called(2)
+            assert.are.same({ 0.5 }, delays(panelnav._ahead_start_task))
+            start()
+            assert.are.equal(3, panelnav._ahead.page)
+            write(1, "panels 0\nend\n")
+            exit(1)
+            check()
+            assert.are.equal(standby, UIManager._prevent_standby_count)
+            -- not once the viewer is closed
+            closeViewer()
+            assert.are.same({}, delays(panelnav._ahead_start_task))
+            panelnav:onGotoNextPanel()
+            assert.are.same({ 0.5 }, delays(panelnav._ahead_start_task))
+        end)
+
+        it("should detect the next page ahead in a subprocess, its panels serving the page turn", function()
+            panelnav:onGotoNextPanel()
+            start()
+            assert.spy(ffiutil.runInSubProcess).was.called(1)
+            assert.are.equal(2, panelnav._ahead.page)
+            assert.are.equal(standby + 1, UIManager._prevent_standby_count)
+            -- checked while it runs
+            assert.are.same({ 0.25 }, delays(panelnav._ahead_check_task))
+            check()
+            assert.are.same({ 0.25 }, delays(panelnav._ahead_check_task))
+            write(1, message(ahead_panels))
+            exit(1)
+            check()
+            -- collected, and no more checked
+            assert.is_nil(panelnav._ahead)
+            assert.are.same({}, delays(panelnav._ahead_check_task))
+            assert.are.equal(standby, UIManager._prevent_standby_count)
+            -- cached as they are, with their key
+            local known, panels = document:getCachedPanels("panels|2|1")
+            assert.is_true(known)
+            assert.are.same(ahead_panels, panels)
+            -- not detected again at the page turn
+            panelnav:onGotoNextPanel()
+            panelnav:onGotoNextPanel()
+            assert.are.same({ 1 }, detections)
+            assert.are.equal(ahead_shown, shown[3])
+        end)
+
+        it("should detect the previous page ahead after a page turn backwards, and nothing past the ends", function()
+            panelnav.ui.paging.current_page = 4
+            panelnav:onGotoNextPanel()
+            start()
+            assert.spy(ffiutil.runInSubProcess).was_not.called()
+            -- page 3, turning backwards
+            panelnav:onGotoPrevPanel()
+            start()
+            assert.are.equal(2, panelnav._ahead.page)
+            write(1, message(ahead_panels))
+            exit(1)
+            check()
+            panelnav:onGotoPrevPanel()
+            assert.are.equal(string.format("page 2 panel 2 %g,%g %gx%g", 300.5, 50.25, 200 / 3, 200.1), shown[3])
+            panelnav:onGotoPrevPanel()
+            panelnav:onGotoPrevPanel()
+            start()
+            assert.are.equal(1, panelnav.ui.paging.current_page)
+            assert.spy(ffiutil.runInSubProcess).was.called(1)
+            assert.are.same({ 4, 3, 1 }, detections)
+        end)
+
+        it("should start nothing for a page whose panels are known, while a subprocess runs, or once one has failed", function()
+            document:getAllPanelsFromPage(2)
+            panelnav:onGotoNextPanel()
+            start()
+            assert.spy(ffiutil.runInSubProcess).was_not.called()
+            -- page 2: page 3 next
+            panelnav:onGotoNextPanel()
+            panelnav:onGotoNextPanel()
+            start()
+            assert.spy(ffiutil.runInSubProcess).was.called(1)
+            -- one at a time
+            panelnav:startDetectionAhead()
+            assert.spy(ffiutil.runInSubProcess).was.called(1)
+            write(1, "failed no luck\n")
+            exit(1)
+            check()
+            assert.is_nil(panelnav._ahead)
+            assert.are.equal(standby, UIManager._prevent_standby_count)
+            -- page 3 detected in the reader, and nothing more ahead for this document
+            panelnav:onGotoNextPanel()
+            panelnav:onGotoNextPanel()
+            start()
+            assert.spy(ffiutil.runInSubProcess).was.called(1)
+            assert.are.same({ 2, 1, 3 }, detections)
+        end)
+
+        it("should start nothing without the viewer, for a reflowable document, or if no subprocess can start", function()
+            panelnav:onGotoNextPanel()
+            closeViewer()
+            panelnav:startDetectionAhead()
+            document.is_reflowable = true
+            panelnav:onGotoNextPanel()
+            start()
+            assert.spy(ffiutil.runInSubProcess).was_not.called()
+            document.is_reflowable = nil
+            closeViewer()
+            ffiutil.runInSubProcess:revert()
+            stub(ffiutil, "runInSubProcess", function() return false, "no fork" end)
+            panelnav:onGotoNextPanel()
+            start()
+            assert.spy(ffiutil.runInSubProcess).was.called(1)
+            assert.is_nil(panelnav._ahead)
+            assert.is_true(panelnav._ahead_off)
+            assert.are.equal(standby, UIManager._prevent_standby_count)
+        end)
+
+        -- page 1, its subprocess detecting page 2 ahead; at the turn to page 2, while the reader waits, it does what
+        -- it is given to do
+        local function turnWhile(behave)
+            panelnav:onGotoNextPanel()
+            start()
+            on_sleep = function()
+                if not children[1].exited then
+                    behave()
+                end
+            end
+            panelnav:onGotoNextPanel()
+            panelnav:onGotoNextPanel()
+        end
+
+        it("should wait at the page turn for the subprocess detecting that page, and take its panels", function()
+            turnWhile(function()
+                if clock >= time.s(0.3) then
+                    write(1, message(ahead_panels))
+                    exit(1)
+                end
+            end)
+            assert.are.equal(time.s(0.3), clock)
+            assert.are.same({ 1 }, detections)
+            assert.are.equal(ahead_shown, shown[3])
+            assert.is_nil(panelnav._ahead)
+            assert.are.same({}, delays(panelnav._ahead_check_task))
+            assert.are.equal(standby, UIManager._prevent_standby_count)
+        end)
+
+        for _, case in ipairs({
+            { "fails", "failed no luck\n" },
+            { "gives a malformed result", "panels 2\n1 2 3 4\nend\n" },
+            { "ends halfway through its result", "panels 2\n1 2 3 4\n" },
+            { "ends without a result", "" },
+        }) do
+            it("should detect the panels in the reader at the page turn if the subprocess " .. case[1], function()
+                turnWhile(function()
+                    if case[2] ~= "" then
+                        write(1, case[2])
+                    end
+                    exit(1)
+                end)
+                assert.are.same({ 1, 2 }, detections)
+                assert.are.equal("page 2 panel 1 50,100 450x150", shown[3])
+                assert.is_true(panelnav._ahead_off)
+                assert.is_nil(panelnav._ahead)
+                assert.are.equal(standby, UIManager._prevent_standby_count)
+            end)
+        end
+
+        it("should stop the subprocess and detect the panels in the reader after waiting 8 s for it", function()
+            turnWhile(function() end)
+            assert.are.equal(time.s(8), clock)
+            assert.are.same({ 1 }, kills)
+            assert.are.same({ 1, 2 }, detections)
+            assert.are.equal("page 2 panel 1 50,100 450x150", shown[3])
+            assert.is_true(panelnav._ahead_off)
+            -- collected once it has ended
+            assert.are.equal(standby + 1, UIManager._prevent_standby_count)
+            exit(1)
+            check()
+            assert.is_nil(panelnav._ahead)
+            assert.are.equal(standby, UIManager._prevent_standby_count)
+        end)
+
+        it("should stop a subprocess still running after 30 s", function()
+            panelnav:onGotoNextPanel()
+            start()
+            clock = time.s(29)
+            check()
+            assert.are.same({}, kills)
+            clock = time.s(30)
+            check()
+            assert.are.same({ 1 }, kills)
+            assert.is_true(panelnav._ahead_off)
+            exit(1)
+            check()
+            assert.is_nil(panelnav._ahead)
+            assert.are.equal(standby, UIManager._prevent_standby_count)
+        end)
+
+        for _, event in ipairs({ "onCloseDocument", "onSuspend" }) do
+            it("should stop the subprocess and drop its result on " .. event, function()
+                panelnav:onGotoNextPanel()
+                start()
+                if event == "onCloseDocument" then
+                    -- (the reader closes the viewer)
+                    closeViewer()
+                end
+                panelnav[event](panelnav)
+                assert.are.same({ 1 }, kills)
+                assert.are.same({}, delays(panelnav._ahead_start_task))
+                -- what it writes as it ends is dropped; it is collected once it has ended
+                write(1, message(ahead_panels))
+                exit(1)
+                check()
+                assert.is_nil(panelnav._ahead)
+                assert.is_nil(cache["panels|2|1"])
+                assert.are.same({}, delays(panelnav._ahead_check_task))
+                assert.are.equal(standby, UIManager._prevent_standby_count)
+                if event == "onSuspend" then
+                    -- after resuming, the next panel shown schedules it again
+                    panelnav:onGotoNextPanel()
+                    assert.are.same({ 0.5 }, delays(panelnav._ahead_start_task))
+                end
+            end)
+        end
+
+        it("should let the subprocess end when the viewer closes, its panels serving if navigation resumes", function()
+            panelnav:onGotoNextPanel()
+            start()
+            closeViewer()
+            write(1, message(ahead_panels))
+            exit(1)
+            check()
+            assert.is_nil(panelnav._ahead)
+            panelnav:onGotoNextPanel()
+            panelnav:onGotoNextPanel()
+            panelnav:onGotoNextPanel()
+            assert.are.same({ 1 }, detections)
+            assert.are.equal(ahead_shown, shown[4])
+        end)
+
+        it("should collect a subprocess that has given its result once it has ended", function()
+            panelnav:onGotoNextPanel()
+            start()
+            write(1, message(ahead_panels))
+            check()
+            assert.are.same(ahead_panels, cache["panels|2|1"])
+            assert.is_not_nil(panelnav._ahead)
+            assert.are.same({ 0.25 }, delays(panelnav._ahead_check_task))
+            assert.are.equal(standby + 1, UIManager._prevent_standby_count)
+            exit(1)
+            check()
+            assert.is_nil(panelnav._ahead)
+            assert.are.same({}, delays(panelnav._ahead_check_task))
+            assert.are.equal(standby, UIManager._prevent_standby_count)
+        end)
+
+        it("should keep its panels for the page turn if the document cache drops them meanwhile", function()
+            panelnav:onGotoNextPanel()
+            start()
+            write(1, message(ahead_panels))
+            exit(1)
+            check()
+            -- memory runs low: the document cache drops half of what it has, see DocCache:memoryPressureCheck()
+            cache["panels|2|1"] = nil
+            -- not detected ahead again
+            closeViewer()
+            panelnav:onGotoNextPanel()
+            start()
+            assert.spy(ffiutil.runInSubProcess).was.called(1)
+            -- nor in the reader at the page turn
+            panelnav:onGotoNextPanel()
+            panelnav:onGotoNextPanel()
+            assert.are.same({ 1 }, detections)
+            assert.are.equal(ahead_shown, shown[4])
+            assert.are.same(ahead_panels, cache["panels|2|1"])
+        end)
+
+        it("should cache the panels with the key they had when the subprocess started", function()
+            panelnav:onGotoNextPanel()
+            start()
+            -- what the detection depends on changes meanwhile
+            version = 2
+            write(1, message(ahead_panels))
+            exit(1)
+            check()
+            assert.are.same(ahead_panels, cache["panels|2|1"])
+            assert.is_nil(cache["panels|2|2"])
+            panelnav:onGotoNextPanel()
+            panelnav:onGotoNextPanel()
+            assert.are.same({ 1, 2 }, detections)
+        end)
+
+        it("should drop the panels detected for a document that the reader no longer has", function()
+            panelnav:onGotoNextPanel()
+            start()
+            local other = {}
+            for k, v in pairs(document) do
+                other[k] = v
+            end
+            panelnav.ui.document = other
+            write(1, message(ahead_panels))
+            exit(1)
+            check()
+            assert.is_nil(cache["panels|2|1"])
+            assert.is_nil(panelnav._ahead)
+            assert.is_false(panelnav._ahead_off)
+            assert.are.equal(standby, UIManager._prevent_standby_count)
+        end)
+    end)
+
+    describe("detection ahead in a subprocess", function()
+        local DocCache, DocumentRegistry, KoptInterface, PanelDetection, UIManager, ffiutil
+        local cbz
+
+        setup(function()
+            local Archiver = require("ffi/archiver")
+            local Blitbuffer = require("ffi/blitbuffer")
+            local DataStorage = require("datastorage")
+            DocCache = require("document/doccache")
+            DocumentRegistry = require("document/documentregistry")
+            KoptInterface = require("document/koptinterface")
+            PanelDetection = require("ffi/paneldetection")
+            UIManager = require("ui/uimanager")
+            ffiutil = require("ffi/util")
+            -- framed panels {x, y, w, h} on 1600 x 2400 px pages; the third page has none
+            local layouts = {
+                { { 80, 80, 1440, 1080 }, { 80, 1240, 1440, 1080 } },
+                { { 80, 80, 1440, 1080 }, { 80, 1240, 680, 1080 }, { 840, 1240, 680, 1080 } },
+                {},
+            }
+            cbz = DataStorage:getDataDir() .. "/ahead.cbz"
+            local writer = Archiver.Writer:new{}
+            assert.is_true(writer:open(cbz, "zip"))
+            for n, layout in ipairs(layouts) do
+                local page = Blitbuffer.new(1600, 2400, Blitbuffer.TYPE_BB8)
+                page:fill(Blitbuffer.COLOR_WHITE)
+                for _, p in ipairs(layout) do
+                    page:paintBorder(p[1], p[2], p[3], p[4], 4, Blitbuffer.COLOR_BLACK)
+                    for i = 1, 6 do
+                        page:paintRect(p[1] + math.floor(p[3] * i / 8), p[2] + 200, 3, p[4] - 400, Blitbuffer.COLOR_BLACK)
+                    end
+                end
+                local png = DataStorage:getDataDir() .. "/ahead.png"
+                page:writePNG(png)
+                page:free()
+                local f = io.open(png, "rb")
+                writer:addFileFromMemory(n .. ".png", f:read("*a"))
+                f:close()
+                os.remove(png)
+            end
+            writer:close()
+        end)
+
+        teardown(function()
+            os.remove(cbz)
+        end)
+
+        it("should give the panels that the reader detects, to the bit", function()
+            local doc = DocumentRegistry:openDocument(cbz)
+            local panelnav = ReaderPanelNav:new{
+                ui = {
+                    document = doc,
+                    paging = { current_page = 1 },
+                },
+                view = {
+                    registerViewModule = function() end,
+                },
+            }
+            -- (the viewer is open)
+            panelnav._panel_viewer = {}
+            local standby = UIManager._prevent_standby_count
+            local detect = spy.on(PanelDetection, "findPanels")
+            -- detect page n + 1 ahead from page n, wait for it as a page turn does, until it is collected
+            local function detectAhead(from)
+                panelnav.ui.paging.current_page = from
+                panelnav:startDetectionAhead()
+                assert.are.equal(from + 1, panelnav._ahead.page)
+                panelnav:useDetectionAhead(from + 1)
+                local deadline = os.time() + 20
+                while panelnav._ahead and os.time() < deadline do
+                    ffiutil.usleep(10000)
+                    panelnav:checkDetectionAhead()
+                end
+                assert.is_nil(panelnav._ahead)
+            end
+            -- the color rendering setting has changed since the document opened, and the document has not been told:
+            -- the subprocess renders as the document does
+            local CanvasContext = require("document/canvascontext")
+            local color = CanvasContext.is_color_rendering_enabled
+            CanvasContext:setColorRenderingEnabled(not doc.render_color)
+            local ahead = {}
+            for from = 1, 2 do
+                detectAhead(from)
+                local known, panels = doc:getCachedPanels(doc:getPanelsHash(from + 1))
+                assert.is_true(known)
+                ahead[from + 1] = panels or false
+            end
+            CanvasContext:setColorRenderingEnabled(color)
+            assert.spy(detect).was_not.called()
+            assert.are.equal(3, #ahead[2])
+            assert.is_false(ahead[3])
+            assert.are.equal(standby, UIManager._prevent_standby_count)
+            -- the panels the reader detects itself
+            DocCache:clear()
+            local panels = doc:getAllPanelsFromPage(2)
+            assert.spy(detect).was.called(1)
+            assert.are.equal(#panels, #ahead[2])
+            for i, panel in ipairs(panels) do
+                for _, k in ipairs({ "x", "y", "w", "h" }) do
+                    assert.are.equal(panel[k], ahead[2][i][k])
+                end
+            end
+            assert.is_nil(doc:getAllPanelsFromPage(3))
+            assert.spy(detect).was.called(2)
+            detect:revert()
+            -- too many panels for a message: a failure
+            DocCache:clear()
+            local many = {}
+            for i = 1, 100 do
+                many[i] = { x = i / 3, y = i / 7, w = 1 / 3, h = 1 / 7 }
+            end
+            local orig_all = KoptInterface.getAllPanelsFromPage
+            KoptInterface.getAllPanelsFromPage = function() return many end
+            detectAhead(1)
+            KoptInterface.getAllPanelsFromPage = orig_all
+            assert.is_true(panelnav._ahead_off)
+            assert.is_false(doc:getCachedPanels(doc:getPanelsHash(2)))
+            assert.are.equal(standby, UIManager._prevent_standby_count)
+            doc:close()
         end)
     end)
 end)
