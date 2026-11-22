@@ -728,9 +728,7 @@ function VirtualKeyPopup:init()
     }
     self.tap_interval_override = time.ms(G_reader_settings:readSetting("ges_tap_interval_on_keyboard_ms", 0))
 
-    if Device:hasKeys() then
-        self.key_events.Close = { { Device.input.group.Back } }
-    end
+    self:registerKeyEvents()
 
     local offset_x = 2*keyboard_frame.bordersize + keyboard_frame.padding + parent_key.keyboard.key_padding
     if columns[1] then
@@ -779,6 +777,13 @@ function VirtualKeyPopup:init()
         return "ui", self.dimen
     end)
 end
+
+function VirtualKeyPopup:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+    end
+end
+-- VirtualKeyPopup.onPhysicalKeyboardConnected handled by FocusManager
 
 local VirtualKeyboard = FocusManager:extend{
     name = "VirtualKeyboard",
@@ -868,11 +873,15 @@ function VirtualKeyboard:init()
     self.max_layer = keyboard.max_layer
     self:initLayer(self.keyboard_layer)
     self.tap_interval_override = time.ms(G_reader_settings:readSetting("ges_tap_interval_on_keyboard_ms", 0))
-    if Device:hasKeys() then
-        self.key_events.CloseWithKey = { { "Back" } }
-    end
+    self:registerKeyEvents()
     if keyboard.wrapInputBox then
         self.uwrap_func = keyboard.wrapInputBox(self.inputbox) or self.uwrap_func
+    end
+end
+
+function VirtualKeyboard:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.CloseWithKey = { { "Back" } }
     end
     if Device:hasDPad() and Device:hasKeyboard() then
         -- Use physical keyboard for most characters
@@ -885,6 +894,7 @@ function VirtualKeyboard:init()
         end
     end
 end
+-- VirtualKeyboard.onPhysicalKeyboardConnected handled by FocusManager
 
 function VirtualKeyboard:_isTextKeyWithoutModifier(seq)
     for _, oneseq in ipairs(seq) do

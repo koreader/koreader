@@ -96,16 +96,7 @@ function ButtonDialog:init()
         self.width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * self.width_factor)
     end
     if self.dismissable then
-        if Device:hasKeys() then
-            local back_group = util.tableDeepCopy(Device.input.group.Back)
-            if Device:hasFewKeys() then
-                table.insert(back_group, "Left")
-                self.key_events.Close = { { back_group } }
-            else
-                table.insert(back_group, "Menu")
-                self.key_events.Close = { { back_group } }
-            end
-        end
+        self:registerKeyEvents()
         if Device:isTouchDevice() then
             self.ges_events.TapClose = {
                 GestureRange:new{
@@ -287,6 +278,21 @@ function ButtonDialog:reinit()
     self:free()
     self:init()
 end
+
+function ButtonDialog:registerKeyEvents()
+    if not self.dismissable then return end
+    if Device:hasKeys() then
+        local back_group = util.tableDeepCopy(Device.input.group.Back)
+        if Device:hasFewKeys() then
+            table.insert(back_group, "Left")
+            self.key_events.Close = { { back_group } }
+        else
+            table.insert(back_group, "Menu")
+            self.key_events.Close = { { back_group } }
+        end
+    end
+end
+-- ButtonDialog.onPhysicalKeyboardConnected handled by FocusManager
 
 function ButtonDialog:addWidget(widget)
     self._added_widgets = self._added_widgets or {}
