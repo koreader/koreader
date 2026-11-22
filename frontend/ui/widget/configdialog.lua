@@ -895,6 +895,10 @@ function ConfigDialog:init()
             }
         }
     }
+    self:registerKeyEvents()
+end
+
+function ConfigDialog:registerKeyEvents()
     if Device:hasKeys() then
         -- set up keyboard events
         local back_group = util.tableDeepCopy(Device.input.group.Back)
@@ -907,6 +911,7 @@ function ConfigDialog:init()
         self.key_events.Close = { { back_group } }
     end
 end
+-- ConfigDialog.onPhysicalKeyboardConnected handled by FocusManager
 
 function ConfigDialog:updateConfigPanel(index) end
 

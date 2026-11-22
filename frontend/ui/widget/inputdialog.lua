@@ -484,9 +484,7 @@ function InputDialog:init(reinit)
             },
         }
     end
-    if Device:hasKeys() then
-        self.key_events.CloseDialog = { { Device.input.group.Back } }
-    end
+    self:registerKeyEvents()
     if self._added_widgets then
         for _, widget in ipairs(self._added_widgets) do
             self:addWidget(widget, true)
@@ -523,6 +521,13 @@ function InputDialog:reinit()
     -- Our position on screen has probably changed, so have the full screen refreshed
     UIManager:setDirty("all", "flashui")
 end
+
+function InputDialog:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.CloseDialog = { { Device.input.group.Back } }
+    end
+end
+-- InputDialog.onPhysicalKeyboardConnected handled by FocusManager
 
 function InputDialog:addWidget(widget, re_init, skip_focus_layout)
     local is_text_height_adjustable = self.fullscreen or self.use_available_height
