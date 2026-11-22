@@ -1004,18 +1004,7 @@ function Menu:registerKeyEvents()
         end
     end
 end
-
-function Menu:onPhysicalKeyboardConnected()
-    FocusManager.onPhysicalKeyboardConnected(self)
-    self:registerKeyEvents()
-end
-
-function Menu:onPhysicalKeyboardDisconnected()
-    -- Drop the whole set: what the keys we no longer have were bound to cannot linger.
-    self.key_events = {}
-    FocusManager.onPhysicalKeyboardDisconnected(self)
-    self:registerKeyEvents()
-end
+-- Menu.onPhysicalKeyboardConnected() handled by FocusManager
 
 function Menu:updatePageInfo(select_number)
     if #self.item_table > 0 then

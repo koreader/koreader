@@ -366,6 +366,7 @@ function SortWidget:registerKeyEvents()
         end
     end
 end
+-- SortWidget.onPhysicalKeyboardConnected handled by FocusManager
 
 function SortWidget:nextPage()
     if self.show_page < self.pages then
