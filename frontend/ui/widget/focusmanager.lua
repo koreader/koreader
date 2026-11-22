@@ -369,6 +369,9 @@ function FocusManager:onPhysicalKeyboardConnected()
     self.extra_key_events = EXTRA_KEY_EVENTS
     -- Last, so the widget's callback sees the new refs too.
     self:_refreshFocusKeys()
+    if self.registerKeyEvents then
+        self:registerKeyEvents()
+    end
 end
 
 function FocusManager:onPhysicalKeyboardDisconnected()

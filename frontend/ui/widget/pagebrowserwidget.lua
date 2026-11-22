@@ -206,7 +206,7 @@ function PageBrowserWidget:registerKeyEvents()
         self.key_events.ScrollPageDown = { { Input.group.PgFwd } }
     end
 end
-PageBrowserWidget.onPhysicalKeyboardConnected = PageBrowserWidget.registerKeyEvents
+-- PageBrowserWidget.onPhysicalKeyboardConnected handled by FocusManager
 
 function PageBrowserWidget:updateEditableStuff(update_view)
     -- Toc, bookmarks and hidden flows may be edited

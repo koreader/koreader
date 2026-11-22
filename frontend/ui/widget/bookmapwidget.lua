@@ -896,7 +896,7 @@ function BookMapWidget:registerKeyEvents()
         self.key_events.ScrollPageDown = { { Input.group.PgFwd } }
     end
 end
-BookMapWidget.onPhysicalKeyboardConnected = BookMapWidget.registerKeyEvents
+-- BookMapWidget.onPhysicalKeyboardConnected handled by FocusManager
 
 function BookMapWidget:updateEditableStuff(update_view)
     -- Toc, bookmarks and hidden flows may be edited
