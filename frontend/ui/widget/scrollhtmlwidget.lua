@@ -83,13 +83,16 @@ function ScrollHtmlWidget:init()
         }
     end
 
+    self:registerKeyEvents()
+end
+
+function ScrollHtmlWidget:registerKeyEvents()
     if Device:hasKeys() then
-        self.key_events = {
-            ScrollDown = { { Input.group.PgFwd } },
-            ScrollUp = { { Input.group.PgBack } },
-        }
+        self.key_events.ScrollDown = { { Input.group.PgFwd } }
+        self.key_events.ScrollUp = { { Input.group.PgBack } }
     end
 end
+ScrollHtmlWidget.onPhysicalKeyboardConnected = ScrollHtmlWidget.registerKeyEvents
 
 -- Not to be confused with ScrollTextWidget's updateScrollBar, which has user-visible effects.
 -- This simply updates the scroll bar's internal state according to the current page & page count.
