@@ -81,28 +81,7 @@ local ImageViewer = InputContainer:extend{
 }
 
 function ImageViewer:init()
-    if Device:hasKeys() then
-        if type(self.image) == "table" then
-            -- if self.image is a table, then use hardware keys to change image
-            self.key_events = {
-                Close = { { Device.input.group.Back } },
-                ShowPrevImage = { { Device.input.group.PgBack } },
-                ShowNextImage = { { Device.input.group.PgFwd } },
-            }
-        else
-            -- otherwise, use hardware keys to zoom in/out
-            self.key_events = {
-                Close = { { Device.input.group.Back } },
-                ZoomIn = { { Device.input.group.PgBack } },
-                ZoomOut = { { Device.input.group.PgFwd } },
-                PanUp = { { "Up" }, event = "CursorPan", args="up" },
-                PanDown = { { "Down" }, event = "CursorPan", args="down" },
-                PanLeft = { { "Left" }, event = "CursorPan", args="left" },
-                PanRight = { { "Right" }, event = "CursorPan", args="right" },
-            }
-        end
-        self.key_events.Home = { { "Home" } }
-    end
+    self:registerKeyEvents()
     if Device:isTouchDevice() then
         local range = Geom:new{
             x = 0, y = 0,
@@ -318,6 +297,26 @@ function ImageViewer:init()
     }
     self:update()
 end
+
+function ImageViewer:registerKeyEvents()
+    if Device:hasKeys() then
+        if self._images_list or type(self.image) == "table" then
+            -- if self.image is a table, then use hardware keys to change image
+            self.key_events.ShowPrevImage = { { Device.input.group.PgBack } }
+            self.key_events.ShowNextImage = { { Device.input.group.PgFwd } }
+        else
+            -- otherwise, use hardware keys to zoom in/out
+            self.key_events.ZoomIn = { { Device.input.group.PgBack } }
+            self.key_events.ZoomOut = { { Device.input.group.PgFwd } }
+            self.key_events.PanUp = { { "Up" }, event = "CursorPan", args="up" }
+            self.key_events.PanDown = { { "Down" }, event = "CursorPan", args="down" }
+            self.key_events.PanLeft = { { "Left" }, event = "CursorPan", args="left" }
+            self.key_events.PanRight = { { "Right" }, event = "CursorPan", args="right" }
+        end
+        self.key_events.Close = { { Device.input.group.Back } }
+    end
+end
+ImageViewer.onPhysicalKeyboardConnected = ImageViewer.registerKeyEvents
 
 function ImageViewer:update()
     -- Free our ImageWidget, which is the only thing we'll replace (we reuse
