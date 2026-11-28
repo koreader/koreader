@@ -579,8 +579,6 @@ function ReaderRolling:onSwipe(_, ges)
 end
 
 function ReaderRolling:onPan(_, ges)
-    -- ges.direction is taken from where the touch started: once scrolling, a finger coming back near
-    -- its starting point or drifting sideways gives a diagonal direction, which must not stop scrolling
     if ges.direction == "north" or ges.direction == "south" or self._pan_started then
         if ges.mousewheel_direction and self.view.view_mode == "page" then
             -- Mouse wheel generates a Pan event: in page mode, move one
