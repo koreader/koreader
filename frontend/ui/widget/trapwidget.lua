@@ -40,9 +40,7 @@ function TrapWidget:init()
         w = Screen:getWidth(),
         h = Screen:getHeight(),
     }
-    if Device:hasKeys() then
-        self.key_events.AnyKeyPressed = { { Input.group.Any } }
-    end
+    self:registerKeyEvents()
     if Device:isTouchDevice() then
         self.ges_events = {
             TapDismiss = {
@@ -109,6 +107,13 @@ function TrapWidget:init()
         self.invisible = true
     end
 end
+
+function TrapWidget:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.AnyKeyPressed = { { Input.group.Any } }
+    end
+end
+TrapWidget.onPhysicalKeyboardConnected = TrapWidget.registerKeyEvents
 
 function TrapWidget:_dismissAndResend(evtype, ev)
     self.dismiss_callback()
