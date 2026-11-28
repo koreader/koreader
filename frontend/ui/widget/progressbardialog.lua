@@ -68,16 +68,7 @@ function ProgressbarDialog:init()
     self.dimen = Screen:getSize()
 
     if self.dismissable then
-        if Device:hasKeys() then
-            self.key_events.AnyKeyPressed = { { Input.group.Any } }
-            self._home_pending_callback = function()
-                self._home_pending = nil
-                local Event = require("ui/event")
-                UIManager:nextTick(function()
-                    UIManager:sendEvent(Event:new("Home"))
-                end)
-            end
-        end
+        self:registerKeyEvents()
         if Device:isTouchDevice() then
             self.ges_events.TapClose = {
                 GestureRange:new{
@@ -198,6 +189,20 @@ function ProgressbarDialog:reportProgress(progress)
     -- actually draw the progress bar update
     return self:redrawProgressbarIfNeeded()
 end
+
+function ProgressbarDialog:registerKeyEvents()
+    if self.dismissable and Device:hasKeys() then
+        self.key_events.AnyKeyPressed = { { Input.group.Any } }
+        self._home_pending_callback = function()
+            self._home_pending = nil
+            local Event = require("ui/event")
+            UIManager:nextTick(function()
+                UIManager:sendEvent(Event:new("Home"))
+            end)
+        end
+    end
+end
+ProgressbarDialog.onPhysicalKeyboardConnected = ProgressbarDialog.registerKeyEvents
 
 --- Opens dialog.
 function ProgressbarDialog:show()

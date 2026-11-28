@@ -220,6 +220,7 @@ function ReaderKeySelection:onPhysicalKeyboardDisconnected()
     -- A dropped connection leaves the overlay up and
     -- unreachable even on further connections.
     self:stopHighlightIndicator(true)
+    InputContainer.onPhysicalKeyboardDisconnected(self)
 end
 
 function ReaderKeySelection:addToMainMenu(menu_items)

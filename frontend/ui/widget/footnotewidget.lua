@@ -203,15 +203,7 @@ function FootnoteWidget:init()
             },
         }
     end
-    if Device:hasKeys() then
-        self.key_events.Close = { { Device.input.group.Back } }
-        self.key_events.Follow = { { "Press" } }
-        if Device:hasScreenKB() or Device:hasKeyboard() then
-            local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
-            self.key_events.NextFootnote = { { modifier, Device.input.group.PgFwd  } }
-            self.key_events.PrevFootnote = { { modifier, Device.input.group.PgBack } }
-        end
-    end
+    self:registerKeyEvents()
 
     -- Workaround bugs in MuPDF:
     -- There is something with its handling of <BR>:
@@ -385,6 +377,19 @@ function FootnoteWidget:init()
         self.container
     }
 end
+
+function FootnoteWidget:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+        self.key_events.Follow = { { "Press" } }
+        if Device:hasScreenKB() or Device:hasKeyboard() then
+            local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
+            self.key_events.NextFootnote = { { modifier, Device.input.group.PgFwd  } }
+            self.key_events.PrevFootnote = { { modifier, Device.input.group.PgBack } }
+        end
+    end
+end
+FootnoteWidget.onPhysicalKeyboardConnected = FootnoteWidget.registerKeyEvents
 
 function FootnoteWidget:onShow()
     UIManager:setDirty(self.dialog, function()
