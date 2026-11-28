@@ -901,8 +901,10 @@ end
 function ReaderView:onSetRotationMode(mode)
     local old_mode = Screen:getRotationMode()
     if mode ~= nil and mode ~= old_mode then
-        Screen:setRotationMode(mode)
-        self:rotate(mode, old_mode)
+        -- false: the screen keeps following the accelerometer (Android)
+        if Screen:setRotationMode(mode) ~= false then
+            self:rotate(mode, old_mode)
+        end
     end
 end
 

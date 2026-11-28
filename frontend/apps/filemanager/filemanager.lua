@@ -71,8 +71,8 @@ end
 function FileManager:onSetRotationMode(mode)
     local old_mode = Screen:getRotationMode()
     if mode ~= nil and mode ~= old_mode then
-        Screen:setRotationMode(mode)
-        if FileManager.instance then
+        -- false: the screen keeps following the accelerometer (Android)
+        if Screen:setRotationMode(mode) ~= false and FileManager.instance then
             self:rotate()
         end
     end
