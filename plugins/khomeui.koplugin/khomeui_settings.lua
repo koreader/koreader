@@ -125,6 +125,38 @@ function Settings.displayPage(shell)
                     shell:updateStatus()
                 end,
             })
+            local Time = mod("khome_time")
+            if Time and Time.available() then
+                table.insert(rows, Kit.toggleRow{
+                    title = _("Set the time automatically"),
+                    subtitle = _("Gets the right time from the internet whenever Wi-Fi connects."),
+                    checked_func = Time.enabled,
+                    on_change = function(on)
+                        Time.setEnabled(on)
+                        if on then Time.maybeSync() end
+                    end,
+                })
+                table.insert(rows, Kit.row{
+                    title = _("Set the time now"),
+                    subtitle = _("Needs Wi-Fi. Takes a few seconds."),
+                    chevron = true,
+                    on_tap = function()
+                        local busy = Kit.busy(_("Getting the time…"))
+                        local started = Time.sync(function(ok)
+                            busy:close()
+                            shell:updateStatus()
+                            if ok then
+                                Kit.message(T(_("The time is now %1."), os.date("%H:%M")))
+                            else
+                                Kit.error(_("The time couldn't be fetched."), _("Check Wi-Fi and try again."))
+                            end
+                        end)
+                        if not started then busy:close() end
+                    end,
+                })
+            else
+                table.insert(rows, Kit.textRow(_("On a Kindle running khome, the time is set from the internet whenever Wi-Fi connects.")))
+            end
             table.insert(rows, Kit.toggleRow{
                 title = _("12-hour clock"),
                 subtitle = _("Shows 3:45 PM instead of 15:45."),
@@ -364,7 +396,8 @@ function Settings.aboutPage()
                 table.insert(rows, Kit.textRow(_("Details are not available because the khome add-on is turned off.")))
                 return rows
             end
-            if Version then table.insert(rows, Kit.textRow(Version.display())) end
+            table.insert(rows, Kit.logoRow{ text = "khome" })
+            if Version then table.insert(rows, Kit.textRow(Version.display(), { align = "center" })) end
             for _i, section in ipairs(System.about()) do
                 table.insert(rows, Kit.sectionHeader(section.title))
                 for _j, row in ipairs(section.rows) do

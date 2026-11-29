@@ -125,6 +125,11 @@ Wi-Fi transfer:
 - [ ] Settings → Reading → Dictionaries: a dictionary downloads, and holding a word
       in a book looks it up.
 - [ ] Settings → Storage → Connect to Calibre finds Calibre on the same Wi-Fi.
+- [ ] `ssh$ which ntpdate ntpd`: one of them exists (automatic time needs it).
+- [ ] Set the clock wrong (`ssh$ date -s 2020-01-01`), turn Wi-Fi off and on: within a
+      minute the status bar shows the right time. Settings → Display → **Set the time
+      now** also works, and says so plainly when Wi-Fi is off.
+- [ ] The logo on the welcome and About screens is crisp, not blurred or clipped.
 
 ## I. Uninstall
 

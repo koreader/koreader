@@ -150,6 +150,11 @@ function KhomeUI:onKhomeShowTab(id)
 end
 
 -- A book arrived (Wi-Fi transfer, the store).
+-- The clock was set from the internet: show the new time.
+function KhomeUI:onKhomeTimeChanged()
+    if Shell.shown then Shell:updateStatus() end
+end
+
 function KhomeUI:onKhomeLibraryChanged()
     Books.Library:markStale()
     if Shell.shown then Books.Library:ensure() end

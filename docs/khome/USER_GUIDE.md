@@ -102,7 +102,7 @@ Library's count line and under Settings → Storage), and Settings → Storage �
 | Section | What's there |
 |---|---|
 | **Wi-Fi** | On/off, the current network, choosing a network. In the list, tap to join, hold to forget. |
-| **Display** | Light, warmth, dark mode, the size of khome's menus, how often the screen clears fully, time zone, 12-hour clock. |
+| **Display** | Light, warmth, dark mode, the size of khome's menus, how often the screen clears fully, time zone, setting the time automatically, 12-hour clock. |
 | **Reading** | Text size for books, whether khome starts in your last book, and downloading dictionaries (then hold a word in a book to look it up). |
 | **Sleep screen** | What shows while the Kindle sleeps: your book's cover, your progress, or the page you were on. |
 | **Storage** | Free space, number of books, and the ways to add books. |
@@ -112,6 +112,12 @@ Library's count line and under Settings → Storage), and Settings → Storage �
 | **Backup and restore** | Save your settings and reading history, or put a backup back. |
 | **Apps and tools** | Terminal, Jobman, add-ons, starting khome at boot, Recovery, the activity log, and KOReader's own screens. |
 | **Restart and power** | Sleep, restart khome, restart the Kindle, power off, or show the Kindle's own screen. |
+
+### The clock
+
+khome sets the time from the internet whenever Wi-Fi connects. You choose the time
+zone (Settings → Display); khome doesn't change it for summer or winter time, so move
+it by an hour when the clocks change. **Set the time now** does it on the spot.
 
 ### Updates
 

@@ -83,8 +83,9 @@ Status words: **done** (on a device), **built** (code and off-device tests compl
 | Item | State |
 |---|---|
 | `docs/khome/` INSTALL, USER_GUIDE, TROUBLESHOOTING, ARCHITECTURE, DEVICE_TEST | Written. No pictures yet. |
-| Brand: logo and icons in `resources/khome/` | Tab icons only. No logo; the name is in About, the welcome and the "Starting..." boot message. |
-| Small extras | Dictionary download and "Connect to Calibre" are one tap away in Settings; both open the reading engine's own screens. Automatic time over Wi-Fi is not built. |
+| Brand: logo and icons in `resources/khome/` | Logo (`logo.svg`, a house with an open book) on the welcome and About screens, plus tab icons. The text-only boot message and Recovery don't show it. |
+| Small extras | Dictionary download and "Connect to Calibre" are one tap away in Settings; both open the reading engine's own screens. |
+| Automatic time | Built (`khome_time.lua`): set from the internet whenever Wi-Fi connects, at most every six hours, with a toggle and "Set the time now" in Settings, Display. Untested for real: it needs root and the Kindle's `ntpdate`, so off-device only the command choice, the schedule and the failure path are covered. |
 | Mocked plugin tests ported to busted | Partly (KPM, versions, system). The starter's mocked suite still runs. |
 | CI | Written, never run (nothing has been pushed). |
 | First release | Not started. Needs a device pass of `DEVICE_TEST.md` first. |

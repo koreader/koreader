@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- khome: a house with an open book inside. Paths only (the renderer draws no text). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" fill="none" stroke="#000" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+<path d="M10 46 48 12l38 34"/>
+<path d="M20 40v44h56V40"/>
+<path d="M48 54c-6-5-14-6-20-4v22c6-2 14-1 20 4 6-5 14-6 20-4V50c-6-2-14-1-20 4z"/>
+<path d="M48 54v22"/>
+</svg>

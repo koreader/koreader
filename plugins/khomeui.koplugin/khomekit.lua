@@ -15,6 +15,7 @@ SIZES AND TEXT
     Kit.scale() / Kit.setScale(n)   read / change the size of the whole interface
     Kit.text(text, role, { width=, wrap=true, max_lines=, align="center", bold= })
     Kit.icon(name, size)        an icon from resources/khome/icons or KOReader's own
+    Kit.logo(size)              the khome logo; Kit.logoRow{ text = } puts it in a list, centred
 
 PAGES (a full screen with a big Back button; the shell keeps them on a stack)
     local page = Kit.Page:new{
@@ -154,6 +155,7 @@ local Kit = {
     FONT_SIZES = { title = 25, heading = 22, body = 21, small = 18 },
     DEFAULT_FULL_REFRESH = 6,
     ICON_DIR = "resources/khome/icons",
+    LOGO = "resources/khome/logo.svg",
 }
 
 local BLACK, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
@@ -799,6 +801,43 @@ function TextRow:build(width)
         },
         VerticalSpan:new{ width = pad },
     }
+end
+
+-- The khome logo with the name under it, centred: for the welcome and About screens.
+local LogoRow = Row:extend{ kind = "logo", separator = false }
+
+function LogoRow:init()
+    self.spec = self.spec or {}
+    if self.width then self:layout(self.width) end
+end
+
+function LogoRow:build(width)
+    local pad = Kit.pad()
+    local group = VerticalGroup:new{
+        align = "center",
+        VerticalSpan:new{ width = pad },
+        Kit.logo(self.spec.size),
+    }
+    if self.spec.text then
+        table.insert(group, VerticalSpan:new{ width = floor(pad / 2) })
+        table.insert(group, Kit.text(self.spec.text, "title"))
+    end
+    table.insert(group, VerticalSpan:new{ width = pad })
+    return CenterContainer:new{ dimen = Geom:new{ w = width, h = group:getSize().h }, group }
+end
+
+--- The khome logo (a house with an open book), `size` pixels square. Default: about 18 mm.
+function Kit.logo(size)
+    size = size or Kit.mm(18)
+    if lfs.attributes(Kit.LOGO, "mode") == "file" then
+        return IconWidget:new{ file = Kit.LOGO, width = size, height = size, alpha = false }
+    end
+    return Kit.icon("home", size)
+end
+
+--- A centred logo with optional text under it. `opts`: { text =, size = }
+function Kit.logoRow(opts)
+    return LogoRow:new{ spec = opts or {}, width = opts and opts.width }
 end
 
 --- Wrapped explanatory text. `opts`: { role = "small", align = "center", width = }

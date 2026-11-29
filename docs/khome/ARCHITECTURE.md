@@ -135,6 +135,15 @@ built-in list) and user patches are skipped. Nothing is written to settings.
   supervisor runs the updater with progress on screen, then re-executes itself from the
   new version's scripts.
 
+## The clock
+
+Without the Kindle's interface nothing keeps the time right. `khome_time.lua` runs the
+device's NTP tool (`ntpdate` on Kindles, busybox `ntpd` elsewhere) in the background
+when Wi-Fi connects, at most every six hours, with a 30-second watchdog; on success it
+writes the hardware clock and calls the Kindle's `setdate`. The time zone is a fixed
+offset the user picks (`khome_utc_offset`), applied to the process through `TZ` at
+every start: there is no time zone database to use, so no daylight-saving rules.
+
 ## Interface and plugins
 
 | Plugin | Role |

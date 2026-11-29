@@ -27,6 +27,7 @@ local _ = require("gettext")
 local C = require("khome_common")
 local KPM = require("khome_kpm")
 local System = require("khome_system")
+local Time = require("khome_time")
 local Updates = require("khome_updates")
 local Version = require("khome_version")
 
@@ -461,9 +462,11 @@ function khome:onNotCharging()
     end
 end
 
--- Wi-Fi came up: look for a newer khome, quietly, at most once a day.
+-- Wi-Fi came up: look for a newer khome, quietly, at most once a day...
 function khome:onNetworkConnected()
     Updates.backgroundCheck()
+    -- ...and put the clock right (nothing else does, without the Kindle's interface).
+    Time.maybeSync()
 end
 
 -- --------------------------------------------------------------------------

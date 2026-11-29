@@ -130,6 +130,7 @@ function builders.language(wizard, index)
         footer = footer(wizard, index),
         rows = function(page)
             return {
+                Kit.logoRow{ text = "khome" },
                 Kit.textRow(_("Let's set up a few things. It takes about a minute, and you can change all of it later in Settings.")),
                 Kit.choiceRow{
                     title = _("Language"),

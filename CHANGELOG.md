@@ -16,6 +16,8 @@ First version. Nothing in it has run on a real Kindle yet.
   there are and where to find them, instead of leaving them out without a word.
 - Download a dictionary, or connect to Calibre, from Settings.
 - "Starting..." shows while khome loads.
+- The clock sets itself from the internet whenever Wi-Fi connects.
+- A logo.
 - Settings in plain language, with a one-line explanation for every setting.
 - Apps: terminal, Jobman, add-ons, and apps from the Kindle's app manager.
 - Back up and restore your settings; block Amazon's own software updates.
