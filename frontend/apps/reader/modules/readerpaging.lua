@@ -31,8 +31,6 @@ local ReaderPaging = InputContainer:extend{
     pan_rate = 30,  -- default 30 ops, will be adjusted in readerui
     current_page = 0,
     number_of_pages = 0,
-    visible_area = nil,
-    page_area = nil,
     overlap = Screen:scaleBySize(G_defaults:readSetting("DOVERLAPPIXELS")),
 
     page_flipping_mode = false,
@@ -316,7 +314,6 @@ function ReaderPaging:enterSkimMode()
             zoom_mode    = self.view.zoom_mode,
             current_page = self.current_page,
             location     = self:getBookLocation(),
-            visible_area = self.visible_area,
         }
         self.view.document.configurable.text_wrap = 0
         self.view.page_scroll = false
@@ -336,7 +333,6 @@ function ReaderPaging:exitSkimMode()
             self.current_page = 0 -- do not emit extra PageUpdate event
             self:onRestoreBookLocation(self.skim_backup.location)
         end
-        self.visible_area = self.skim_backup.visible_area
         self.skim_backup = nil
     end
 end
@@ -553,12 +549,6 @@ function ReaderPaging:onPageUpdate(new_page_no, orig_mode)
     if self.view.page_scroll and orig_mode ~= "scrolling" then
         self.ui:handleEvent(Event:new("InitScrollPageStates", orig_mode))
     end
-end
-
-function ReaderPaging:onViewRecalculate(visible_area, page_area)
-    -- we need to remember areas to handle page turn event
-    self.visible_area = visible_area:copy()
-    self.page_area = page_area
 end
 
 function ReaderPaging:onGotoPercent(percent)
