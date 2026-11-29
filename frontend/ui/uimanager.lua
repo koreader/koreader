@@ -273,6 +273,28 @@ function UIManager:show(widget, refreshtype, refreshregion, x, y, refreshdither)
     end
 end
 
+--- Shows `widget`, but keeps it right below `sibling` (if still shown) instead of on top of the stack.
+function UIManager:showBelow(widget, sibling)
+    self:show(widget)
+    self:moveBelow(widget, sibling)
+end
+
+--- Moves an already shown `widget` right below `sibling` (if that one is still shown above it).
+function UIManager:moveBelow(widget, sibling)
+    if not sibling then return end
+    local from, to
+    for i = 1, #self._window_stack do
+        local w = self._window_stack[i].widget
+        if w == widget then from = i end
+        if w == sibling then to = i end
+    end
+    if from and to and to < from then
+        local window = table.remove(self._window_stack, from)
+        table.insert(self._window_stack, to, window)
+        self:setDirty("all", "ui")
+    end
+end
+
 --[[--
 Unregisters a widget.
 
@@ -886,6 +908,16 @@ function UIManager:isWidgetShown(widget)
         end
     end
     return false
+end
+
+--- Returns the window-level widget sitting right above `widget` in the window stack (or nil).
+function UIManager:getWidgetAbove(widget)
+    for i = 1, #self._window_stack do
+        if self._window_stack[i].widget == widget then
+            local above = self._window_stack[i + 1]
+            return above and above.widget
+        end
+    end
 end
 
 --- Signals to quit.

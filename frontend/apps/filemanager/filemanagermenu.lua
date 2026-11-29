@@ -1075,6 +1075,8 @@ function FileManagerMenu:onRebuildMenu()
     if was_open and self.menu_container[1] then
         state = self.menu_container[1]:getState()
     end
+    -- Whatever was opened on top of the menu (e.g., an InputDialog) has to stay on top.
+    local above = was_open and UIManager:getWidgetAbove(self.menu_container)
     self:teardownMenu()
 
     if was_open then
@@ -1084,7 +1086,7 @@ function FileManagerMenu:onRebuildMenu()
             if state and menu.restoreState then
                 menu:restoreState(state.path_stack, state.page)
             end
-            UIManager:show(self.menu_container)
+            UIManager:showBelow(self.menu_container, above)
         end)
     end
 end
