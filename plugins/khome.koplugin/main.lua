@@ -538,6 +538,16 @@ function khome:showUpdates()
     end)
 end
 
+-- Unplugged from a computer on a Kindle that serves files while khome runs (MTP):
+-- books may have been copied on, so let the library look again.
+function khome:onNotCharging()
+    if os.getenv("KHOME_USB") == "mtp" then
+        UIManager:nextTick(function()
+            UIManager:broadcastEvent(Event:new("KhomeLibraryChanged"))
+        end)
+    end
+end
+
 -- Wi-Fi came up: look for a newer khome, quietly, at most once a day.
 function khome:onNetworkConnected()
     Updates.backgroundCheck()
