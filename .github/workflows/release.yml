@@ -30,6 +30,8 @@ jobs:
 
   check:
     name: Check
+    # khome: upstream's own job; never run it in the khome fork.
+    if: github.repository == 'koreader/koreader'
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout

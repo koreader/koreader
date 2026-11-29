@@ -1,0 +1,143 @@
+# khome: test, build the Kindle packages, and publish releases.
+#
+#   every push / pull request   run the khome test suites and build all three Kindle packages
+#   a tag like v1.2.3           the same, then publish a GitHub release with the zips and
+#                               sha256sums.txt (what khome's updater on the Kindle looks for)
+#
+# This file is khome's own. Upstream KOReader's workflows are left as they are, apart
+# from a guard that keeps its release/OTA jobs from running in this fork.
+
+name: khome
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: khome-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -eo pipefail {0}
+
+jobs:
+
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    container:
+      # KOReader's own image for emulator builds (same one upstream CI uses).
+      image: koreader/koappimage:6.0.0-22.04
+      options: --user root
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Trust the checkout
+        run: git config --global --add safe.directory '*'
+      - name: Submodules
+        run: git submodule update --init --depth 1 base l10n resources/fonts test
+      - name: Tools for the khome suites
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends busybox-static zip unzip python3-pip shellcheck
+          pip3 install pyte
+      - name: Version
+        run: |
+          echo "khome $(./tools/khome-version.sh), engine $(./tools/describe.sh | head -n 1)"
+          if [[ "${GITHUB_REF_TYPE}" == tag ]]; then ./tools/khome-version.sh --check-tag "${GITHUB_REF_NAME}"; fi
+      - name: Shell lint
+        run: shellcheck -s sh -e SC1090,SC1091,SC2250,SC2034,SC2209 platform/kindle/khome/bin/*.sh platform/kindle/khome/documents/*.sh
+      - name: Build the emulator
+        run: ./kodev build
+      - name: khome suites and specs
+        run: sh tools/khome-tests/run_all.sh
+
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    container:
+      # KOReader's own image with the Kindle cross-toolchains.
+      image: koreader/kokindle:6.0.0-22.04
+      options: --user root
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [kindlehf, kindlepw2, kindle]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Trust the checkout
+        run: git config --global --add safe.directory '*'
+      - name: Submodules
+        run: git submodule update --init --depth 1 base l10n resources/fonts
+      - name: Build the release package
+        env:
+          KHOME_RELEASE_REPO: ${{ github.repository }}
+        run: ./kodev release ${{ matrix.target }}
+      - name: Check the package
+        run: |
+          command -v unzip >/dev/null || (apt-get update && apt-get install -y --no-install-recommends unzip)
+          sh tools/khome-tests/check_release_zip.sh khome-${{ matrix.target }}-v*.zip
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: khome-${{ matrix.target }}
+          path: khome-${{ matrix.target }}-v*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: github.ref_type == 'tag'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Download the packages
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          ls -l
+          # Every package must carry exactly this tag's version.
+          for target in kindlehf kindlepw2 kindle; do
+            test -f "khome-${target}-${GITHUB_REF_NAME}.zip"
+          done
+          sha256sum khome-*-"${GITHUB_REF_NAME}".zip > sha256sums.txt
+          cat sha256sums.txt
+      - name: Release notes
+        run: |
+          # The section of CHANGELOG.md for this version, if there is one.
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            /^## / { on = (index($0, v) > 0) ; next }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "khome ${version}" > notes.md
+          cat notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "khome ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md \
+            dist/khome-*-"${GITHUB_REF_NAME}".zip dist/sha256sums.txt

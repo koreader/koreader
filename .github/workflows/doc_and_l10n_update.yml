@@ -24,6 +24,8 @@ jobs:
 
   update_documentation:
     name: Update documentation
+    # khome: upstream's own job; never run it in the khome fork.
+    if: github.repository == 'koreader/koreader'
     environment: documentation
     runs-on: ubuntu-26.04
     container: &CONTAINER
@@ -55,6 +57,8 @@ jobs:
 
   update_translations:
     name: Update translations
+    # khome: upstream's own job; never run it in the khome fork.
+    if: github.repository == 'koreader/koreader'
     environment: translations
     runs-on: ubuntu-26.04
     container: *CONTAINER

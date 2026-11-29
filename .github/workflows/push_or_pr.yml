@@ -21,6 +21,8 @@ jobs:
   # FIXME: only on PRs?
   lint:
     name: Lint
+    # khome: upstream's own job; never run it in the khome fork.
+    if: github.repository == 'koreader/koreader'
     uses: $/.github/workflows/lint.yml
 
   build:
