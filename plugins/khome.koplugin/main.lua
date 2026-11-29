@@ -50,6 +50,31 @@ function khome:onDispatcherRegisterActions()
     Dispatcher:registerAction("khome_panel", {
         category = "none", event = "khomeShowPanel", title = _("Kindle quick panel"), device = true,
     })
+    Dispatcher:registerAction("khome_wifi_transfer", {
+        category = "none", event = "khomeWifiTransfer", title = _("Send books over Wi-Fi"), device = true,
+    })
+end
+
+function khome:onkhomeWifiTransfer()
+    self:showWifiTransfer()
+    return true
+end
+
+-- "Send books to this Kindle": a page served from the device, opened by scanning a code.
+function khome:showWifiTransfer()
+    if self.transfer_screen and not self.transfer_screen.closed then return end
+    -- Loaded on first use: it pulls in the server and its page.
+    local TransferScreen = require("khome_transfer_screen")
+    self.transfer_screen = TransferScreen:new{}
+    UIManager:show(self.transfer_screen)
+end
+
+-- A book arrived (Wi-Fi transfer, the store): let the stock file browser show it.
+function khome:onKhomeLibraryChanged()
+    local FileManager = require("apps/filemanager/filemanager")
+    if FileManager.instance then
+        FileManager.instance:onRefresh()
+    end
 end
 
 function khome:onkhomeShowPanel()
@@ -82,8 +107,8 @@ function khome:showPanel()
             { text = _("Kindle info"), callback = act(function() self:showInfo() end) },
             {
                 text = _("Terminal"),
-                enabled = self.ui.terminal ~= nil,
-                callback = act(function() self.ui:handleEvent(Event:new("TerminalStart")) end),
+                enabled = self.ui.inkterm ~= nil,
+                callback = act(function() self.ui:handleEvent(Event:new("InkTermOpen")) end),
             },
         },
         {
@@ -411,11 +436,11 @@ function khome:terminalItems()
     return {
         {
             text = _("Terminal"),
-            enabled_func = function() return self.ui.terminal ~= nil end,
+            enabled_func = function() return self.ui.inkterm ~= nil end,
             callback = function()
-                UIManager:nextTick(function() self.ui:handleEvent(Event:new("TerminalStart")) end)
+                UIManager:nextTick(function() self.ui:handleEvent(Event:new("InkTermOpen")) end)
             end,
-            help_text = _("A shell that runs inside khome. If this is greyed out, enable \"Terminal emulator\" in Plugin management."),
+            help_text = _("A command line that runs inside khome."),
         },
     }
 end
@@ -533,6 +558,11 @@ function khome:addToMainMenu(menu_items)
             {
                 text = _("Power"),
                 sub_item_table_func = function() return self:powerItems() end,
+            },
+            {
+                text = _("Send books over Wi-Fi"),
+                help_text = _("Shows a code to scan with your phone, or an address to type on a computer, to send books to this Kindle without a cable."),
+                callback = function() self:showWifiTransfer() end,
             },
         },
     }

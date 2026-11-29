@@ -111,7 +111,7 @@ end
 -- ---------------------------------------------------------------- load plugin
 local khome = dofile(plugin_dir .. "/main.lua")
 local fake_ui = { menu = { registerToMainMenu = function(_, p) events.registered = p end },
-                  handleEvent = function(_, ev) table.insert(events, ev.name) end, terminal = {} }
+                  handleEvent = function(_, ev) table.insert(events, ev.name) end, inkterm = {} }
 local kh = khome:new{ ui = fake_ui }
 kh:init()
 local C = require("khome_common")
@@ -126,7 +126,7 @@ local top = mi.khome_kindle
 check("Kindle menu in the gear tab", top and top.sorting_hint == "setting" and top.text == "Kindle")
 local names = {}
 for _, it in ipairs(top.sub_item_table) do table.insert(names, it.text) end
-check("sections: " .. table.concat(names, ", "), #names == 6)
+check("sections: " .. table.concat(names, ", "), #names == 7 and names[7] == "Send books over Wi-Fi")
 
 print("Wi-Fi")
 local wifi = top.sub_item_table[1].sub_item_table
@@ -210,9 +210,9 @@ end
 
 print("Terminal")
 local term = top.sub_item_table[4].sub_item_table_func()
-check("KOReader terminal enabled", term[1].enabled_func() == true)
+check("terminal enabled when InkTerm is loaded", term[1].enabled_func() == true)
 term[1].callback()
-check("TerminalStart event", events[#events] == "TerminalStart")
+check("opens InkTerm", events[#events] == "InkTermOpen")
 check("no kTerm entry", #term == 1)
 
 print("khome settings")
