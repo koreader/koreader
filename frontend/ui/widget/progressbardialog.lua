@@ -145,7 +145,7 @@ function ProgressbarDialog:init()
                             if self._confirm_box then return end
                             self._confirm_box = ConfirmBox:new {
                                 text = self.cancel_confirm_text or _("Cancel this operation?"),
-                                ok_text = _("Cancel"),
+                                ok_text = _("Stop"),
                                 cancel_text = _("Continue"),
                                 ok_callback = function()
                                     self._confirm_box = nil
