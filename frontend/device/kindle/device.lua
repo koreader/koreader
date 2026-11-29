@@ -420,7 +420,9 @@ local Kindle = Generic:extend{
     supportsExternalKeyboard = yes,
     -- NOTE: We can cheat by adding a platform-specific entry here, because the only code that will check for this is here.
     isSpecialOffers = isSpecialOffers(),
-    hasOTAUpdates = yes,
+    -- khome: updates are khome releases, installed by khome's own updater (Settings > Updates);
+    --        upstream KOReader builds must never be offered here.
+    hasOTAUpdates = no,
     hasFastWifiStatusQuery = yes,
     hasWifiRestore = yes,
     -- NOTE: HW inversion is generally safe on mxcfb Kindles
@@ -791,9 +793,12 @@ function Kindle:powerOff()
     end
 end
 
-function Kindle:khomeRequestRecovery()
-    if isKhomeSession() then
-        khomeScheduleAction("recovery")
+-- khome: ask the supervisor for something that happens once we have quit:
+--        "recovery" (open the Recovery menu) or "update" (install the latest khome release).
+--        Returns true when the request was left for it; the caller then quits KOReader.
+function Kindle:khomeRequest(action)
+    if isKhomeSession() and (action == "recovery" or action == "update") then
+        khomeScheduleAction(action)
         return true
     end
 end

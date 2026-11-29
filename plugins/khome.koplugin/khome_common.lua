@@ -95,12 +95,11 @@ function C.showText(title, text)
 end
 
 --[[
-Run a shell command in the background and call on_done(exit_code, output) when
-it finishes. KOReader stays usable meanwhile; tapping away the "working" message
-doesn't stop the command.
+Run a shell command in the background and call on_done(exit_code, output) when it
+finishes, without showing anything. KOReader stays usable meanwhile.
 --]]
 local job_counter = 0
-function C.runJob(title, cmd, on_done)
+function C.runQuiet(cmd, on_done)
     job_counter = job_counter + 1
     local base = string.format("%s/khome-job.%d.%d", P.var_tmp, os.time(), job_counter)
     local out, rc, rc_tmp = base .. ".log", base .. ".rc", base .. ".rc.tmp"
@@ -109,21 +108,31 @@ function C.runJob(title, cmd, on_done)
     logger.dbg("khome: running", cmd)
     os.execute(shell)
 
-    local info = InfoMessage:new{ text = title }
-    UIManager:show(info)
     local function poll()
         local code = C.readFirstLine(rc)
         if not code then
             UIManager:scheduleIn(1, poll)
             return
         end
-        UIManager:close(info)
         local output = C.stripAnsi(C.readAll(out) or "")
         os.remove(out)
         os.remove(rc)
         if on_done then on_done(tonumber(code) or -1, output) end
     end
     UIManager:scheduleIn(1, poll)
+end
+
+--[[
+The same, with a "working" message on screen until it is done. Tapping the message
+away doesn't stop the command.
+--]]
+function C.runJob(title, cmd, on_done)
+    local info = InfoMessage:new{ text = title }
+    UIManager:show(info)
+    C.runQuiet(cmd, function(code, output)
+        UIManager:close(info)
+        if on_done then on_done(code, output) end
+    end)
 end
 
 function C.iskhomeSession()

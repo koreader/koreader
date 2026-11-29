@@ -86,7 +86,13 @@ package.preload["util"] = function() return {
     diskUsage = function() return { total = 6 * 1024 ^ 3, available = 4 * 1024 ^ 3 } end,
     getFriendlySize = function(b) return string.format("%.1f GB", b / 1024 ^ 3) end,
 } end
-package.preload["version"] = function() return { getCurrentRevision = function() return "v2026.07.1" end } end
+local fake_settings = {}
+G_reader_settings = { -- luacheck: ignore
+    readSetting = function(_, k) return fake_settings[k] end,
+    saveSetting = function(_, k, v) fake_settings[k] = v end,
+    delSetting = function(_, k) fake_settings[k] = nil end,
+}
+package.preload["version"] = function() return { getCurrentRevision = function() return "v2026.07.1" end, getShortVersion = function() return "2026.07.1" end } end
 package.preload["ui/otamanager"] = function() return { fetchAndProcessUpdate = function() events.ota = true end } end
 -- Column-major results, like lua-ljsqlite3's conn:exec (fed from a JSON-ish dump made by python sqlite3)
 package.preload["lua-ljsqlite3/init"] = function()
@@ -226,10 +232,15 @@ shown = {}
 home[2].callback()
 drain(5)
 check("Check versions runs khomeupdate.sh check", shown[#shown] and shown[#shown].text and shown[#shown].text:find("fake khomeupdate check"))
-home[3].callback()
-check("Update KOReader uses the built-in updater", events.ota == true)
+check("Updates entry, no badge when nothing is known", home[3].text_func() == "Updates")
 shown = {}
-home[4].callback()
+home[3].callback()
+drain(5)
+check("Updates asks khomeupdate.sh, never KOReader's own updater",
+    events.ota == nil and shown[#shown] and shown[#shown].text and shown[#shown].text:find("Couldn't check for updates", 1, true))
+check("Open Recovery only inside a khome session on a Kindle", home[4].enabled_func() == false)
+shown = {}
+home[5].callback()
 check("log viewer", shown[1] and shown[1].text:find("khome started"))
 
 print("Kindle quick panel (for gestures and home-screen shortcuts)")

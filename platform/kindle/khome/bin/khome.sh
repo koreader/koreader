@@ -297,6 +297,48 @@ wait_for_app() { # id
     return 1
 }
 
+# --- updates -------------------------------------------------------------------------
+
+# Install the latest khome release (asked for from khome's Updates screen). khome is
+# stopped while its files are replaced; progress is shown line by line. Afterwards the
+# supervisor itself is replaced by the new version's.
+run_update() {
+    log "Updating khome."
+    scr_init
+    keep_awake 1
+    scr_message "Updating khome" "Keep the Kindle on Wi-Fi." "This takes a few minutes."
+    out="$RUN_DIR/update.out"
+    rm -f "$RUN_DIR/update.rc"
+    # The updater on the drive, not our copy: it is the one that knows this release.
+    (
+        "$SH" "$KHOME_DIR/bin/khomeupdate.sh" update 2>&1
+        echo $? >"$RUN_DIR/update.rc"
+    ) | while IFS= read -r line; do
+        echo "$line" >>"$out"
+        scr_status "$line"
+    done
+    rc="$(cat "$RUN_DIR/update.rc" 2>/dev/null)"
+    last="$(tail -n 1 "$out" 2>/dev/null)"
+    rm -f "$out" "$RUN_DIR/update.rc"
+    keep_awake 0
+    if [ "$rc" = 0 ]; then
+        log "Update finished: $last"
+        scr_message "khome" "Starting..."
+        # Carry on as the new version's supervisor.
+        if [ -f "$KHOME_DIR/bin/khome.sh" ] && [ -f "$KHOME_DIR/bin/khomelib.sh" ]; then
+            cp -f "$KHOME_DIR/bin/"*.sh "$RUN_DIR/" 2>/dev/null
+            rm -f "$SUP_PID_FILE"
+            touch "$MANUAL_FLAG"
+            exec "$SH" "$RUN_DIR/khome.sh"
+        fi
+        return 0
+    fi
+    log "Update failed: $last"
+    scr_message "The update didn't finish" "${last#ERROR: }" "" "khome will start again in a moment."
+    sleep "${KHOME_UPDATE_PAUSE:-8}"
+    return 0
+}
+
 # --- Recovery ------------------------------------------------------------------------
 
 # Show the Recovery menu until the user picks something that ends it. Returns when
@@ -473,6 +515,11 @@ while :; do
         recovery)
             set_fails 0
             recovery "Opened on request."
+            continue
+            ;;
+        update)
+            set_fails 0
+            run_update
             continue
             ;;
     esac

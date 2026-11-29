@@ -1,10 +1,6 @@
 # khome settings. Plain shell variables; edit over USB with any text editor.
-# Delete a line to get its default back.
-
-# Where khome updates come from: the GitHub repo (owner/name) of this fork, and the
-# release zip prefix (<prefix>-<build>-<version>.zip). The build sets both.
-RELEASE_REPO=OWNER/khome
-ASSET_PREFIX=khome
+# Delete a line to get its default back. Updates never replace this file: it is
+# created from khome.cfg.sample the first time khome is installed.
 
 # Failed starts in a row (counted across restarts) before Recovery opens by itself.
 MAX_FAILS=3

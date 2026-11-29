@@ -52,8 +52,11 @@ USB_MODE=auto
 USB_TIMEOUT=3600
 
 kh_load_cfg() {
-    # shellcheck source=/dev/null
-    [ -f "$KHOME_DIR/khome.cfg" ] && . "$KHOME_DIR/khome.cfg"
+    # release.cfg comes with each release; khome.cfg is the user's and wins.
+    for cfg in "$KHOME_DIR/release.cfg" "$KHOME_DIR/khome.cfg"; do
+        # shellcheck source=/dev/null
+        [ -f "$cfg" ] && . "$cfg"
+    done
     case "$BOOT_DELAY" in '' | *[!0-9]*) BOOT_DELAY=0 ;; esac
     case "$TAP_TO_SKIP" in 0) ;; *) TAP_TO_SKIP=1 ;; esac
     case "$MAX_FAILS" in '' | *[!0-9]* | 0) MAX_FAILS=3 ;; esac

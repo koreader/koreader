@@ -1,0 +1,8 @@
+# The khome version being worked towards. A release is this number tagged as
+# v<KHOME_VERSION> (for example v0.1.0); builds made before that tag exists are
+# called <KHOME_VERSION>-dev-g<commit>. Bump it right after each release.
+KHOME_VERSION=0.1.0
+
+# The upstream KOReader release this fork is based on. Only used to name the reading
+# engine when upstream's tags are not in the clone (a shallow or tag-less checkout).
+ENGINE_BASE=v2026.07.1

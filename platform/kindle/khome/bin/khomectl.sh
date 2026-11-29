@@ -113,6 +113,10 @@ do_install() {
     initctl reload-configuration >/dev/null 2>&1
 
     step "Finishing..."
+    # The settings file is the user's: made once, never replaced.
+    if [ ! -f "$KHOME_DIR/khome.cfg" ] && [ -f "$KHOME_DIR/khome.cfg.sample" ]; then
+        cp "$KHOME_DIR/khome.cfg.sample" "$KHOME_DIR/khome.cfg"
+    fi
     rm -rf "$KILL_SWITCH" "$RECOVERY_FLAG" "$RECOVERY_FLAG2"
     rm -f "$FAILS_FILE" "$STOCK_FLAG"
     log "Installed; khome starts at boot."

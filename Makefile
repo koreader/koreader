@@ -13,6 +13,13 @@ RELEASE_EPOCH := $(word 3,$(DESCRIBE))
 ifeq (,$(and $(VERSION),$(RELEASE_DATE),$(RELEASE_EPOCH)))
   $(error failed to determine version)
 endif
+# khome: khome has its own version (khome.version, tags like v1.2.3); VERSION above
+#        stays the KOReader engine version.
+KHOME_VERSION := $(shell ./tools/khome-version.sh)
+KHOME_RELEASE_REPO := $(shell ./tools/khome-version.sh --repo)
+ifeq (,$(KHOME_VERSION))
+  $(error failed to determine the khome version)
+endif
 
 MACHINE=$(TARGET_MACHINE)
 ifdef KODEBUG
@@ -128,6 +135,8 @@ endef
 all: base mo
 	install -d $(INSTALL_DIR)/koreader
 	rm -f $(INSTALL_DIR)/koreader/git-rev; echo "$(VERSION)_$(DIST)" > $(INSTALL_DIR)/koreader/git-rev
+	# khome: the khome version, next to the engine's git-rev
+	rm -f $(INSTALL_DIR)/koreader/khome-version; echo "v$(KHOME_VERSION)" > $(INSTALL_DIR)/koreader/khome-version
 ifdef ANDROID
 	rm -f android-fdroid-version; echo -e "$(ANDROID_NAME)\n$(ANDROID_VERSION)" > koreader-android-fdroid-latest
 endif

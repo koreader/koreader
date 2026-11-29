@@ -27,6 +27,8 @@ local _ = require("gettext")
 
 local C = require("khome_common")
 local KPM = require("khome_kpm")
+local Updates = require("khome_updates")
+local Version = require("khome_version")
 
 local P = C.paths
 
@@ -187,7 +189,8 @@ function khome:showInfo()
     put(_("Model"), prettyModel(Device.model))
     put(_("Serial number"), C.readFirstLine(P.usid))
     put(_("Firmware"), firmware())
-    put(_("khome version"), require("version"):getCurrentRevision())
+    put(_("khome version"), Version.pretty(Version.current()))
+    put(_("Reading engine"), T(_("KOReader %1"), Version.engine()))
     sep()
 
     local powerd = Device:getPowerDevice()
@@ -474,11 +477,27 @@ function khome:homeItems()
             end,
         },
         {
-            text = _("Check for khome updates"),
-            callback = function()
-                require("ui/otamanager"):fetchAndProcessUpdate()
+            text_func = function()
+                return Updates.available() and _("Updates (one is ready)") or _("Updates")
             end,
-            help_text = _("Uses the built-in updater, which downloads khome releases and is safe while khome is running."),
+            keep_menu_open = true,
+            callback = function() self:showUpdates() end,
+            help_text = _("Checks for a newer khome and installs it. Your books and settings stay."),
+        },
+        {
+            text = _("Open Recovery"),
+            enabled_func = function() return C.iskhomeSession() and Device.khomeRequest ~= nil end,
+            callback = function()
+                UIManager:show(ConfirmBox:new{
+                    text = _("Close khome and open Recovery?\n\nRecovery can start khome without add-ons, connect to a computer, or bring back the Kindle's own screen."),
+                    ok_text = _("Open Recovery"),
+                    ok_callback = function()
+                        if Device:khomeRequest("recovery") then
+                            self.ui:handleEvent(Event:new("Exit"))
+                        end
+                    end,
+                })
+            end,
         },
         {
             text = _("View log"),
@@ -492,6 +511,36 @@ function khome:homeItems()
             end,
         },
     }
+end
+
+-- Check for a newer khome and offer to install it.
+function khome:showUpdates()
+    local info_msg = InfoMessage:new{ text = _("Checking for updates…") }
+    UIManager:show(info_msg)
+    Updates.check(function(info)
+        UIManager:close(info_msg)
+        if info.state == "update" or info.state == "missing" or info.state == "wrongbuild" then
+            local text = info.summary
+            if info.notes then
+                text = text .. "\n\n" .. _("What's new:") .. "\n" .. info.notes
+            end
+            UIManager:show(ConfirmBox:new{
+                text = text,
+                ok_text = _("Install"),
+                cancel_text = _("Later"),
+                ok_callback = function() Updates.install(self.ui, info) end,
+            })
+        else
+            UIManager:show(InfoMessage:new{
+                text = info.summary .. "\n\n" .. Version.display(),
+            })
+        end
+    end)
+end
+
+-- Wi-Fi came up: look for a newer khome, quietly, at most once a day.
+function khome:onNetworkConnected()
+    Updates.backgroundCheck()
 end
 
 -- --------------------------------------------------------------------------

@@ -14,9 +14,16 @@ export TZ=UTC
 
 release_date="$(git show -s --format=format:"%cd" --date=short HEAD)"
 
-if out="$(git describe --match='v[0-9]*' HEAD 2>&1)"; then
+# khome: this is the *engine* version. Only upstream KOReader tags (vYYYY.MM...) count;
+#        khome's own tags (v1.2.3) are handled by tools/khome-version.sh.
+if out="$(git describe --match='v[0-9][0-9][0-9][0-9].[0-9][0-9]*' HEAD 2>&1)"; then
     version="${out}"
     epoch_rev="${version%%-*}"
+elif engine_base="$(sed -n 's/^ENGINE_BASE=//p' khome.version 2>/dev/null)" && [[ -n "${engine_base}" ]]; then
+    # khome: upstream's tags are not in this clone: name the engine after the release
+    #        the fork is based on.
+    version="${engine_base}-0-g$(git rev-parse --short=10 @)"
+    epoch_rev='@'
 else
     # No tag, shallow clone?
     printf '%s\n' "${ANSI_MAGENTA}WARNING: cannot describe current git revision:${ANSI_RESET} ${out}" 1>&2

@@ -58,7 +58,7 @@ trap 'rm -f "$FAKE_T/vartmp/fake_running"; exit 143' TERM
 n=0; while [ "$n" -lt "$((${2:-0} * 5))" ]; do usleep 200000; n=$((n + 1)); done
 rm -f "$FAKE_T/vartmp/fake_running"
 case "${3:-none}" in
-    reboot | poweroff | recovery) echo "$3" >"$FAKE_T/vartmp/khome.action" ;;
+    reboot | poweroff | recovery | update) echo "$3" >"$FAKE_T/vartmp/khome.action" ;;
     handoff=*) echo "${3#handoff=}" >"$FAKE_T/vartmp/khome.handoff" ;;
     devreboot) kill -9 "$PPID"; exit 0 ;;  # whole device "reboots": supervisor dies too
 esac
@@ -121,7 +121,8 @@ EOS
     chmod +x "$T/stubs/"*
     echo "BOOT_IMAGE=/boot quiet" >"$T/cmdline"
     mkdir -p "$T/lib"; touch "$T/lib/ld-linux-armhf.so.3"
-    echo "v2026.07.1" >"$T/us/koreader/git-rev"; echo "x /lib/ld-linux-armhf.so.3 x" >"$T/us/koreader/luajit"
+    echo "v2026.07.1_kindlehf" >"$T/us/koreader/git-rev"; echo "x /lib/ld-linux-armhf.so.3 x" >"$T/us/koreader/luajit"
+    echo "v0.1.0" >"$T/us/koreader/khome-version"
 }
 
 kenv() {
@@ -378,12 +379,26 @@ KHOME_TMP="$T/tmp" run_sup; wait
 check "Jobman ran in recovery mode from tmpfs" grep -q "jobman --recovery khome in $T/tmp/jobman" "$T/jobmancalls"
 check "back to the menu, then khome started" [ "$(count_calls)" = 4 ]
 
+echo "29d. Update asked for from khome's Updates screen"
+setup update "0 0 update" "0 0 none"
+printf '#!/bin/sh\necho "Downloading..."\necho "khome v0.1.0 -> v0.2.0 done."\necho "# new version" >>"%s/us/khome/bin/khome.sh"\n' "$T" >"$T/us/khome/bin/khomeupdate.sh"
+run_sup
+check "progress shown" sh -c "grep -q 'Updating khome' '$T/screen' && grep -q 'Downloading...' '$T/screen'"
+check "carried on as the new version's supervisor" grep -q "# new version" "$T/vartmp/khome/khome.sh"
+check "khome started again" [ "$(count_calls)" = 2 ]
+check "not counted as a crash" [ "$(fails_val)" = 0 ]
+setup updatefail "0 0 update" "0 0 none"
+printf '#!/bin/sh\necho "ERROR: The download stopped. Check Wi-Fi and try again."\nexit 1\n' >"$T/us/khome/bin/khomeupdate.sh"
+KHOME_UPDATE_PAUSE=1 run_sup
+check "failure explained on screen, in plain words" sh -c "grep -q \"The update didn't finish\" '$T/screen' && grep -q 'The download stopped. Check Wi-Fi' '$T/screen'"
+check "khome comes back anyway" [ "$(count_calls)" = 2 ]
+
 echo "30. Install: checks, boot job, restart"
 setup ctl; rm -f "$T/us/khome/khome.cfg"
 out="$(run_ctl install)"; echo "$out" | sed 's/^/     | /'
 check "boot job copied" cmp -s "$T/us/khome/khome.conf" "$T/etc_upstart/khome.conf"
 check "system files opened for writing, then closed again" sh -c "grep -q 'mntroot rw' '$T/syscalls' && tail -n 3 '$T/syscalls' | grep -q 'mntroot ro'"
-check "existing khome build kept when offline" log_has "offline"
+check "existing khome build accepted without going online" sh -c "echo \"$out\" | grep -q 'khome v0.1.0 is ready'"
 check "six numbered steps shown" sh -c "echo \"$out\" | grep -c '^\[[1-6]/6\]' | grep -q '^6\$'"
 sleep 4; check "restarts into khome" sys_has "^reboot"
 : >"$T/syscalls"; out="$(run_ctl install --no-restart)"

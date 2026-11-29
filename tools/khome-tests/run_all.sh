@@ -4,7 +4,6 @@
 #
 #   sh tools/khome-tests/run_all.sh            everything
 #   sh tools/khome-tests/run_all.sh --quick    skip the busted specs
-#   KHOME_UPDATE_ZIPS=<dir> ...                also run the updater suite against release zips
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$REPO/tools/khome-tests"
 cd "$REPO" || exit 1
@@ -30,11 +29,7 @@ if python3 -c 'import pyte' 2>/dev/null; then
 else
     echo "== terminal engine vs pyte: skipped (pip install pyte)"
 fi
-if [ -n "$KHOME_UPDATE_ZIPS" ]; then
-    run "updater" sh "$HERE/run_update_tests.sh" "$KHOME_UPDATE_ZIPS"
-else
-    echo "== updater: skipped (set KHOME_UPDATE_ZIPS to a folder with release zips)"
-fi
+run "updater" sh "$HERE/run_update_tests.sh"
 if [ "$1" != --quick ]; then
     for spec in spec/unit/khome*_spec.lua spec/unit/inkterm*_spec.lua; do
         [ -f "$spec" ] || continue
