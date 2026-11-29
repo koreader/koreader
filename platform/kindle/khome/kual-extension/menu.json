@@ -1,0 +1,66 @@
+{
+	"items": [
+		{
+			"name": "khome",
+			"priority": 1,
+			"items": [
+				{
+					"name": "Start khome now",
+					"priority": 1,
+					"action": "/bin/sh",
+					"params": "/mnt/us/khome/bin/khomectl.sh start",
+					"exitmenu": true
+				},
+				{
+					"name": "Install (replace Kindle UI at boot)",
+					"priority": 2,
+					"action": "/bin/sh",
+					"params": "/mnt/us/khome/bin/khomectl.sh install",
+					"exitmenu": false
+				},
+				{
+					"name": "Autostart on",
+					"priority": 3,
+					"action": "/bin/sh",
+					"params": "/mnt/us/khome/bin/khomectl.sh on",
+					"exitmenu": false
+				},
+				{
+					"name": "Autostart off",
+					"priority": 4,
+					"action": "/bin/sh",
+					"params": "/mnt/us/khome/bin/khomectl.sh off",
+					"exitmenu": false
+				},
+				{
+					"name": "Status",
+					"priority": 5,
+					"action": "/bin/sh",
+					"params": "/mnt/us/khome/bin/khomectl.sh status",
+					"exitmenu": false
+				},
+				{
+					"name": "Check versions",
+					"priority": 6,
+					"action": "/bin/sh",
+					"params": "/mnt/us/khome/bin/khomectl.sh check",
+					"exitmenu": false
+				},
+				{
+					"name": "Update khome",
+					"priority": 7,
+					"action": "/bin/sh",
+					"params": "/mnt/us/khome/bin/khomectl.sh update",
+					"exitmenu": false
+				},
+				{
+					"name": "Uninstall",
+					"priority": 8,
+					"action": "/bin/sh",
+					"params": "/mnt/us/khome/bin/khomectl.sh uninstall",
+					"exitmenu": false
+				}
+			]
+		}
+	]
+}
