@@ -55,6 +55,7 @@ local ReaderView = OverlapGroup:extend{
     emitHintPageEvent = nil,
 
     -- visible area within current viewing page
+    -- NOTE: changes to this and page_area must publish ViewRecalculate.
     visible_area = nil,
     -- dimen for current viewing page
     page_area = nil,
@@ -892,6 +893,7 @@ function ReaderView:restoreViewContext(ctx)
             self.state = ctx[1]
             self.visible_area = ctx[2]
             self.page_area = ctx[3]
+            self.ui:handleEvent(Event:new("ViewRecalculate", self.visible_area, self.page_area))
             return true
         end
     end
@@ -1073,6 +1075,9 @@ function ReaderView:onReaderFooterVisibilityChange()
             self.ui:handleEvent(Event:new("SetDimensions", Screen:getSize()))
             self.visible_area.x = x
             self.visible_area.y = y
+            if not self.page_scroll then
+                self.ui:handleEvent(Event:new("ViewRecalculate", self.visible_area, self.page_area))
+            end
 
             -- Now, for scroll mode, ReaderView:recalculate does *not* affect any of the actual page_states,
             -- so we'll fudge the bottom page's visible area ourselves,
