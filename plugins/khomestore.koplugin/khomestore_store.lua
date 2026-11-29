@@ -56,7 +56,7 @@ Show `url` as a QR code. Never ask for card details.
 
 ## The provider
 
-    store:providerId()             -- "curated" | "mock" | "ebookscom"
+    store:providerId()             -- "curated" | "mock"
     store:providerName()           -- a name a reader may see
     store:capabilities()           -- { search, browse, library, download, purchase_handoff, sign_in }: hide what is false
     store:setProvider(id)          -- switch (saved in the setting `khome_store_provider`)
@@ -70,7 +70,6 @@ Display helpers: `Store.formatPrice(price)`, `Store.formatAuthors(book)`,
 
 local Curated = require("khomestore_curated")
 local Device = require("device")
-local EbooksCom = require("khomestore_ebookscom")
 local Event = require("ui/event")
 local Filter = require("khomestore_filter")
 local Mock = require("khomestore_mock")
@@ -87,7 +86,6 @@ local _ = require("gettext")
 local PROVIDERS = {
     mock = Mock,
     curated = Curated,
-    ebookscom = EbooksCom,
 }
 local DEFAULT_PROVIDER = "curated"
 local SETTING_PROVIDER = "khome_store_provider"
@@ -269,7 +267,7 @@ end
 -- Provider
 -- ---------------------------------------------------------------------------
 
---- The active provider's id: "curated", "mock" or "ebookscom".
+--- The active provider's id: "curated" or "mock".
 function Store:providerId()
     return PRIVATE[self].provider_id
 end

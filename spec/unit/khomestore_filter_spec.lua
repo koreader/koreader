@@ -260,7 +260,7 @@ describe("khomestore DRM-free gate", function()
             for __, section in ipairs(sections) do
                 assertClean(section.items)
             end
-            assert.is_true(switching:setProvider("ebookscom"))
+            assert.is_true(switching:setProvider("curated"))
             assert.is_nil((get(function(cb) switching:book("mock-003", cb) end)))
             assert.is_true(switching:setProvider("mock"))
             assert.is_nil((get(function(cb) switching:book("mock-003", cb) end)))

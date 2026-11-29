@@ -14,15 +14,13 @@ Pieces:
     khomestore_filter     the DRM-free gate (nothing protected gets past it)
     khomestore_curated    hand-checked picks (the provider from day one)
     khomestore_mock       a pretend shop for development (KHOME_STORE_MOCK=1) and tests
-    khomestore_ebookscom  placeholder, not connected
     khomestore_opds       free catalogs (Project Gutenberg, Standard Ebooks)
     khomestore_secrets    the saved sign-in session (mode 600)
 --]]
 
-local InfoMessage = require("ui/widget/infomessage")
+local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
-local _ = require("gettext")
 
 local Opds = require("khomestore_opds")
 local Store = require("khomestore_store")
@@ -57,11 +55,9 @@ function KhomeStore:openOpdsCatalog(catalog)
     return Opds.open(self.ui, catalog)
 end
 
---- Placeholder until khomeui provides the Store screens.
+--- Opens the Store tab (khomeui shows it).
 function KhomeStore:onKhomeStoreOpen()
-    UIManager:show(InfoMessage:new{
-        text = _("The Store isn't ready yet. It will arrive in a later update."),
-    })
+    UIManager:broadcastEvent(Event:new("KhomeShowTab", "store"))
     return true
 end
 

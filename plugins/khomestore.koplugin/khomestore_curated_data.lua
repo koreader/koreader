@@ -6,8 +6,8 @@ and only after checking BOTH of these for the title:
 
   1. The shop sells it DRM-free (no Readium LCP, no Adobe DRM) in every format listed
      here. If the shop's page doesn't say so plainly, leave the title out.
-  2. The shop's terms allow linking to that page this way (for eBooks.com: through its
-     affiliate programme, or with written permission).
+  2. The shop's terms allow linking to that page this way (many shops only allow it
+     through an affiliate programme, or with written permission).
 
 Never copy entries in bulk from a shop's website, and never fill this file with a
 program that reads a shop's pages.

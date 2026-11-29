@@ -97,8 +97,6 @@ describe("khomestore facade", function()
         end)
 
         it("uses the setting when there is one", function()
-            G_reader_settings:saveSetting("khome_store_provider", "ebookscom")
-            assert.are.equal("ebookscom", Store:new():providerId())
             G_reader_settings:saveSetting("khome_store_provider", "mock")
             assert.are.equal("mock", Store:new():providerId())
             G_reader_settings:saveSetting("khome_store_provider", "no-such-store")
@@ -125,10 +123,8 @@ describe("khomestore facade", function()
             for __, name in ipairs{ "search", "browse", "library", "download", "purchase_handoff", "sign_in" } do
                 assert.is_true(caps[name], name)
             end
-            local stub = Store:new{ provider = "ebookscom" }
-            for name, enabled in pairs(stub:capabilities()) do
-                assert.is_false(enabled, name)
-            end
+            -- A shop that is not offered (any more) is never selected.
+            assert.are.equal("curated", Store:new{ provider = "ebookscom" }:providerId())
             assert.are.equal("Demo store", store:providerName())
         end)
 
