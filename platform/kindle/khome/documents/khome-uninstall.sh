@@ -1,5 +1,11 @@
 #!/bin/sh
 # Name: khome - Uninstall
 # Author: khome
-# Put the Kindle UI back at boot and remove khome's boot job.
-/bin/sh /mnt/us/khome/bin/khomectl.sh uninstall
+# Make the Kindle start the normal way again. Your books and khome's files stay.
+CTL=/mnt/us/khome/bin/khomectl.sh
+if [ ! -f "$CTL" ]; then
+    echo "khome's files are missing from this Kindle."
+    echo "Copy the khome folder from the khome download to the Kindle again."
+    exit 1
+fi
+exec /bin/sh "$CTL" uninstall

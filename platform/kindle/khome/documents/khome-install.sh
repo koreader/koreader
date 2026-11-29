@@ -1,5 +1,11 @@
 #!/bin/sh
 # Name: khome - Install
 # Author: khome
-# Make KOReader replace the Kindle UI at boot. Safe to run again to turn autostart back on.
-/bin/sh /mnt/us/khome/bin/khomectl.sh install
+# Start khome when the Kindle starts. Safe to run again: it repairs whatever is missing.
+CTL=/mnt/us/khome/bin/khomectl.sh
+if [ ! -f "$CTL" ]; then
+    echo "khome's files are missing from this Kindle."
+    echo "Copy the khome folder from the khome download to the Kindle again."
+    exit 1
+fi
+exec /bin/sh "$CTL" install
