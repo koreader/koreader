@@ -8,18 +8,17 @@ a milestone is only *done* once its section there has been ticked on hardware.
 Status words: **done** (on a device), **built** (code and off-device tests complete),
 **partly** (some of it built), **not started**.
 
-## Open questions for the owner
+## Decisions from the owner (2026-11-28)
 
-1. Which Kindles will be used for testing? (Decides which USB path and which build to
-   prove first. Default so far: `kindlehf`, firmware 5.16.3+.)
-2. eBooks.com: is there partner or affiliate access, or should the request in
-   `docs/khome/EBOOKS_COM_REQUEST.md` be sent? Until then the Store shows the free
-   catalogs and an empty curated list.
-3. Will SSH be enabled on the test Kindle (Jobman, SSH over USB/Wi-Fi), so the device
-   checklist can be run directly?
-4. The Kindle cross-toolchain and KOReader's build container are third-party
-   downloads: may they be used locally to build a real package? (CI already uses the
-   container.)
+1. Test target: the default, `kindlehf` (firmware 5.16.3+) first; `kindlepw2` and
+   `kindle` are kept building.
+2. eBooks.com: no partner or affiliate access. The Store uses the mock provider in
+   development, the free catalogs and an empty curated list; the request in
+   `docs/khome/EBOOKS_COM_REQUEST.md` stays a draft until the owner sends it.
+3. No SSH on the test Kindle: everything is tested off-device, and the owner runs
+   `docs/khome/DEVICE_TEST.md` by hand.
+4. The Kindle cross-toolchain and KOReader's build container are **not** to be used
+   locally. Real packages are built by CI only.
 
 ## 1. Boot, Recovery, USB/MTP, Wi-Fi transfer: built
 
@@ -62,7 +61,7 @@ Status words: **done** (on a device), **built** (code and off-device tests compl
 |---|---|
 | Provider interface, realistic mock, DRM-free only | Built and tested (135 specs). The DRM-free gate cannot be bypassed from the UI layer. |
 | Store screens (home, search, categories, book page, QR buy, My eBooks) | Not started (waits for the UI kit). |
-| eBooks.com through an approved channel | Blocked on question 2. Facts verified in Nov 2026 are in `docs/khome/ARCHITECTURE.md`. |
+| eBooks.com through an approved channel | Blocked: no access (decision 2). Facts verified in Nov 2026 are in `docs/khome/ARCHITECTURE.md`. |
 | Free catalogs preloaded | Built (presets); nothing calls `ensurePresets` until the Store tab exists. |
 
 ## 5. Apps, plugins, Jobman, terminal: partly
