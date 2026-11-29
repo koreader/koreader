@@ -2678,6 +2678,20 @@ function ReaderFooter:refreshFooter(refresh, signal)
     end
 end
 
+-- Used by event handlers that can trip without direct UI interaction...
+function ReaderFooter:maybeUpdateFooter(modes)
+    if modes then
+        for _, mode in ipairs(modes) do
+            if self.settings[mode] then
+                self:onUpdateFooter(self:shouldBeRepainted())
+                break
+            end
+        end
+        return
+    end
+    self:onUpdateFooter(self:shouldBeRepainted())
+end
+
 function ReaderFooter:onResume()
     -- Reset the initial marker, if any
     if self.progress_bar and self.progress_bar.initial_pos_marker then
@@ -2711,32 +2725,23 @@ end
 ReaderFooter.onSuspend       = ReaderFooter.unscheduleFooterAutoRefresh
 ReaderFooter.onCloseDocument = ReaderFooter.unscheduleFooterAutoRefresh
 
--- Used by event handlers that can trip without direct UI interaction...
-function ReaderFooter:maybeUpdateFooter()
-    -- ...so we need to avoid stomping over unsuspecting widgets (usually, ScreenSaver).
-    self:onUpdateFooter(self:shouldBeRepainted())
+function ReaderFooter:onFrontlightStateChanged()
+    self:maybeUpdateFooter({ "frontlight", "frontlight_warmth", "custom_text" })
 end
 
-ReaderFooter.onFrontlightStateChanged = ReaderFooter.maybeUpdateFooter
-ReaderFooter.onCharging               = ReaderFooter.maybeUpdateFooter
-ReaderFooter.onNotCharging            = ReaderFooter.maybeUpdateFooter
-ReaderFooter.onUsePageLabelsUpdated   = ReaderFooter.maybeUpdateFooter
+function ReaderFooter:onCharging()
+    self:maybeUpdateFooter({ "battery", "custom_text" })
+end
+ReaderFooter.onNotCharging = ReaderFooter.onCharging
+
+function ReaderFooter:onUsePageLabelsUpdated()
+    self:maybeUpdateFooter({ "page_progress", "pages_left_book", "pages_left", "chapter_progress", "custom_text" })
+end
 
 function ReaderFooter:onNetworkConnected()
-    if self.settings.wifi_status then
-        self:maybeUpdateFooter()
-    end
+    self:maybeUpdateFooter({ "wifi_status", "custom_text" })
 end
 ReaderFooter.onNetworkDisconnected = ReaderFooter.onNetworkConnected
-
-function ReaderFooter:onSwapPageTurnButtons()
-    if self.settings.page_turning_inverted then
-        -- We may receive the event *before* DeviceListener, so delay this to make sure it had a chance to actually swap the settings.
-        -- Also delay it further to avoid screwing with TouchMenu highlights...
-        UIManager:scheduleIn(0.5, self.maybeUpdateFooter, self)
-    end
-end
-ReaderFooter.onToggleReadingOrder = ReaderFooter.onSwapPageTurnButtons
 
 function ReaderFooter:onSetDimensions()
     self:updateFooterContainer()
@@ -2752,19 +2757,19 @@ function ReaderFooter:onSetPageHorizMargins(h_margins)
 end
 
 function ReaderFooter:onTimeFormatChanged()
-    self:refreshFooter(true, true)
+    self:maybeUpdateFooter({ "time", "book_time_to_read", "chapter_time_to_read", "custom_text" })
 end
 
 function ReaderFooter:onBookMetadataChanged(prop_updated)
     if prop_updated and (prop_updated.metadata_key_updated == "title" or prop_updated.metadata_key_updated == "authors") then
-        self:maybeUpdateFooter()
+        self:maybeUpdateFooter({ "book_title", "book_author", "custom_text" })
     end
 end
 
 function ReaderFooter:onRefreshAdditionalContent()
     if #self.additional_footer_content > 0 then
         -- Can be sent an any time, so we need to be careful about the repaint/refresh
-        self:maybeUpdateFooter()
+        self:maybeUpdateFooter({ "additional_content" })
     end
 end
 
