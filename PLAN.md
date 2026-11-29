@@ -54,7 +54,7 @@ Status words: **done** (on a device), **built** (code and off-device tests compl
 | Settings sections in plain language | Built: all eleven sections, every row with a one-line explanation (`khomeui_sections.lua`). Few reading settings are surfaced; the rest stay in the book's own menu. |
 | First run: language, Wi-Fi, time zone, font size, 3-screen tour | Built (`khomeui_firstrun.lua`). Time zone is a fixed offset the user picks, with no daylight-saving rules. khome's own strings are English only, so the language step changes KOReader's strings. |
 | E-ink rules (9 mm targets, no animation, refresh policy, font scaling) | Built into the kit; real refresh behaviour is a device check. |
-| Tests | Specs cover the new logic (`khomeui_logic`); the kit's list maths, the library scanner and sort/filter have **no specs yet**, only the emulator walkthroughs. |
+| Tests | Specs cover the screens' logic (`khomeui_logic`) and the list maths, library scanner, sort, filter, search and groups (`khomeui_books`); the three emulator walkthroughs cover the screens themselves. |
 
 ## 4. Store: built, free sources only
 
@@ -63,7 +63,9 @@ Status words: **done** (on a device), **built** (code and off-device tests compl
 | Free catalogs preloaded and useful on day one | Built: the Store tab lists the free libraries and opens them in the catalog browser; Wi-Fi and USB transfer are one tap away. |
 | Provider interface, realistic mock, DRM-free gate | Built and tested, unused by the Store tab for now (no shop is connected). |
 | Shop screens (search, book page, QR buy, My eBooks) | Not built: there is no shop. They return with a shop. |
-| Known gap | Going back from a library's first page lands on the stock catalog list, not the Store tab. Catalogs are limited to Project Gutenberg and Standard Ebooks (the latter needs a patron login). |
+| Catalogs | Project Gutenberg, Standard Ebooks (needs a patron login), and libraries in Polish, Spanish and French. The last three answered when checked on 2026-11-28; Project Gutenberg was down for maintenance then, so its address is unverified. |
+| Back from a library | Returns to the Store tab (a marked hook in the catalog browser). Covered by a spec, not yet tried against a live catalog. |
+| Kindle Store books | Counted during the library scan and explained (Home when empty, Library's count line, Settings, Storage) instead of silently missing. They are not listed one by one. |
 
 ## 5. Apps, plugins, Jobman, terminal: mostly built
 
@@ -81,7 +83,8 @@ Status words: **done** (on a device), **built** (code and off-device tests compl
 | Item | State |
 |---|---|
 | `docs/khome/` INSTALL, USER_GUIDE, TROUBLESHOOTING, ARCHITECTURE, DEVICE_TEST | Written. No pictures yet. |
-| Brand: logo and icons in `resources/khome/` | Tab icons only. No logo; the name is in About and the welcome. |
+| Brand: logo and icons in `resources/khome/` | Tab icons only. No logo; the name is in About, the welcome and the "Starting..." boot message. |
+| Small extras | Dictionary download and "Connect to Calibre" are one tap away in Settings; both open the reading engine's own screens. Automatic time over Wi-Fi is not built. |
 | Mocked plugin tests ported to busted | Partly (KPM, versions, system). The starter's mocked suite still runs. |
 | CI | Written, never run (nothing has been pushed). |
 | First release | Not started. Needs a device pass of `DEVICE_TEST.md` first. |

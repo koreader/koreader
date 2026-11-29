@@ -114,7 +114,19 @@ Wi-Fi transfer:
 - [ ] Key row targets are comfortably tappable; arrows, Ctrl+C, Tab work.
 - [ ] Text size 12 is legible; scrollback by swipe works; closing ends the shell.
 
-## H. Uninstall
+## H. Small things
+
+- [ ] "khome / Starting..." shows over the boot picture before khome appears, and
+      after a crash; it doesn't flash or linger.
+- [ ] With Kindle Store books on the device: the Library's count line and
+      Settings → Storage say how many, and the number is right. (Which file types
+      Amazon uses on this model: check that none are missed or wrongly counted.)
+- [ ] Store → a library → Back at its first page returns to the Store tab.
+- [ ] Settings → Reading → Dictionaries: a dictionary downloads, and holding a word
+      in a book looks it up.
+- [ ] Settings → Storage → Connect to Calibre finds Calibre on the same Wi-Fi.
+
+## I. Uninstall
 
 - [ ] **khome - Uninstall**, restart: the Kindle is stock. `ssh$ ls /etc/upstart/khome.conf`
       is gone. Books are untouched.

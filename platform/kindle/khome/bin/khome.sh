@@ -491,6 +491,9 @@ while :; do
     watch_power
 
     KHOME_USB="$(usb_kind)"
+    # Say what is happening while the reader loads (over the boot picture, or after a crash).
+    scr_init
+    scr_message "khome" "Starting..."
     log "Starting khome${SAFE:+ in safe mode} (failed starts before this one: $((fails - 1))/$MAX_FAILS)."
     started="$(date +%s)"
     KHOME=1 KHOME_SAFE="$SAFE" KHOME_USB="$KHOME_USB" "$SH" "$KOREADER_SH" --framework_stop

@@ -11,7 +11,11 @@ First version. Nothing in it has run on a real Kindle yet.
   (covers or list, sort, filter, groups, search), and a bar at the bottom for Home,
   Library, Store, Apps and Settings.
 - A welcome the first time: language, Wi-Fi, time zone, text size and a short tour.
-- Store with free libraries of books. Nothing is sold.
+- Store with free libraries of books, in English, Polish, Spanish and French. Nothing is sold.
+- Books bought from the Kindle Store can't be opened in khome; khome says how many
+  there are and where to find them, instead of leaving them out without a word.
+- Download a dictionary, or connect to Calibre, from Settings.
+- "Starting..." shows while khome loads.
 - Settings in plain language, with a one-line explanation for every setting.
 - Apps: terminal, Jobman, add-ons, and apps from the Kindle's app manager.
 - Back up and restore your settings; block Amazon's own software updates.

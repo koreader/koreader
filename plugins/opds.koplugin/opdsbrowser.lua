@@ -1689,6 +1689,12 @@ function OPDSBrowser:onReturn()
             self:updateCatalog(path.url, true)
         end
     else
+        -- khome: opened on a single catalog from khome's Store tab: Back at its first
+        --        page closes the browser (back to the Store) instead of listing catalogs.
+        if self.khome_single_catalog and self.close_callback then
+            self.close_callback()
+            return true
+        end
         -- return to root path, we simply reinit opdsbrowser
         self:init()
     end

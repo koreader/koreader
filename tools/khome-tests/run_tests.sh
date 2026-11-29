@@ -142,6 +142,7 @@ setup exit "0 0 none"; run_sup
 check "khome launched once" [ "$(count_calls)" = 1 ]
 check "launched with KHOME=1, framework stopped" grep -q "args=--framework_stop KHOME=1" "$T/calls"
 check "ran from its tmpfs copy" [ -f "$T/vartmp/khome/khome.sh" ]
+check "said 'Starting...' on screen while loading" sh -c "grep -q 'khome' '$T/screen' && grep -q 'Starting...' '$T/screen'"
 check "Kindle interface never touched: it was held back, and goes ahead when the job ends" sh -c "! grep -q 'lab126_gui' '$T/syscalls' 2>/dev/null"
 check "Kindle interface kept for this boot (stock flag)" [ -f "$T/vartmp/khome.stock" ]
 check "failure counter back to 0" [ "$(fails_val)" = 0 ]

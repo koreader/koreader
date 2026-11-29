@@ -27,6 +27,29 @@ for _, section in ipairs(sections) do
     wait(0.3)
 end
 
+-- Dictionaries: the languages come from the reading engine's own list.
+local languages = Settings.dictionaryLanguages(ui())
+assert(#languages > 5, "dictionary languages should be listed, found " .. #languages)
+Kit.push(Settings.dictionariesPage(shell))
+wait(0.5)
+shot("settings_dictionaries")
+Kit.pop()
+
+-- Kindle Store books that can't be opened are counted and explained, not just missing.
+local Books = require("khomeui_books")
+local expect = tonumber(os.getenv("KHOME_EXPECT_KINDLE_STORE") or "")
+if expect then
+    assert(Books.Library.kindle_store == expect,
+        "expected " .. expect .. " Kindle Store books, counted " .. tostring(Books.Library.kindle_store))
+    shell:showTab("library")
+    wait(0.5)
+    shot("library_kindle_store_note")
+    Kit.push(Settings.storagePage(shell))
+    wait(0.5)
+    shot("settings_storage_kindle_store")
+    Kit.pop()
+end
+
 local Apps = require("khomeui_apps")
 Kit.push(Apps.addonsPage())
 wait(0.5)

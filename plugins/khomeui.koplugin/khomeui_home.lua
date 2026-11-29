@@ -230,6 +230,12 @@ local function emptyState(shell, data, width, height)
         table.insert(group, VerticalSpan:new{ width = pad })
         table.insert(group, Kit.text(_("There are no books here yet. Add your first one to start reading."), "body",
             { wrap = true, align = "center", width = width - 6 * pad }))
+        -- Someone coming from the Kindle's own interface may wonder where their books went.
+        local note = Books.kindleStoreNote(Lib.kindle_store)
+        if note then
+            table.insert(group, VerticalSpan:new{ width = pad })
+            table.insert(group, Kit.text(note, "small", { wrap = true, align = "center", width = width - 6 * pad }))
+        end
         table.insert(group, VerticalSpan:new{ width = 2 * pad })
         table.insert(group, Kit.button{
             text = _("Send books over Wi-Fi"), primary = true, width = button_w,

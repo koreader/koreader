@@ -49,6 +49,28 @@ Opds.presets = {
         needs_login = true,
         login_note = _("This catalog may ask for a Standard Ebooks Patrons Circle login."),
     },
+    -- Libraries in other languages. Each answered with a catalog when checked on 2026-11-28.
+    {
+        id = "wolnelektury",
+        title = "Wolne Lektury",
+        description = _("Free books in Polish: school reading and classics."),
+        url = "https://wolnelektury.pl/opds/",
+        needs_login = false,
+    },
+    {
+        id = "textos",
+        title = "textos.info",
+        description = _("Free books in Spanish."),
+        url = "https://www.textos.info/catalogo.atom",
+        needs_login = false,
+    },
+    {
+        id = "ebooksgratuits",
+        title = "Ebooks libres et gratuits",
+        description = _("Free books in French."),
+        url = "https://www.ebooksgratuits.com/opds/",
+        needs_login = false,
+    },
 }
 
 --- A copy of the presets, for showing in the Store:
@@ -174,6 +196,9 @@ function Opds.open(ui, preset)
         end
     end
     item = item or { text = preset.title, url = preset.url }
+    -- Back from this catalog's first page returns to khome's Store, not to the list
+    -- of catalogs (a khome hook in OPDSBrowser:onReturn reads this).
+    browser.khome_single_catalog = true
     browser:onMenuSelect(item)
     return true
 end

@@ -29,6 +29,7 @@ local logger = require("logger")
 local util = require("util")
 local T = require("ffi/util").template
 local _ = require("gettext")
+local N_ = _.ngettext
 
 local Kit = require("khomekit")
 local Books = require("khomeui_books")
@@ -610,6 +611,9 @@ function Library.build(shell, width, height)
             body_text = T("%1 · %2", Books.countText(#books), itemText(SORT_ITEMS, Library.sort()))
             if Library.filter() ~= "all" then
                 body_text = body_text .. " · " .. itemText(FILTER_ITEMS, Library.filter())
+            end
+            if (Lib.kindle_store or 0) > 0 then
+                body_text = body_text .. " · " .. T(N_("%1 Kindle Store book not shown", "%1 Kindle Store books not shown", Lib.kindle_store), Lib.kindle_store)
             end
         end
         body = function(w, h)

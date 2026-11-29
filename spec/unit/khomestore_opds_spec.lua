@@ -1,6 +1,7 @@
 describe("khomestore free catalogs (OPDS presets)", function()
     local DataStorage, LuaSettings, Opds, ffiUtil, util
     local dir, file
+    local all_presets
 
     local function writeServers(servers, extra)
         os.remove(file)
@@ -45,6 +46,17 @@ describe("khomestore free catalogs (OPDS presets)", function()
         ffiUtil.purgeDir(dir)
         util.makePath(dir)
         file = dir .. "/opds.lua"
+        all_presets = Opds.presets
+    end)
+
+    -- The scenarios below are written around the two English-language libraries; the
+    -- full list has its own test at the end.
+    before_each(function()
+        Opds.presets = { all_presets[1], all_presets[2] }
+    end)
+
+    teardown(function()
+        Opds.presets = all_presets
     end)
 
     describe("presets", function()
@@ -303,6 +315,70 @@ describe("khomestore free catalogs (OPDS presets)", function()
             local browser = source("opdsbrowser.lua")
             assert.is_truthy(browser:find("function OPDSBrowser:onMenuSelect(item)", 1, true))
             assert.is_truthy(browser:find("self.root_catalog_username     = item.username", 1, true))
+        end)
+    end)
+    describe("the full list", function()
+        it("offers free libraries in several languages, all over https, each explained", function()
+            Opds.presets = all_presets
+            local ids = {}
+            for __, preset in ipairs(Opds.catalogs()) do
+                table.insert(ids, preset.id)
+                assert.truthy(preset.url:match("^https://"), preset.id .. " must use https")
+                assert.is_true(#preset.description > 10, preset.id .. " needs a description")
+                assert.is_nil(preset.url:find("ebooks.com", 1, true) and not preset.url:find("standardebooks", 1, true) or nil,
+                    "no shop belongs in the free libraries")
+            end
+            assert.are.same({ "gutenberg", "standardebooks", "wolnelektury", "textos", "ebooksgratuits" }, ids)
+        end)
+
+        it("adds every one of them to a reader's catalog list, once", function()
+            Opds.presets = all_presets
+            writeServers({ { title = "Mine", url = "https://books.example/opds" } })
+            assert.are.equal(5, #Opds.ensurePresets(nil, { settings_file = file }).added)
+            assert.are.equal(6, #read():readSetting("servers"))
+            assert.are.same({}, Opds.ensurePresets(nil, { settings_file = file }).added)
+            assert.are.equal(6, #read():readSetting("servers"))
+        end)
+    end)
+    describe("going back from a library opened in the Store", function()
+        local OPDSBrowser
+        setup(function()
+            package.path = "plugins/opds.koplugin/?.lua;" .. package.path
+            OPDSBrowser = require("opdsbrowser")
+        end)
+
+        it("closes the catalog browser at the library's first page, back to the Store", function()
+            local closed, reinit = 0, 0
+            local browser = {
+                paths = { { url = "https://wolnelektury.pl/opds/" } },
+                khome_single_catalog = true,
+                close_callback = function() closed = closed + 1 end,
+                init = function() reinit = reinit + 1 end,
+            }
+            assert.is_true(OPDSBrowser.onReturn(browser))
+            assert.are.equal(1, closed)
+            assert.are.equal(0, reinit)
+        end)
+
+        it("leaves the reading engine's own catalog list as it was", function()
+            local closed, reinit = 0, 0
+            local browser = {
+                paths = { { url = "https://books.example/opds" } },
+                close_callback = function() closed = closed + 1 end,
+                init = function() reinit = reinit + 1 end,
+            }
+            assert.is_true(OPDSBrowser.onReturn(browser))
+            assert.are.equal(0, closed)
+            assert.are.equal(1, reinit)
+        end)
+
+        it("marks the browser when a library is opened from the Store", function()
+            local selected
+            local browser = { item_table = { { text = "Downloads" } }, onMenuSelect = function(_, item) selected = item end }
+            local plugin = { opds_browser = browser, onShowOPDSCatalog = function() end }
+            assert.is_true(Opds.open({ opds = plugin }, all_presets[3]))
+            assert.is_true(browser.khome_single_catalog)
+            assert.are.equal("https://wolnelektury.pl/opds/", selected.url)
         end)
     end)
 end)

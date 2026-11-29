@@ -53,6 +53,23 @@ function Books.skipFile(name)
     return name:sub(1, 1) == "."
 end
 
+-- File types the Kindle Store delivers. Nearly all of them are copy-protected, and
+-- khome can't open them: they are counted, so their owner can be told where they went.
+Books.KINDLE_STORE_TYPES = { azw = true, azw3 = true, azw4 = true, azw8 = true, kfx = true, tpz = true }
+
+--- Is this a Kindle Store book file (by its name)?
+function Books.isKindleStoreFile(name)
+    local ext = name:match("%.([%w]+)$")
+    return ext ~= nil and Books.KINDLE_STORE_TYPES[ext:lower()] == true
+end
+
+--- One sentence about Kindle Store books that can't be opened here, or nil when there are none.
+function Books.kindleStoreNote(count)
+    if not count or count < 1 then return nil end
+    return T(N_("%1 book from the Kindle Store is copy-protected and can't be opened in khome. It is still on the Kindle's own screen.",
+        "%1 books from the Kindle Store are copy-protected and can't be opened in khome. They are still on the Kindle's own screen.", count), count)
+end
+
 local function isDir(path)
     return lfs.attributes(path, "mode") == "directory"
 end
@@ -123,6 +140,7 @@ function Books.newScanner(opts)
         dir = opts.dir or lfs.dir,
         books = {},
         folders = {},
+        kindle_store = 0, -- Kindle Store files seen that can't be opened here
         entries_seen = 0,
         done = false,
     }
@@ -150,10 +168,14 @@ function Books.newScanner(opts)
                     table.insert(self.queue, { path = path, depth = item.depth + 1 })
                 end
             elseif a and a.mode == "file" then
-                if not Books.skipFile(name) and self.is_supported(path) then
-                    table.insert(self.books, {
-                        file = path, name = name, size = a.size or 0, added = a.modification or 0,
-                    })
+                if not Books.skipFile(name) then
+                    if self.is_supported(path) then
+                        table.insert(self.books, {
+                            file = path, name = name, size = a.size or 0, added = a.modification or 0,
+                        })
+                    elseif Books.isKindleStoreFile(name) then
+                        self.kindle_store = self.kindle_store + 1
+                    end
                 end
             end
         end
@@ -714,6 +736,7 @@ function Library:finishScan(scanner)
     local d = deps()
     self.books = scanner.books
     self.folders = scanner.folders
+    self.kindle_store = scanner.kindle_store or 0
     self.by_file = {}
     local missing = {}
     for _i, book in ipairs(self.books) do

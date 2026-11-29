@@ -52,7 +52,9 @@ copy protection, such as Project Gutenberg. You need Wi-Fi.
 Tap a library, browse or search it, and tap a book to download it. It is added to your
 library.
 
-Some libraries ask you to sign in; the Store says so under their name.
+Some libraries ask you to sign in; the Store says so under their name. There are
+libraries in Polish, Spanish and French as well as English. Going back from a
+library's first page returns to the Store.
 
 ## Getting your own books onto the Kindle
 
@@ -70,8 +72,18 @@ when finished.
   computer uses the Kindle's storage. Copy books into `documents`, eject the Kindle on
   the computer, and khome comes back.
 
+**From Calibre:** Settings → Storage → **Connect to Calibre** links to the Calibre
+program on a computer over Wi-Fi.
+
 Books khome can open: EPUB, PDF, MOBI, FB2, DjVu, CBZ, TXT, HTML, DOCX and more. It
 cannot open books with copy protection (DRM).
+
+### Books you bought from the Kindle Store
+
+Those are copy-protected, and khome can't open them. They are not lost: they open in
+the Kindle's own interface, as before. khome tells you how many there are (in the
+Library's count line and under Settings → Storage), and Settings → Storage →
+**Books from the Kindle Store** switches to the Kindle's own screen.
 
 ## Apps
 
@@ -91,7 +103,7 @@ cannot open books with copy protection (DRM).
 |---|---|
 | **Wi-Fi** | On/off, the current network, choosing a network. In the list, tap to join, hold to forget. |
 | **Display** | Light, warmth, dark mode, the size of khome's menus, how often the screen clears fully, time zone, 12-hour clock. |
-| **Reading** | Text size for books, and whether khome starts in your last book. |
+| **Reading** | Text size for books, whether khome starts in your last book, and downloading dictionaries (then hold a word in a book to look it up). |
 | **Sleep screen** | What shows while the Kindle sleeps: your book's cover, your progress, or the page you were on. |
 | **Storage** | Free space, number of books, and the ways to add books. |
 | **Battery** | Charge left. |

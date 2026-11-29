@@ -155,7 +155,47 @@ function Settings.setBookTextSize(size)
     return size
 end
 
-function Settings.readingPage()
+--- Languages that have dictionaries to download: { { text, open = function() }, ... }.
+function Settings.dictionaryLanguages(ui)
+    local dictionary = ui and ui.dictionary
+    if not (dictionary and dictionary._genDownloadDictionariesMenu) then return {} end
+    local ok, items = pcall(dictionary._genDownloadDictionariesMenu, dictionary)
+    if not ok or type(items) ~= "table" then return {} end
+    local list = {}
+    for _i, item in ipairs(items) do
+        if type(item.text) == "string" and type(item.callback) == "function" then
+            table.insert(list, { text = item.text, open = item.callback })
+        end
+    end
+    return list
+end
+
+function Settings.dictionariesPage(shell)
+    return Kit.Page:new{
+        title = _("Dictionaries"),
+        rows = function()
+            local rows = {
+                Kit.textRow(_("Pick a language to see its dictionaries. Downloading needs Wi-Fi. Once one is installed, hold a word in a book to look it up.")),
+            }
+            local languages = Settings.dictionaryLanguages(shell.ui)
+            for _i, language in ipairs(languages) do
+                table.insert(rows, Kit.row{
+                    title = language.text, chevron = true,
+                    on_tap = function()
+                        local NetworkMgr = require("ui/network/manager")
+                        if NetworkMgr:isOnline() then language.open() else NetworkMgr:runWhenOnline(language.open) end
+                    end,
+                })
+            end
+            if #languages == 0 then
+                table.insert(rows, Kit.textRow(_("The list of dictionaries isn't available right now.")))
+            end
+            return rows
+        end,
+    }
+end
+
+function Settings.readingPage(shell)
     return Kit.Page:new{
         title = _("Reading"),
         rows = function()
@@ -174,6 +214,12 @@ function Settings.readingPage()
                     on_change = function(on)
                         G_reader_settings:saveSetting("start_with", on and "last" or "filemanager")
                     end,
+                },
+                Kit.row{
+                    title = _("Dictionaries"),
+                    subtitle = _("Download a dictionary, then hold a word in a book to look it up."),
+                    chevron = true,
+                    on_tap = function() Kit.push(Settings.dictionariesPage(shell)) end,
                 },
                 Kit.textRow(_("While reading, tap the top of the page for everything else: fonts, margins, line spacing, bookmarks, search and the dictionary.")),
             }
@@ -236,11 +282,39 @@ function Settings.storagePage(shell)
                     value = tostring(#Books.Library.books),
                 })
             end
+            if ok and Books.Library and (Books.Library.kindle_store or 0) > 0 then
+                table.insert(rows, Kit.row{
+                    title = _("Books from the Kindle Store"),
+                    subtitle = Books.kindleStoreNote(Books.Library.kindle_store),
+                    value = tostring(Books.Library.kindle_store),
+                    chevron = inKhomeSession(),
+                    on_tap = function()
+                        if not inKhomeSession() then return end
+                        Kit.confirm{
+                            text = _("Close khome and show the Kindle's own screen, where those books open?\n\nOpen khome in the Library to come back."),
+                            ok_text = _("Close khome"),
+                            on_ok = function() shell.ui:handleEvent(Event:new("Exit")) end,
+                        }
+                    end,
+                })
+            end
             table.insert(rows, Kit.row{
                 title = _("Send books over Wi-Fi"),
                 subtitle = _("Scan a code with your phone and pick the books to send."),
                 chevron = true,
                 on_tap = function() UIManager:broadcastEvent(Event:new("khomeWifiTransfer")) end,
+            })
+            table.insert(rows, Kit.row{
+                title = _("Connect to Calibre"),
+                subtitle = _("Send books from the Calibre program on a computer, over Wi-Fi."),
+                chevron = true,
+                on_tap = function()
+                    if shell.ui and shell.ui.calibre then
+                        UIManager:broadcastEvent(Event:new("StartWirelessConnection"))
+                    else
+                        Kit.error(_("The Calibre add-on is turned off."), _("Turn it on under Apps, Add-ons, and restart."))
+                    end
+                end,
             })
             if Device:canToggleMassStorage() then
                 table.insert(rows, Kit.row{
