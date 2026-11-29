@@ -220,7 +220,10 @@ if Device:hasGSensor() then
             Device:toggleGSensor(true)
             new_text = _("Accelerometer rotation events on for 5 seconds.")
             UIManager:scheduleIn(5.0, function()
-                Device:toggleGSensor(false)
+                -- Unless the user turned them on meanwhile
+                if G_reader_settings:isTrue("input_ignore_gsensor") then
+                    Device:toggleGSensor(false)
+                end
             end)
         end
         Notification:notify(new_text)

@@ -24,16 +24,24 @@ local SCREEN_ORIENTATION_FULL_USER = 13
 
 -- mode: the rotation KOReader asks for, which sets the locked orientation (default: the current one)
 local function followGSensor(device, mode)
-    local orientation = SCREEN_ORIENTATION_FULL_USER
-    if device:isGSensorLocked() then
-        -- Landscapes are odd
-        orientation = bit.band(mode or device.screen:getRotationMode(), 1) == 1
-            and SCREEN_ORIENTATION_USER_LANDSCAPE or SCREEN_ORIENTATION_USER_PORTRAIT
-    end
-    logger.dbg("Android: following the accelerometer, orientation", orientation)
-    android.jni:context(android.app.activity.vm, function(jni)
-        jni:callVoidMethod(android.app.activity.clazz, "setScreenOrientation", "(I)V", ffi.new("int32_t", orientation))
+    local ok, err = pcall(function()
+        local orientation = SCREEN_ORIENTATION_FULL_USER
+        if device:isGSensorLocked() then
+            -- Landscapes are odd
+            orientation = bit.band(mode or device.screen:getRotationMode(), 1) == 1
+                and SCREEN_ORIENTATION_USER_LANDSCAPE or SCREEN_ORIENTATION_USER_PORTRAIT
+        end
+        logger.dbg("Android: following the accelerometer, orientation", orientation)
+        android.jni:context(android.app.activity.vm, function(jni)
+            jni:callVoidMethod(android.app.activity.clazz, "setScreenOrientation", "(I)V", ffi.new("int32_t", orientation))
+        end)
     end)
+    if not ok then
+        -- Not fatal: the orientation stays fixed, as by default
+        logger.warn("Android: cannot follow the accelerometer:", err)
+        device.followsSystemRotation = no
+        G_reader_settings:makeTrue("input_ignore_gsensor")
+    end
 end
 
 local function getCodename()
@@ -190,6 +198,10 @@ function Device:init()
                     UIManager:broadcastEvent(Event:new("SetDimensions", new_size))
                     UIManager:broadcastEvent(Event:new("ScreenResize", new_size))
                     UIManager:broadcastEvent(Event:new("RedrawCurrentPage"))
+                    -- Flash, as ReaderView:rotate does for the rotations KOReader asks for
+                    if this.device:followsSystemRotation() then
+                        UIManager:setDirty(nil, "full")
+                    end
                     if FileManager.instance then
                         FileManager.instance:reinit(FileManager.instance.path,
                             FileManager.instance.focused_file)
@@ -334,23 +346,30 @@ function Device:init()
         if G_reader_settings:hasNot("input_ignore_gsensor") then
             G_reader_settings:makeTrue("input_ignore_gsensor")
         end
-        -- While following, a fixed orientation would stop it: KOReader's own rotations (book, file browser, menus)
-        -- renew the request instead (with Lock, in their orientation, so that the UI toggles still switch between portrait
-        -- and landscape), and return false so that callers skip the re-layout: Android rotates the window, if at all.
+        -- While following, a rotation chosen in KOReader (menus, gestures, text editor) would fix the orientation.
+        -- With Lock, it chooses the orientation to follow instead, so that the UI toggles still switch between portrait
+        -- and landscape, as the Lock help text says. Unlocked, choosing a rotation stops following.
+        -- (The book's and the file browser's saved rotations are skipped while following: see followsSystemRotation.)
         local setRotationMode = self.screen.setRotationMode
         self.screen.setRotationMode = function(screen, mode)
-            if self.follow_rotation then
-                followGSensor(self, mode)
-                return false
+            if self:followsSystemRotation() then
+                if self:isGSensorLocked() then
+                    return followGSensor(self, mode)
+                end
+                G_reader_settings:makeTrue("input_ignore_gsensor")
+                self.followsSystemRotation = no
+                require("ui/widget/notification"):notify(_("Accelerometer rotation events off."))
             end
             return setRotationMode(screen, mode)
-        end
-        if G_reader_settings:isFalse("input_ignore_gsensor") then
-            self:toggleGSensor(true)
         end
     end
 
     Generic.init(self)
+
+    -- After Generic.init, which applies the Lock and the rotation KOReader closed with, so that we ask only once
+    if self:hasGSensor() and G_reader_settings:isFalse("input_ignore_gsensor") then
+        self:toggleGSensor(true)
+    end
 end
 
 function Device:UIManagerReady(uimgr)
@@ -401,12 +420,13 @@ function Device:toggleGSensor(toggle)
 
     Generic.toggleGSensor(self, toggle)
     if toggle == nil then
-        toggle = not self.follow_rotation
+        toggle = not self:followsSystemRotation()
     end
-    self.follow_rotation = toggle
     if toggle then
+        self.followsSystemRotation = yes
         followGSensor(self)
     else
+        self.followsSystemRotation = no
         -- Back to a fixed orientation, the current one
         self.screen:setRotationMode(self.screen:getRotationMode())
     end
@@ -414,7 +434,7 @@ end
 
 function Device:lockGSensor(toggle)
     Generic.lockGSensor(self, toggle)
-    if self.follow_rotation then
+    if self:followsSystemRotation() then
         followGSensor(self)
     end
 end

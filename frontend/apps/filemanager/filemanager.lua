@@ -61,7 +61,7 @@ local function isFile(file)
 end
 
 function FileManager:setRotationMode()
-    local locked = G_reader_settings:isTrue("lock_rotation")
+    local locked = G_reader_settings:isTrue("lock_rotation") or Device:followsSystemRotation()
     if not locked then
         local mode = G_reader_settings:readSetting("fm_rotation_mode") or Screen.DEVICE_ROTATED_UPRIGHT
         self:onSetRotationMode(mode)
@@ -71,8 +71,8 @@ end
 function FileManager:onSetRotationMode(mode)
     local old_mode = Screen:getRotationMode()
     if mode ~= nil and mode ~= old_mode then
-        -- false: the screen keeps following the accelerometer (Android)
-        if Screen:setRotationMode(mode) ~= false and FileManager.instance then
+        Screen:setRotationMode(mode)
+        if FileManager.instance then
             self:rotate()
         end
     end
