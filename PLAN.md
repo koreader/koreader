@@ -12,9 +12,9 @@ Status words: **done** (on a device), **built** (code and off-device tests compl
 
 1. Test target: the default, `kindlehf` (firmware 5.16.3+) first; `kindlepw2` and
    `kindle` are kept building.
-2. eBooks.com: no partner or affiliate access. The Store uses the mock provider in
-   development, the free catalogs and an empty curated list; the request in
-   `docs/khome/EBOOKS_COM_REQUEST.md` stays a draft until the owner sends it.
+2. eBooks.com is **left out for now**: the Store offers free sources only (the owner's
+   decision later the same day). The provider interface and the mock stay for a future
+   shop; the unsent request draft is kept in `docs/khome/EBOOKS_COM_REQUEST.md`.
 3. No SSH on the test Kindle: everything is tested off-device, and the owner runs
    `docs/khome/DEVICE_TEST.md` by hand.
 4. The Kindle cross-toolchain and KOReader's build container are **not** to be used
@@ -41,49 +41,50 @@ Status words: **done** (on a device), **built** (code and off-device tests compl
 | Reboot/power-off patch folded into core | Built. |
 | Own version, shown as "khome 1.2.0 (engine: KOReader 2026.07)" | Built (`khome.version`, `tools/khome-version.sh`, `khome_version.lua`). |
 | One updater; upstream builds never offered | Built: KOReader's OTA is off on Kindle; `khomeupdate.sh` refuses anything that is not a khome release; sha256 mandatory; resumable. |
-| Updates screen with release notes and a gentle badge | Partly: the logic (`khome_updates.lua`) and a plain menu entry exist; the designed screen comes with Settings (milestone 3). KPM app updates underneath: not started. |
+| Updates screen with release notes and a gentle badge | Built (Settings, Updates; "New" badge on the Settings row). KPM app updates are in the Apps tab, not underneath. |
 | CI builds three Kindle targets, runs specs and suites, publishes releases with sha256 sums | Written (`.github/workflows/khome.yml`), **never run**: it needs a push. |
 | Install: copy, tap Install, progress, reboot into welcome; idempotent | Built and tested off-device. The progress is the Library item's text output, not a custom full-screen drawing. |
 | Uninstall restores stock exactly, keeps books | Built and tested off-device (only `/etc/upstart/khome.conf` is ever added). |
 
-## 3. Interface, Settings, welcome: partly
+## 3. Interface, Settings, welcome: built
 
 | Acceptance | State |
 |---|---|
-| Own interface, no third-party UI plugins | In progress: UI kit, shell (status bar, five-tab bottom bar), Home, Library, quick settings. |
-| Settings sections in plain language | Not started (waits for the UI kit). |
-| First run: language, Wi-Fi, time zone, font size, 3-screen tour, under 2 minutes | Not started. |
-| E-ink rules (9 mm targets, no animation, refresh policy, font scaling) | Part of the kit. |
+| Own interface, no third-party UI plugins | Built: UI kit, shell (status bar, five-tab bar, page stack), Home, Library, quick settings. Walked through in the emulator by `khomeui_tour.lua`. |
+| Settings sections in plain language | Built: all eleven sections, every row with a one-line explanation (`khomeui_sections.lua`). Few reading settings are surfaced; the rest stay in the book's own menu. |
+| First run: language, Wi-Fi, time zone, font size, 3-screen tour | Built (`khomeui_firstrun.lua`). Time zone is a fixed offset the user picks, with no daylight-saving rules. khome's own strings are English only, so the language step changes KOReader's strings. |
+| E-ink rules (9 mm targets, no animation, refresh policy, font scaling) | Built into the kit; real refresh behaviour is a device check. |
+| Tests | Specs cover the new logic (`khomeui_logic`); the kit's list maths, the library scanner and sort/filter have **no specs yet**, only the emulator walkthroughs. |
 
-## 4. Store: partly
-
-| Acceptance | State |
-|---|---|
-| Provider interface, realistic mock, DRM-free only | Built and tested (135 specs). The DRM-free gate cannot be bypassed from the UI layer. |
-| Store screens (home, search, categories, book page, QR buy, My eBooks) | Not started (waits for the UI kit). |
-| eBooks.com through an approved channel | Blocked: no access (decision 2). Facts verified in Nov 2026 are in `docs/khome/ARCHITECTURE.md`. |
-| Free catalogs preloaded | Built (presets); nothing calls `ensurePresets` until the Store tab exists. |
-
-## 5. Apps, plugins, Jobman, terminal: partly
+## 4. Store: built, free sources only
 
 | Acceptance | State |
 |---|---|
-| Terminal (InkTerm) | Built and tested in the emulator (169 specs, scripted sessions with `vi` and `less`). |
-| KPM apps | Starter code works behind the old menu; needs the Apps tab. |
-| Plugin manager with curated list and safe mode | Safe mode built (Recovery). Manager screen and curated installs not started. |
-| Framebuffer apps without the Kindle UI | Built in the supervisor (`fb:` requests). Nothing in the UI sends them yet. |
-| X11/GTK apps | Built as a hand-off to the Kindle UI (`ui:` requests). A minimal X session is not researched further. |
-| Jobman | Launch built (Recovery and `fb:jobman`). Native screens for its functions (update blocking, SSH) not started. |
+| Free catalogs preloaded and useful on day one | Built: the Store tab lists the free libraries and opens them in the catalog browser; Wi-Fi and USB transfer are one tap away. |
+| Provider interface, realistic mock, DRM-free gate | Built and tested, unused by the Store tab for now (no shop is connected). |
+| Shop screens (search, book page, QR buy, My eBooks) | Not built: there is no shop. They return with a shop. |
+| Known gap | Going back from a library's first page lands on the stock catalog list, not the Store tab. Catalogs are limited to Project Gutenberg and Standard Ebooks (the latter needs a patron login). |
+
+## 5. Apps, plugins, Jobman, terminal: mostly built
+
+| Acceptance | State |
+|---|---|
+| Terminal (InkTerm) | Built and tested in the emulator. |
+| KPM apps | Built: Apps tab lists, installs, updates, opens and removes; `koreader` is "Part of khome". The actions still use the starter's plain result dialogs. |
+| Plugin manager | Partly: add-ons on/off and safe mode are built. Marking third-party add-ons and installing from a curated list are not. |
+| Framebuffer apps without the Kindle UI | Built in the supervisor; only Jobman uses it from the UI. KPM apps still open through the Kindle UI. |
+| X11/GTK apps | Hand-off to the Kindle UI. No minimal X session. |
+| Jobman | Launch built (Apps, Settings, Recovery). Native screen for update blocking built (Settings, Updates). SSH is left to Jobman. |
 
 ## 6. Polish, docs, release: partly
 
 | Item | State |
 |---|---|
-| `docs/khome/` INSTALL, TROUBLESHOOTING, ARCHITECTURE, DEVICE_TEST | Written for what exists. INSTALL has no pictures yet. |
-| USER_GUIDE | Not started (waits for the interface). |
-| Brand: logo and icons in `resources/khome/` | Not started. |
-| Mocked plugin tests ported to busted | Not started (new code has busted specs; the starter's mocked suite still runs). |
-| First release | Not started. |
+| `docs/khome/` INSTALL, USER_GUIDE, TROUBLESHOOTING, ARCHITECTURE, DEVICE_TEST | Written. No pictures yet. |
+| Brand: logo and icons in `resources/khome/` | Tab icons only. No logo; the name is in About and the welcome. |
+| Mocked plugin tests ported to busted | Partly (KPM, versions, system). The starter's mocked suite still runs. |
+| CI | Written, never run (nothing has been pushed). |
+| First release | Not started. Needs a device pass of `DEVICE_TEST.md` first. |
 
 ## What "done" means (§7)
 

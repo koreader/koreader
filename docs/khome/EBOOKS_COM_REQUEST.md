@@ -1,6 +1,7 @@
 # Draft: request to eBooks.com
 
-Not sent. For the project owner to edit and send (the only address eBooks.com
+Shelved: the owner decided to leave eBooks.com out for now and offer free sources only.
+Not sent. If that changes, this is for the project owner to edit and send (the only address eBooks.com
 publishes is `reading@ebooks.com`; the affiliate sign-up page is
 `https://www.ebooks.com/en-us/information/affiliates/`).
 

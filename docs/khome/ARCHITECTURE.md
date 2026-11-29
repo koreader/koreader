@@ -147,7 +147,16 @@ built-in list) and user patches are skipped. Nothing is written to settings.
 Plugins talk through KOReader events (`KhomeLibraryChanged`, `KhomeShowTab`,
 `KhomeHome`, `khomeWifiTransfer`, `InkTermOpen`) and through `ui.<plugin name>`.
 
+## Store
+
+The Store offers **free sources only** (the owner's decision): the Store tab lists free
+libraries from `khomestore_opds.lua` and opens them in KOReader's catalog browser.
+No shop is connected and nothing is bought. The provider interface, the DRM-free gate
+and the mock provider remain for a future shop; the eBooks.com placeholder was removed.
+
 ## Store facts (verified November 2026, from search excerpts; re-read before relying on them)
+
+These are kept for the day a shop is connected.
 
 - eBooks.com uses Readium LCP and Adobe DRM; publishers default to DRM. It also sells
   DRM-free EPUB/PDF (`/en-us/drm-free/`), shown on a book page as "drm free" or

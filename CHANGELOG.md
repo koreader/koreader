@@ -7,6 +7,14 @@ copies a version's section into its release notes.
 
 First version. Nothing in it has run on a real Kindle yet.
 
+- A home screen (continue reading, recent, new, collections, reading time), a library
+  (covers or list, sort, filter, groups, search), and a bar at the bottom for Home,
+  Library, Store, Apps and Settings.
+- A welcome the first time: language, Wi-Fi, time zone, text size and a short tour.
+- Store with free libraries of books. Nothing is sold.
+- Settings in plain language, with a one-line explanation for every setting.
+- Apps: terminal, Jobman, add-ons, and apps from the Kindle's app manager.
+- Back up and restore your settings; block Amazon's own software updates.
 - khome starts in place of the Kindle's own interface, without it ever appearing.
 - Recovery opens by itself when khome can't start three times in a row. It can also be
   opened by pressing the power button five times quickly, from Settings, or by putting a
