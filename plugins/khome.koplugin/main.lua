@@ -21,12 +21,12 @@ local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
-local util = require("util")
 local T = require("ffi/util").template
 local _ = require("gettext")
 
 local C = require("khome_common")
 local KPM = require("khome_kpm")
+local System = require("khome_system")
 local Updates = require("khome_updates")
 local Version = require("khome_version")
 
@@ -138,88 +138,14 @@ end
 -- --------------------------------------------------------------------------
 -- Kindle info
 
-local function prettyModel(model)
-    if not model then return nil end
-    local s = model:gsub("PaperWhite", "Paperwhite"):gsub("ColorSoft", "Colorsoft")
-    s = s:gsub("(%l)(%u)", "%1 %2"):gsub("(%a)(%d)", "%1 %2")
-    return s
-end
-
-local function firmware()
-    local line = C.readFirstLine(P.prettyversion)
-    return line and (line:gsub("^Kindle%s+", "")) or nil
-end
-
-local function ipAddress()
-    local out = C.popen("ifconfig wlan0")
-    local ip = out:match("inet addr:(%d+%.%d+%.%d+%.%d+)") or out:match("inet (%d+%.%d+%.%d+%.%d+)")
-    if not ip then
-        ip = C.popen("ip -4 addr show wlan0"):match("inet (%d+%.%d+%.%d+%.%d+)")
-    end
-    return ip
-end
-
-local function uptime()
-    local secs = tonumber((C.readFirstLine("/proc/uptime") or ""):match("^(%d+)"))
-    if not secs then return nil end
-    local d, h, m = math.floor(secs / 86400), math.floor(secs % 86400 / 3600), math.floor(secs % 3600 / 60)
-    if d > 0 then return T(_("%1 d %2 h %3 min"), d, h, m) end
-    return T(_("%1 h %2 min"), h, m)
-end
-
-local function memory()
-    local info = C.readAll("/proc/meminfo") or ""
-    local total = tonumber(info:match("MemTotal:%s+(%d+)"))
-    local avail = tonumber(info:match("MemAvailable:%s+(%d+)") or info:match("MemFree:%s+(%d+)"))
-    if not total or not avail then return nil end
-    return T(_("%1 free of %2"), util.getFriendlySize(avail * 1024), util.getFriendlySize(total * 1024))
-end
-
-function khome:autostartState()
-    if not C.exists(P.conf) then return _("not installed") end
-    if C.exists(P.kill_switch) then return _("off") end
-    return _("on")
-end
-
 function khome:showInfo()
     local kv = {}
-    local function put(k, v) table.insert(kv, { k, v or "—" }) end
-    local function sep() if #kv > 0 then kv[#kv].separator = true end end
-
-    put(_("Model"), prettyModel(Device.model))
-    put(_("Serial number"), C.readFirstLine(P.usid))
-    put(_("Firmware"), firmware())
-    put(_("khome version"), Version.pretty(Version.current()))
-    put(_("Reading engine"), T(_("KOReader %1"), Version.engine()))
-    sep()
-
-    local powerd = Device:getPowerDevice()
-    local ok_cap, cap = pcall(powerd.getCapacity, powerd)
-    local ok_chg, charging = pcall(powerd.isCharging, powerd)
-    if ok_cap and cap then
-        put(_("Battery"), tostring(cap) .. "%" .. ((ok_chg and charging) and (" " .. _("(charging)")) or ""))
+    for _i, section in ipairs(System.about()) do
+        for _j, row in ipairs(section.rows) do
+            table.insert(kv, { row[1], row[2] })
+        end
+        if #kv > 0 then kv[#kv].separator = true end
     end
-    local du = util.diskUsage(P.us)
-    if du and du.available and du.total then
-        put(_("Storage"), T(_("%1 free of %2"), util.getFriendlySize(du.available), util.getFriendlySize(du.total)))
-    end
-    put(_("Memory"), memory())
-    put(_("Uptime"), uptime())
-    sep()
-
-    local wifi_on = NetworkMgr:isWifiOn()
-    put(_("Wi-Fi"), wifi_on and (NetworkMgr:isConnected() and _("connected") or _("on, not connected")) or _("off"))
-    if wifi_on then
-        local ok_nw, nw = pcall(NetworkMgr.getCurrentNetwork, NetworkMgr)
-        put(_("Network"), ok_nw and nw and nw.ssid or nil)
-        put(_("IP address"), ipAddress())
-    end
-    put(_("MAC address"), C.readFirstLine("/sys/class/net/wlan0/address"))
-    sep()
-
-    put(_("khome at boot"), self:autostartState())
-    put(_("Running in place of the Kindle UI"), C.iskhomeSession() and _("yes") or _("no"))
-
     UIManager:show(KeyValuePage:new{
         title = _("Kindle info"),
         kv_pairs = kv,
@@ -455,15 +381,10 @@ function khome:homeItems()
     return {
         {
             text = _("Start khome at boot"),
-            enabled_func = function() return C.exists(P.conf) end,
-            checked_func = function() return C.exists(P.conf) and not C.exists(P.kill_switch) end,
+            enabled_func = function() return System.startsAtBoot() ~= "not_installed" end,
+            checked_func = function() return System.startsAtBoot() == "on" end,
             callback = function()
-                if C.exists(P.kill_switch) then
-                    os.execute("rm -rf " .. C.shellQuote(P.kill_switch))
-                    os.remove(P.fails)
-                else
-                    C.writeFile(P.kill_switch, "")
-                end
+                System.setStartsAtBoot(System.startsAtBoot() ~= "on")
             end,
             help_text = _("Turns the switch to khome at boot on or off. (Same as creating or deleting the KHOME_OFF folder.) To install or remove the boot job itself, use the khome scriptlets in the Kindle UI."),
         },
@@ -491,11 +412,7 @@ function khome:homeItems()
                 UIManager:show(ConfirmBox:new{
                     text = _("Close khome and open Recovery?\n\nRecovery can start khome without add-ons, connect to a computer, or bring back the Kindle's own screen."),
                     ok_text = _("Open Recovery"),
-                    ok_callback = function()
-                        if Device:khomeRequest("recovery") then
-                            self.ui:handleEvent(Event:new("Exit"))
-                        end
-                    end,
+                    ok_callback = function() System.openRecovery() end,
                 })
             end,
         },
@@ -503,11 +420,7 @@ function khome:homeItems()
             text = _("View log"),
             keep_menu_open = true,
             callback = function()
-                local log = C.readAll(P.log) or ""
-                local lines = {}
-                for line in log:gmatch("[^\n]+") do table.insert(lines, line) end
-                local first = math.max(1, #lines - 200)
-                C.showText(_("khome log"), table.concat(lines, "\n", first, #lines))
+                C.showText(_("khome log"), System.logLines(200))
             end,
         },
     }
