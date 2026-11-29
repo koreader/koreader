@@ -277,7 +277,6 @@ function ReaderGoto:onGoToPinnedPage()
                         self.ui.paging.current_page = 0
                     end
                     self.ui.paging:onRestoreBookLocation(loc)
-                    self.ui.paging.visible_area = self.ui.view.visible_area
                 end
             end
         else
