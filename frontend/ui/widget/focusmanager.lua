@@ -402,6 +402,10 @@ function FocusManager:onPhysicalKeyboardDisconnected()
     if has_keys then
         self:_refreshFocusKeys()
     end
+    -- Without a DPad, nothing can drive the focus anymore: don't leave a stale highlight behind.
+    if not Device:hasDPad() then
+        self:unfocusAll()
+    end
 end
 
 -- constant, used to reset focus widget after layout recreation
@@ -469,6 +473,29 @@ function FocusManager:moveFocusTo(x, y, focus_flags)
         return true
     end
     return false
+end
+
+--- Take the visual focus away from every item of the layout (except `keep`, if given), and
+-- repaint. Unlike moveFocusTo, this doesn't trust self.selected (a relayout may have left
+-- it pointing at the wrong item), and it sends the event to each item on its own.
+function FocusManager:unfocusAll(keep)
+    if not self.layout then return end
+    for _, row in ipairs(self.layout) do
+        -- pairs() rather than ipairs() so a sparse row isn't cut short at its first hole,
+        -- but rows may carry non-widget metadata under non-integer keys
+        -- (e.g., BookMapRow's focused_widget_idx), so only look at integer keys.
+        for k, item in pairs(row) do
+            if type(k) == "number" and item ~= keep then
+                item:handleEvent(Event:new("Unfocus"))
+            end
+        end
+    end
+    -- A focus border may grow outside its item's dimen, so refresh the whole widget, but no
+    -- more than that. (Copy, as some widgets, e.g. TouchMenu, mutate their dimen in place.)
+    local parent = self.show_parent or self
+    local dimen = self.dimen
+    local region = dimen and dimen.w > 0 and dimen.h > 0 and dimen:copy() or nil
+    UIManager:setDirty(parent, "fast", region)
 end
 
 --- Go to the last valid item directly left or right of the current item.
