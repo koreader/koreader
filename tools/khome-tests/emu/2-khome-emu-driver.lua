@@ -30,6 +30,12 @@ local time = require("ui/time")
 local Screen = Device.screen
 local out_dir = os.getenv("KHOME_EMU_OUT") or "."
 
+-- The emulator's screen is colour, which makes KOReader show a one-time notice over
+-- the first screen. It never appears in a khome session; keep it out of screenshots.
+if G_reader_settings and not G_reader_settings:has("color_rendering") then
+    G_reader_settings:makeTrue("color_rendering")
+end
+
 local co
 local failed = false
 
