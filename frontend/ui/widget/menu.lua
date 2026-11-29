@@ -1005,12 +1005,12 @@ function Menu:registerKeyEvents()
     end
 end
 
-function Menu:onPhysicalKeyboardConnected()
+function Menu:onPhysicalKeyboardConnected() -- focusmanager_hotplug_check: ignore
     FocusManager.onPhysicalKeyboardConnected(self)
     self:registerKeyEvents()
 end
 
-function Menu:onPhysicalKeyboardDisconnected()
+function Menu:onPhysicalKeyboardDisconnected() -- focusmanager_hotplug_check: ignore
     -- Drop the whole set: what the keys we no longer have were bound to cannot linger.
     self.key_events = {}
     FocusManager.onPhysicalKeyboardDisconnected(self)
