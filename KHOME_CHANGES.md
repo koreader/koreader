@@ -21,3 +21,4 @@ the source. Keep this file current.
 | `make/kindle.mk` | Package is `khome-<build>-v<version>.zip` and also contains `khome/`, `documents/`, `extensions/khome` | A khome release is the whole thing in one zip |
 | `platform/kindle/extensions/khome` | New symlink to `../khome/kual-extension` | Puts khome's KUAL menu in the release without copying it |
 | `.github/workflows/release.yml`, `stable_to_ota.yml`, `doc_and_l10n_update.yml`, `push_or_pr.yml` | First job only runs when `github.repository == 'koreader/koreader'` | Upstream's release, OTA upload, translation and all-platform builds must not run (or publish) from this fork; khome has its own workflow, `.github/workflows/khome.yml` |
+| `reader.lua` | In a khome session, skip the one-time "Documents will be rendered in color" notice (the setting is still turned on) | Jargon at the very first start, and a Kindle's screen type is known |

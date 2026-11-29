@@ -34,6 +34,7 @@ local _ = require("gettext")
 local Kit = require("khomekit")
 local Books = require("khomeui_books")
 local Shell = require("khomeui_shell")
+local FirstRun = require("khomeui_firstrun")
 -- Each of these registers its tab with the shell.
 require("khomeui_home")
 require("khomeui_library")
@@ -54,6 +55,8 @@ function KhomeUI.isEnabled()
 end
 
 function KhomeUI:init()
+    -- The time zone chosen at the first start (nothing else tells the clock where we are).
+    FirstRun.applyZone()
     self.shell = Shell
     self.kit = Kit
     self:onDispatcherRegisterActions()
@@ -77,6 +80,8 @@ function KhomeUI:showShell()
     local FileManager = require("apps/filemanager/filemanager")
     if FileManager.instance ~= self.ui then return end -- that file browser has gone
     Shell:show(self.ui)
+    -- The very first time: language, Wi-Fi, time zone, text size and a short tour.
+    FirstRun.maybeStart(Shell)
 end
 
 -- The file browser was just put on screen.

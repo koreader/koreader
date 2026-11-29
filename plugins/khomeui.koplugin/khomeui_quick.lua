@@ -157,4 +157,10 @@ function Quick.show(shell)
     return Quick.panel:show()
 end
 
+-- The same controls, for the Settings pages.
+Quick.lightRow = lightRow
+Quick.warmthRow = warmthRow
+Quick.wifiRow = wifiRow
+Quick.darkRow = darkRow
+
 return Quick
