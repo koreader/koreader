@@ -8,6 +8,7 @@
 #   khomectl.sh start                   switch from the Kindle's interface to khome now
 #   khomectl.sh on|off                  turn starting khome at boot on or off
 #   khomectl.sh recovery                open Recovery at the next start
+#   khomectl.sh ota block|allow|status  block or allow Amazon's own software updates
 #   khomectl.sh update [--force]        install the latest khome release (see khomeupdate.sh)
 #   khomectl.sh check                   show firmware and khome versions
 #   khomectl.sh status                  show what is installed and the last log lines
@@ -146,6 +147,12 @@ do_uninstall() {
     else
         echo "khome wasn't in the Kindle's startup."
     fi
+    # Stock means stock: if khome blocked Amazon's software updates, allow them again.
+    # (Blocked by Jobman or the jailbreak itself? Then that is theirs to undo.)
+    if [ -f "$OTA_MARK" ] && [ "$(ota_state)" = blocked ]; then
+        ota_allow
+        echo "(khome had blocked them. To keep your jailbreak, block them again with Jobman.)"
+    fi
     rm -rf "$STATE_DIR"
     rm -f "$MANUAL_FLAG"
     rm -rf "$KILL_SWITCH" "$RECOVERY_FLAG" "$RECOVERY_FLAG2"
@@ -193,6 +200,105 @@ do_recovery() {
     echo "Recovery will open the next time khome starts."
 }
 
+# --- Amazon software updates ---------------------------------------------------------
+#
+# An Amazon update can remove the jailbreak, and khome with it. Blocking works the way
+# Jobman (by KindleTweaks) and the jailbreak's own hotfix do it, with the same names,
+# so the three agree with each other: the two updater programs are renamed out of the
+# way. Nothing is deleted, and "allow" puts them back.
+
+USR_BIN="${KHOME_USR_BIN:-/usr/bin}"
+OTA_MARK="$STATE_DIR/blocked-amazon-updates" # khome did the blocking (so Uninstall undoes it)
+
+ota_chattr() { # +i|-i file...
+    flag="$1"
+    shift
+    for tool in /bin/chattr.e2fsprogs chattr; do
+        if command -v "$tool" >/dev/null 2>&1; then
+            "$tool" "$flag" "$@" >/dev/null 2>&1
+            return 0
+        fi
+    done
+    return 0
+}
+
+# blocked | allowed | unknown (this Kindle has neither program under either name)
+ota_state() {
+    if [ -f "$USR_BIN/otav3" ] || [ -f "$USR_BIN/otaupd" ]; then
+        echo allowed
+    elif [ -f "$USR_BIN/otav3.bck" ] || [ -f "$USR_BIN/otaupd.bck" ]; then
+        echo blocked
+    else
+        echo unknown
+    fi
+}
+
+ota_block() {
+    need_root
+    case "$(ota_state)" in
+        blocked)
+            echo "Amazon software updates are already blocked."
+            return 0
+            ;;
+        unknown) fail "This Kindle's updater wasn't found, so there is nothing to block." ;;
+    esac
+    stop otaupd >/dev/null 2>&1
+    stop otav3 >/dev/null 2>&1
+    rootfs_rw
+    for name in otaupd otav3; do
+        [ -f "$USR_BIN/$name" ] || continue
+        ota_chattr -i "$USR_BIN/$name"
+        mv -f "$USR_BIN/$name" "$USR_BIN/$name.bck"
+        ota_chattr +i "$USR_BIN/$name.bck"
+    done
+    rootfs_ro
+    [ "$(ota_state)" = blocked ] || fail "Amazon software updates couldn't be blocked."
+    mkdir -p "$STATE_DIR" 2>/dev/null
+    : >"$OTA_MARK"
+    log "Amazon software updates blocked."
+    echo "Amazon software updates are blocked."
+}
+
+ota_allow() {
+    need_root
+    case "$(ota_state)" in
+        allowed)
+            rm -f "$OTA_MARK"
+            echo "Amazon software updates are already allowed."
+            return 0
+            ;;
+        unknown) fail "This Kindle's updater wasn't found." ;;
+    esac
+    rootfs_rw
+    for name in otaupd otav3; do
+        [ -f "$USR_BIN/$name.bck" ] || continue
+        ota_chattr -i "$USR_BIN/$name.bck"
+        mv -f "$USR_BIN/$name.bck" "$USR_BIN/$name"
+    done
+    rootfs_ro
+    [ "$(ota_state)" = allowed ] || fail "Amazon software updates couldn't be allowed again."
+    rm -f "$OTA_MARK"
+    start -n otaupd >/dev/null 2>&1
+    start -n otav3 >/dev/null 2>&1
+    log "Amazon software updates allowed again."
+    echo "Amazon software updates are allowed again."
+}
+
+do_ota() {
+    case "$1" in
+        block) ota_block ;;
+        allow) ota_allow ;;
+        status | '')
+            echo "state=$(ota_state)"
+            if [ -f "$OTA_MARK" ]; then echo "by=khome"; else echo "by=other"; fi
+            ;;
+        *)
+            echo "Usage: $0 ota block|allow|status"
+            exit 2
+            ;;
+    esac
+}
+
 do_status() {
     if is_installed; then echo "Startup entry: installed"; else echo "Startup entry: not installed"; fi
     if [ -e "$KILL_SWITCH" ]; then echo "Starts at boot: no (KHOME_OFF exists)"; else echo "Starts at boot: yes"; fi
@@ -216,6 +322,10 @@ case "$1" in
     on) do_on ;;
     off) do_off ;;
     recovery) do_recovery ;;
+    ota)
+        shift
+        do_ota "$@"
+        ;;
     status) do_status ;;
     update)
         shift
@@ -223,7 +333,7 @@ case "$1" in
         ;;
     check) "$SH_BIN" "$KOUPDATE" check ;;
     *)
-        echo "Usage: $0 install|uninstall|start|on|off|recovery|update [--force]|check|status"
+        echo "Usage: $0 install|uninstall|start|on|off|recovery|ota block|allow|status|update [--force]|check|status"
         exit 2
         ;;
 esac

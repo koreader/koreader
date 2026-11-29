@@ -130,7 +130,7 @@ kenv() {
         KHOME_VAR_TMP="$T/vartmp" KHOME_ETC_UPSTART="$T/etc_upstart" KHOME_CMDLINE="$T/cmdline" \
         KHOME_INPUT_GLOB="$T/input/event*" KHOME_KPM="$T/stubs/kpm" KHOME_FBINK="$T/stubs/fbink" \
         KHOME_SH="$T/stubs/sh" KHOME_MOUNTS="$T/mounts" KHOME_LIB_DIR="$T/lib" \
-        KHOME_CPUINFO=/dev/null KHOME_PRETTYVERSION=/dev/null "$@"
+        KHOME_CPUINFO=/dev/null KHOME_PRETTYVERSION=/dev/null KHOME_USR_BIN="$T/usrbin" "$@"
 }
 run_sup() { kenv busybox sh "$T/us/khome/bin/khome.sh"; }
 run_ctl() { kenv busybox sh "$T/us/khome/bin/khomectl.sh" "$@"; }
@@ -447,6 +447,29 @@ setup full; printf '#!/bin/sh\necho "Filesystem 1K-blocks Used Available Use%% M
 run_ctl install >"$T/out"; check "drive almost full: refused before touching anything" sh -c "grep -q 'almost full' '$T/out' && [ ! -f '$T/etc_upstart/khome.conf' ]"
 setup lockedfs; printf '#!/bin/sh\nexit 1\n' >"$T/stubs/mntroot"
 run_ctl install >"$T/out"; check "system partition won't open: refused" grep -q "mntroot rw failed" "$T/out"
+
+echo "33. Blocking Amazon's own software updates (same renames as Jobman)"
+setup ota; mkdir -p "$T/usrbin"; echo a >"$T/usrbin/otaupd"; echo b >"$T/usrbin/otav3"
+printf '#!/bin/sh\necho "chattr $*" >>"$FAKE_T/syscalls"\n' >"$T/stubs/chattr"; chmod +x "$T/stubs/chattr"
+run_ctl ota status >"$T/out"
+check "  reports state=allowed" grep -qx "state=allowed" "$T/out"
+run_ctl ota block >"$T/out"
+check "both programs renamed out of the way, nothing deleted" sh -c "[ ! -e '$T/usrbin/otaupd' ] && [ ! -e '$T/usrbin/otav3' ] && grep -q a '$T/usrbin/otaupd.bck' && grep -q b '$T/usrbin/otav3.bck'"
+check "their jobs stopped first; system opened and closed again" sh -c "grep -q 'stop otaupd' '$T/syscalls' && grep -q 'stop otav3' '$T/syscalls' && grep -q 'mntroot rw' '$T/syscalls' && grep -q 'mntroot ro' '$T/syscalls'"
+run_ctl ota status >"$T/out"; check "status: blocked, by khome" sh -c "grep -qx 'state=blocked' '$T/out' && grep -qx 'by=khome' '$T/out'"
+: >"$T/syscalls"; run_ctl ota block >"$T/out"
+check "blocking twice changes nothing" sh -c "grep -q 'already blocked' '$T/out' && ! grep -q mntroot '$T/syscalls'"
+run_ctl ota allow >"$T/out"
+check "allow puts both back" sh -c "grep -q a '$T/usrbin/otaupd' && grep -q b '$T/usrbin/otav3' && [ ! -e '$T/usrbin/otav3.bck' ]"
+check "and starts their jobs again" sys_has "start -n otav3"
+run_ctl ota block >/dev/null; touch "$T/etc_upstart/khome.conf"; run_ctl uninstall >"$T/out"
+check "Uninstall undoes khome's own block (stock means stock) and says so" sh -c "[ -f '$T/usrbin/otav3' ] && grep -q 'allowed again' '$T/out'"
+setup otajobman; mkdir -p "$T/usrbin"; echo a >"$T/usrbin/otaupd.bck"; echo b >"$T/usrbin/otav3.bck"; touch "$T/etc_upstart/khome.conf"
+run_ctl ota status >"$T/out"; check "a block made by Jobman is seen, and not claimed" sh -c "grep -qx 'state=blocked' '$T/out' && grep -qx 'by=other' '$T/out'"
+run_ctl uninstall >/dev/null
+check "Uninstall leaves someone else's block alone" sh -c "[ -f '$T/usrbin/otav3.bck' ] && [ ! -e '$T/usrbin/otav3' ]"
+setup otanone; mkdir -p "$T/usrbin"; run_ctl ota block >"$T/out"
+check "no updater on this Kindle: clear refusal" grep -q "wasn't found" "$T/out"
 
 echo
 echo "passed: $PASS  failed: $FAIL"
