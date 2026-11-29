@@ -24,6 +24,11 @@ local _ = require("gettext")
 local DEFAULT_PLUGIN_PATH = "plugins"
 
 local BUILTIN_PLUGINS = {
+    -- khome: khome's own plugins are part of the product, not add-ons.
+    ["inkterm"] = true,
+    ["khome"] = true,
+    ["khomestore"] = true,
+    ["khomeui"] = true,
     ["archiveviewer"] = true,
     ["autodim"] = true,
     ["autostandby"] = true,
@@ -210,7 +215,9 @@ function PluginLoader:_discover()
                 local plugin_name = entry:sub(1, -10)
                 local disabled = false
                 if (plugins_disabled and plugins_disabled[plugin_name]) or
-                        (G_reader_settings:isTrue("plugins_disable_external") and not BUILTIN_PLUGINS[plugin_name]) then
+                        -- khome: safe mode (chosen in Recovery) runs without add-on plugins for one session.
+                        ((G_reader_settings:isTrue("plugins_disable_external") or os.getenv("KHOME_SAFE") == "1")
+                            and not BUILTIN_PLUGINS[plugin_name]) then
                     mainfile = metafile
                     disabled = true
                 end

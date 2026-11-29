@@ -41,3 +41,7 @@ i18n
 /.cproject
 /.project
 .gitignore~
+
+# khome: these folders hold sources, not build output
+!/platform/kindle/khome/bin/
+!/tools/khome-tests/emu/

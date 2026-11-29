@@ -384,9 +384,38 @@ local function frameworkStopped()
     end
 end
 
+-- khome: true when KOReader runs in place of the Kindle UI, under the khome supervisor
+--        (platform/kindle/khome/bin/khome.sh sets these).
+local function isKhomeSession()
+    return os.getenv("KHOME") == "1"
+end
+-- khome: true on Kindles that lend their whole drive to a computer (USB mass storage);
+--        the supervisor does the lending once we have quit with exit code 86.
+local function khomeLendsStorage()
+    return isKhomeSession() and os.getenv("KHOME_USB") == "storage"
+end
+-- khome: tell the supervisor why we are about to quit, then let the device do it in the
+--        background, once we have had time to save and exit.
+local function khomeScheduleAction(action, command)
+    local f = io.open((os.getenv("KHOME_VAR_TMP") or "/var/tmp") .. "/khome.action", "w")
+    if f then
+        f:write(action, "\n")
+        f:close()
+    end
+    logger.info("khome: scheduling", action)
+    if command then
+        os.execute("sync; (sleep 3; " .. command .. ") >/dev/null 2>&1 &")
+    end
+end
+
 local Kindle = Generic:extend{
     model = "Kindle",
     isKindle = yes,
+    -- khome: with the Kindle UI gone, restarting and powering off are ours to offer.
+    isKhomeSession = isKhomeSession,
+    canReboot = isKhomeSession,
+    canPowerOff = isKhomeSession,
+    canToggleMassStorage = khomeLendsStorage,
     -- The uevent listener in input-kindle.h generates EvdevInputInsert/Remove events for UHID devices
     supportsExternalKeyboard = yes,
     -- NOTE: We can cheat by adding a platform-specific entry here, because the only code that will check for this is here.
@@ -743,6 +772,30 @@ function Kindle:usbPlugIn()
     --       shooting themselves in the foot (c.f., https://github.com/koreader/koreader/issues/3220)!
     --       On the upside, we don't have to bother waking up the WM to show us the USBMS screen :D.
     -- NOTE: If the device is put in USBNet mode before we even start, everything's peachy, though :).
+    -- khome: we *can* lend the drive: offer to (the supervisor does it after we quit).
+    if khomeLendsStorage() and G_reader_settings:nilOrTrue("khome_usb_ask_on_plug") then
+        require("ui/elements/mass_storage"):start()
+    end
+end
+
+-- khome: restart, power off and "open Recovery" go through the supervisor.
+function Kindle:reboot()
+    if isKhomeSession() then
+        khomeScheduleAction("reboot", "reboot")
+    end
+end
+
+function Kindle:powerOff()
+    if isKhomeSession() then
+        khomeScheduleAction("poweroff", "shutdown -h now || poweroff")
+    end
+end
+
+function Kindle:khomeRequestRecovery()
+    if isKhomeSession() then
+        khomeScheduleAction("recovery")
+        return true
+    end
 end
 
 -- Hopefully, the event sources are fairly portable...
@@ -839,6 +892,10 @@ function Kindle:exitingScreenSaver() end
 
 function Kindle:usbPlugOut()
     -- NOTE: See usbPlugIn(), we don't have anything fancy to do here either.
+    -- khome: except taking back our offer to lend the drive.
+    if khomeLendsStorage() then
+        require("ui/elements/mass_storage"):dismiss()
+    end
 end
 
 function Kindle:wakeupFromSuspend(ts)

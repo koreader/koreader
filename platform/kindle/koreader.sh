@@ -222,13 +222,19 @@ if [ "${STOP_FRAMEWORK}" = "yes" ]; then
     if [ "${INIT_TYPE}" = "sysv" ]; then
         /etc/init.d/framework stop
     else
-        # The framework job sends a SIGTERM on stop, trap it so we don't get killed if we were launched by KUAL
-        trap "" TERM
-        stop lab126_gui
-        # NOTE: Let the framework teardown finish, so we don't start before the black screen...
-        usleep 1250000
-        # And remove the trap like a ninja now!
-        trap - TERM
+        # khome: under the khome supervisor the Kindle UI is already out of the way (held
+        #        back at boot, or stopped by the supervisor), and stays the supervisor's business.
+        if [ "${KHOME}" = "1" ]; then
+            logmsg "khome session: the supervisor looks after the framework"
+        else
+            # The framework job sends a SIGTERM on stop, trap it so we don't get killed if we were launched by KUAL
+            trap "" TERM
+            stop lab126_gui
+            # NOTE: Let the framework teardown finish, so we don't start before the black screen...
+            usleep 1250000
+            # And remove the trap like a ninja now!
+            trap - TERM
+        fi
     fi
 fi
 
@@ -311,7 +317,10 @@ if [ "${STOP_FRAMEWORK}" = "no" ] && [ "${INIT_TYPE}" = "sysv" ]; then
 fi
 
 # SIGSTOP volumd, to inhibit USBMS (sysv & upstart)
-if [ -e "/etc/init.d/volumd" ] || [ -e "/etc/upstart/volumd.conf" ]; then
+# khome: except on Kindles that serve files over MTP while we run (nothing is taken away from us there).
+if [ "${KHOME_USB}" = "mtp" ]; then
+    logmsg "khome session on an MTP Kindle: leaving volumd alone"
+elif [ -e "/etc/init.d/volumd" ] || [ -e "/etc/upstart/volumd.conf" ]; then
     logmsg "Stopping volumd . . ."
     killall -STOP volumd
     VOLUMD_STOPPED="yes"
@@ -365,6 +374,9 @@ if [ "${STOP_FRAMEWORK}" = "yes" ]; then
     logmsg "Restarting framework . . ."
     if [ "${INIT_TYPE}" = "sysv" ]; then
         cd / && /etc/init.d/framework start
+    elif [ "${KHOME}" = "1" ]; then
+        # khome: the supervisor decides what comes next (khome again, Recovery, the Kindle UI...).
+        cd / || true
     else
         cd / && start lab126_gui
     fi

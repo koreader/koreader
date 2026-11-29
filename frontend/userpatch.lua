@@ -38,6 +38,7 @@ local package_dir = lfs.currentdir()
 local patch_dir = DataStorage:getPatchesDir()
 local patches_disabled_path = patch_dir .. "/.patches_disabled"
 local patches_disabled = lfs.attributes(patches_disabled_path, "mode") == "file"
+    or os.getenv("KHOME_SAFE") == "1" -- khome: safe mode (chosen in Recovery) runs without user patches for one session.
 
 function userpatch.arePatchesDisabled()
     return patches_disabled
