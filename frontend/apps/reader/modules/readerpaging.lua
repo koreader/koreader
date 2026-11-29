@@ -944,6 +944,17 @@ end
 
 function ReaderPaging:onGotoPageRel(diff, no_page_turn)
     logger.dbg("goto relative page:", diff)
+    -- In a page-fitting zoom mode the viewport should cover the whole page. After
+    -- leaving page flipping mode with PDF hinting on, visible_area can be left sized
+    -- for the previous page (narrower than page_area). at_end() then never detects
+    -- the page edge, so taps only pan by a few pixels and the page number stalls.
+    -- Re-align to the current page in that case; skip manual/free zoom where a
+    -- smaller-than-page viewport is intentional.
+    if not self.view.page_scroll and self.page_area and self.visible_area
+        and (self.zoom_mode == "content" or self.zoom_mode == "page" or self.zoom_mode == "pagewidth" or self.zoom_mode == "pageheight")
+        and (self.visible_area.w ~= self.page_area.w or self.visible_area.h ~= self.page_area.h) then
+        self.view:recalculate()
+    end
     local new_va = self.visible_area:copy()
     local x_pan_off, y_pan_off = 0, 0
     local right_to_left = self.ui.document.configurable.writing_direction and self.ui.document.configurable.writing_direction > 0
