@@ -396,6 +396,9 @@ function DeviceListener:onSwapPageTurnButtons(side)
         end
     end
     Notification:notify(new_text)
+    if self.view then
+        self.view.footer:maybeUpdateFooter({ "page_turning_inverted" })
+    end
     return true
 end
 
@@ -468,8 +471,8 @@ function DeviceListener:onRequestPowerOff()
 end
 
 function DeviceListener:onFullRefresh()
-    if self.ui and self.ui.view then
-        self.ui:handleEvent(Event:new("UpdateFooter", self.ui.view.footer_visible))
+    if self.view then
+        self.view.footer:maybeUpdateFooter()
     end
     UIManager:setDirty(nil, "full")
 end
