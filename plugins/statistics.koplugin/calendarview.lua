@@ -700,6 +700,10 @@ function CalendarDayView:registerKeyEvents()
         if Device:hasScreenKB() or Device:hasKeyboard() then
             local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
             self.key_events.Hold = { { modifier, "Press" }, event="HoldNonTouch" }
+            -- FocusManager binds the same combo to a generic "Hold" event, which gets
+            -- propagated to the first child item instead of the focused one.
+            -- With both bound, pairs() order decides which one wins.
+            self:releaseFocusKeys("HoldShift", "HoldScreenKB")
         end
     end
 end
