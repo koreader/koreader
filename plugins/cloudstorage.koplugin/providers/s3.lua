@@ -250,9 +250,10 @@ function S3Api.uploadFile(server, key, local_path, progress_callback)
     return code
 end
 
--- Only Name and Path-style are set in the on-device dialog (it must fit above the keyboard);
+-- Only Name, Endpoint and Path-style are set in the on-device dialog (it must fit above the keyboard);
 -- the rest is saved as "" placeholders in settings/cloudstorage.lua (cs_servers entry) and filled in either by
---  * Server settings -> Import…: pick a settings file anywhere (deletion offered after saving), or
+--  * Server settings -> Import settings: pick a settings file anywhere (deletion offered after saving;
+--    Create template writes a pre-filled s3.txt to start from), or
 --  * editing settings/cloudstorage.lua while Cloud storage is closed (it flushes its settings on close).
 -- Import file format: one "key = value" per line, spaces around "=" optional, lines without "=" (e.g. # comments)
 -- ignored. Missing keys keep their current value; booleans accept true/yes/1, anything else is false.
@@ -276,7 +277,7 @@ function S3Api.templateText(item)
     item = item or {}
     local function v(x) return x ~= nil and tostring(x) or "" end
     return table.concat({
-        "# KOReader S3 settings: fill in, then use Server settings -> Import… (empty values are kept as is)",
+        "# KOReader S3 settings: fill in, then use Server settings -> Import settings (empty values are kept as is)",
         "name = " .. v(item.name),
         "endpoint = " .. v(item.address),
         "region = " .. v(item.region),
@@ -329,7 +330,7 @@ end
 function S3.run(caller_callback)
     if not S3Api.isComplete(S3.server()) then
         UIManager:show(InfoMessage:new{
-            text = ffiUtil.template(_("S3 settings are incomplete.\nUse Server settings → Import…, or edit\n%1\nwhile Cloud storage is closed."), S3.SETTINGS_FILE),
+            text = ffiUtil.template(_("S3 settings are incomplete.\nUse Server settings → Import settings, or edit\n%1\nwhile Cloud storage is closed."), S3.SETTINGS_FILE),
         })
         return
     end
@@ -382,11 +383,11 @@ function S3Api.normalize(item)
     return item
 end
 
--- `imported`/`imported_path`: values read from a settings file chosen with Import…, applied on Save.
+-- `imported`/`imported_path`: values read from a settings file chosen with Import settings, applied on Save.
 function S3.config(server_idx, caller_callback, imported, imported_path)
-    local text_info = ffiUtil.template(_([[Only the name and path-style are set here. Fill in the other settings in one of two ways:
+    local text_info = ffiUtil.template(_([[Only the name, endpoint and path-style are set here. Fill in the other settings in one of two ways:
 
-1. Template… writes s3.txt to a folder you choose (pre-filled, secret left empty). Fill it in, then Import… it. The file contains:
+1. Create template writes s3.txt to a folder you choose (pre-filled, secret left empty). Fill it in, then use Import settings. The file contains:
 name = My S3
 endpoint = https://s3.example.com
 region = us-east-1
@@ -407,18 +408,26 @@ Endpoint: empty for Amazon S3. Path-style (https://endpoint/bucket/key) is neede
     imported = imported or {}
     local path_style = imported.path_style
     if path_style == nil then path_style = item.path_style end
+    -- dialog fields: name, endpoint (imported values win, unless empty)
+    local field_keys = { "name", "address" }
+    local initial = {}
+    for i, k in ipairs(field_keys) do
+        initial[i] = filled(imported[k]) and imported[k] or item[k] or ""
+    end
     local settings_dialog, check_button_path_style
     settings_dialog = MultiInputDialog:new{
         title = _("S3 server settings"),
         fields = {
-            { text = filled(imported.name) and imported.name or item.name, hint = _("Name") },
+            { text = initial[1], hint = _("Name") },
+            { text = initial[2], hint = _("Endpoint (empty for Amazon S3)") },
         },
         buttons = {
             {
                 {
-                    text = _("Template…"),
+                    text = _("Create template"),
                     callback = function()
                         UIManager:show(PathChooser:new{
+                            modal = true, -- open over the keyboard
                             select_file = false,
                             select_directory = true,
                             path = DataStorage:getDataDir(),
@@ -432,7 +441,7 @@ Endpoint: empty for Amazon S3. Path-style (https://endpoint/bucket/key) is neede
                                     if f then
                                         f:write(S3Api.templateText(item))
                                         f:close()
-                                        text = ffiUtil.template(_("Template written to %1\nFill it in, then use Import…"), path)
+                                        text = ffiUtil.template(_("Template written to %1\nFill it in, then use Import settings."), path)
                                     else
                                         text = ffiUtil.template(_("Could not write %1"), path)
                                     end
@@ -443,9 +452,10 @@ Endpoint: empty for Amazon S3. Path-style (https://endpoint/bucket/key) is neede
                     end,
                 },
                 {
-                    text = _("Import…"),
+                    text = _("Import settings"),
                     callback = function()
                         UIManager:show(PathChooser:new{
+                            modal = true, -- open over the keyboard
                             select_file = true,
                             select_directory = false,
                             path = DataStorage:getDataDir(),
@@ -458,9 +468,12 @@ Endpoint: empty for Amazon S3. Path-style (https://endpoint/bucket/key) is neede
                                     return
                                 end
                                 UIManager:close(settings_dialog)
-                                -- keep what was typed/ticked before importing: a typed name wins over the file's
-                                local typed_name = util.trim(settings_dialog:getFields()[1])
-                                if typed_name ~= "" then conf.name = typed_name end
+                                -- keep fields the user edited before importing; untouched ones take the file's value
+                                local fields = settings_dialog:getFields()
+                                for i, k in ipairs(field_keys) do
+                                    local typed = util.trim(fields[i])
+                                    if typed ~= initial[i] or not filled(conf[k]) then conf[k] = typed end
+                                end
                                 if conf.path_style == nil then conf.path_style = check_button_path_style.checked end
                                 S3.config(server_idx, caller_callback, conf, path)
                             end,
@@ -485,13 +498,15 @@ Endpoint: empty for Amazon S3. Path-style (https://endpoint/bucket/key) is neede
                 {
                     text = _("Save"),
                     callback = function()
-                        local name = util.trim(settings_dialog:getFields()[1])
-                        item.name = name ~= "" and name or "S3"
+                        local fields = settings_dialog:getFields()
+                        local name = util.trim(fields[1])
                         item.path_style = check_button_path_style.checked
                         for _, k in ipairs(STRING_KEYS) do
                             -- empty values in the file (e.g. a template's blank secret) keep the current one
                             if filled(imported[k]) then item[k] = imported[k] end
                         end
+                        item.name = name ~= "" and name or "S3"
+                        item.address = util.trim(fields[2]) -- the dialog field is authoritative (may clear it)
                         if imported.anonymous ~= nil then item.anonymous = imported.anonymous end
                         S3Api.normalize(item)
                         UIManager:close(settings_dialog)
