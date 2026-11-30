@@ -4,8 +4,6 @@ Allows applying developer patches while running KOReader.
 The contents in `koreader/patches/` are applied on calling `userpatch.applyPatches(priority)`.
 --]]--
 
-local isAndroid, android = pcall(require, "android")
-
 local userpatch = {
     -- priorities for user patches,
     early_once = "0",  -- to be started early on startup (once after an update)
@@ -23,10 +21,6 @@ local userpatch = {
     -- the patch function itself
     applyPatches = function(priority) end, -- to be overwritten, if the device allows it.
 }
-
-if isAndroid and android.prop.flavor == "fdroid" then
-    return userpatch -- allows to use applyPatches as a no-op on F-Droid flavor
-end
 
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
