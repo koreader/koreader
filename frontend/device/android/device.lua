@@ -340,6 +340,7 @@ function Device:init()
         self.screen.setRotationMode = function(screen, mode)
             if self:followsSystemRotation() then
                 if self:isGSensorLocked() and bit.band(mode, 1) ~= bit.band(screen:getRotationMode(), 1) then
+                    setRotationMode(screen, mode) -- first, so that Android keeps this side when the sensor has none
                     return followGSensor(self, mode)
                 end
                 G_reader_settings:makeTrue("input_ignore_gsensor")
