@@ -627,7 +627,8 @@ function ReaderView:drawXPointerSavedHighlight(bb, x, y)
                 local start_pos = self.document:getPosFromXPointer(item.pos0)
                 if start_pos > cur_view_bottom then break end -- this and all next highlights are after the current page
                 local end_pos = self.document:getPosFromXPointer(item.pos1)
-                if end_pos >= cur_view_top then
+                -- end_pos is the top of the last line, which the top of the view may cut in scroll mode
+                if end_pos >= cur_view_top - (self.view_mode == "scroll" and self.ui.dimen.h or 0) then
                     local boxes = self.document:getScreenBoxesFromPositions(item.pos0, item.pos1, true) -- get_segments=true
                     if boxes then
                         local drawer = item.drawer
