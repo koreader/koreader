@@ -273,7 +273,8 @@ function CalibreMetadata:scan()
                             last_modified = os.date("!%FT%T.000000+00:00", attr.modification),
                             size = attr.size,
                             title = title,
-                            authors = rapidjson.array({}),
+                            authors = rapidjson.array({"Unknown"}),
+                            author_sort = "Unknown",
                             tags = rapidjson.array({}),
                         })
                         known[lpath] = true
