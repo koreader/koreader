@@ -177,6 +177,135 @@ function Cloud.getReadablePath(server)
     return url
 end
 
+-- The network steps of a sync run in a subprocess, so that a slow or unreachable server
+-- never blocks the UI (a WebDAV request may wait up to socketutil.FILE_TOTAL_TIMEOUT).
+-- `step` runs in the subprocess and returns a string, `on_done(result, err)` runs in the
+-- main process.
+local SYNC_POLL_INTERVAL = 0.5 -- seconds
+local SYNC_STEP_TIMEOUT = 120 -- seconds, a step taking longer is killed
+local SYNC_MAX_TRIES = 5 -- If-Match retries
+
+local function collectSubprocess(pid)
+    if not ffiUtil.isSubProcessDone(pid) then
+        UIManager:scheduleIn(1, function() collectSubprocess(pid) end)
+    end
+end
+
+local function runSyncStep(step, on_done)
+    local pid, parent_read_fd = ffiUtil.runInSubProcess(function(_pid, child_write_fd)
+        local ok, result = pcall(step)
+        ffiUtil.writeToFD(child_write_fd, ok and tostring(result) or "", true)
+    end, true)
+    if not pid then
+        on_done(nil, parent_read_fd)
+        return
+    end
+    local start_time = os.time()
+    local function check()
+        local done = ffiUtil.isSubProcessDone(pid)
+        if done or ffiUtil.getNonBlockingReadSize(parent_read_fd) ~= 0 then
+            local result = ffiUtil.readAllFromFD(parent_read_fd)
+            if not done then
+                collectSubprocess(pid)
+            end
+            if result == nil or result == "" then
+                on_done(nil, "subprocess returned no result")
+            else
+                on_done(result)
+            end
+        elseif os.time() - start_time > SYNC_STEP_TIMEOUT then
+            ffiUtil.terminateSubProcess(pid)
+            collectSubprocess(pid)
+            ffiUtil.readAllFromFD(parent_read_fd)
+            on_done(nil, "timeout")
+        else
+            UIManager:scheduleIn(SYNC_POLL_INTERVAL, check)
+        end
+    end
+    UIManager:scheduleIn(SYNC_POLL_INTERVAL, check)
+end
+
+-- Download, merge (sync_cb, in the main process), upload a snapshot of the merged file.
+function Cloud.runSync(provider, server, file_path, sync_cb, is_silent)
+    local file_name = ffiUtil.basename(file_path)
+    local income_file_path = file_path .. ".temp" -- file downloaded from server
+    local cached_file_path = file_path .. ".sync" -- file uploaded to server last time
+    -- The merged file is uploaded from a copy with the same name, so that a local file
+    -- changed during the upload (the statistics database) is never sent half-written.
+    local snapshot_dir = DataStorage:getDataDir() .. "/cache/cloudsync-" .. os.time() .. "-" .. math.random(1e6)
+    local snapshot_path = snapshot_dir .. "/" .. file_name
+    local fail_msg = _("Something went wrong when syncing, please check your network connection and try again later.")
+    local tries = 0
+    local function finish(ok, msg)
+        os.remove(income_file_path)
+        os.remove(snapshot_path)
+        os.remove(snapshot_dir)
+        if ok then
+            if not is_silent then
+                UIManager:show(Notification:new{
+                    text = _("Successfully synchronized."),
+                    timeout = 2,
+                })
+            end
+        elseif is_silent then
+            -- nobody is watching: log it
+            logger.warn("cloud sync failed:", msg or fail_msg)
+        else
+            UIManager:show(InfoMessage:new{
+                text = fail_msg,
+                timeout = 3,
+            })
+            logger.warn("cloud sync failed:", msg)
+        end
+    end
+    local download
+    local function upload(etag)
+        runSyncStep(function()
+            return tostring(provider.uploadFile(server.url, snapshot_path, etag, true) or 412) -- FTP returns nil if failed
+        end, function(result, err)
+            local code_response = tonumber(result)
+            if code_response == 412 and tries < SYNC_MAX_TRIES then
+                download()
+            elseif code_response and code_response >= 200 and code_response < 300 then
+                os.remove(cached_file_path)
+                ffiUtil.copyFile(snapshot_path, cached_file_path)
+                finish(true)
+            else
+                finish(false, "upload: " .. tostring(result or err))
+            end
+        end)
+    end
+    download = function()
+        tries = tries + 1
+        os.remove(income_file_path)
+        runSyncStep(function()
+            local code, etag = provider.downloadFile(server.url.."/"..file_name, income_file_path)
+            return tostring(code) .. "\t" .. (etag or "")
+        end, function(result, err)
+            local code_response, etag = (result or ""):match("^([^\t]*)\t(.*)$")
+            code_response = tonumber(code_response)
+            if etag == "" then etag = nil end
+            if code_response ~= 200 and code_response ~= 404
+                and not (server.type == "dropbox" and code_response == 409)
+                and not (server.type == "ftp" and code_response == 550)
+            then
+                finish(false, "download: " .. tostring(result and result:match("^[^\t]*") or err))
+                return
+            end
+            local ok, cb_return = pcall(sync_cb, file_path, cached_file_path, income_file_path)
+            if not ok or not cb_return then
+                if not ok then logger.err("sync service callback failed:", cb_return) end
+                finish(false, "merge")
+                return
+            end
+            util.makePath(snapshot_dir)
+            ffiUtil.copyFile(file_path, snapshot_path)
+            upload(etag)
+        end)
+    end
+    download()
+end
+
 -- Former SyncService https://github.com/koreader/koreader/pull/9709
 -- Prepares three files for sync_cb to call to do the actual syncing:
 -- * local_file (one that is being used)
@@ -210,54 +339,7 @@ function Cloud:sync(server, file_path, sync_cb, is_silent, caller_pre_callback)
             caller_pre_callback()
         end
         UIManager:nextTick(function()
-            local file_name = ffiUtil.basename(file_path)
-            local income_file_path = file_path .. ".temp" -- file downloaded from server
-            local cached_file_path = file_path .. ".sync" -- file uploaded to server last time
-            local fail_msg = _("Something went wrong when syncing, please check your network connection and try again later.")
-            local show_msg = function(msg)
-                if is_silent then
-                    -- nobody is watching: log it
-                    logger.warn("cloud sync failed:", msg or fail_msg)
-                    return
-                end
-                UIManager:show(InfoMessage:new{
-                    text = msg or fail_msg,
-                    timeout = 3,
-                })
-            end
-            local etag
-            local code_response = 412 -- If-Match header failed
-            while code_response == 412 do
-                os.remove(income_file_path)
-                code_response, etag = provider.downloadFile(server.url.."/"..file_name, income_file_path)
-                if code_response ~= 200 and code_response ~= 404
-                    and not (server.type == "dropbox" and code_response == 409)
-                    and not (server.type == "ftp" and code_response == 550)
-                then
-                    show_msg()
-                    return
-                end
-                local ok, cb_return = pcall(sync_cb, file_path, cached_file_path, income_file_path)
-                if not ok or not cb_return then
-                    show_msg()
-                    if not ok then logger.err("sync service callback failed:", cb_return) end
-                    return
-                end
-                code_response = provider.uploadFile(server.url, file_path, etag, true) or 412 -- FTP returns nil if failed
-            end
-            os.remove(income_file_path)
-            if type(code_response) == "number" and code_response >= 200 and code_response < 300 then
-                os.remove(cached_file_path)
-                ffiUtil.copyFile(file_path, cached_file_path)
-                if not is_silent then
-                    UIManager:show(Notification:new{
-                        text = _("Successfully synchronized."),
-                        timeout = 2,
-                    })
-                end
-            else
-                show_msg()
-            end
+            Cloud.runSync(provider, server, file_path, sync_cb, is_silent)
         end)
     end)
 end
