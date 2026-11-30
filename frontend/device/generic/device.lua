@@ -127,8 +127,7 @@ local Device = {
     canShareText = no,
     hasGSensor = no,
     isGSensorLocked = no,
-    -- The system rotates the screen, so the saved rotations of books and the file browser are not applied (Android)
-    followsSystemRotation = no,
+    followsSystemRotation = no, -- Android: the system rotates the screen, books' and FM's saved rotations are skipped
     canToggleMassStorage = no,
     canToggleChargingLED = no,
     _updateChargingLED = nil,

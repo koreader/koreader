@@ -199,8 +199,7 @@ end
 
 if Device:hasGSensor() then
     function DeviceListener:onToggleGSensor()
-        -- true or false: on Android, unset means the default (ignored)
-        G_reader_settings:toggle("input_ignore_gsensor")
+        G_reader_settings:toggle("input_ignore_gsensor") -- not unset: on Android, unset means ignored
         Device:toggleGSensor(not G_reader_settings:isTrue("input_ignore_gsensor"))
         local new_text
         if G_reader_settings:isTrue("input_ignore_gsensor") then
@@ -220,10 +219,7 @@ if Device:hasGSensor() then
             Device:toggleGSensor(true)
             new_text = _("Accelerometer rotation events on for 5 seconds.")
             UIManager:scheduleIn(5.0, function()
-                -- Unless the user turned them on meanwhile
-                if G_reader_settings:isTrue("input_ignore_gsensor") then
-                    Device:toggleGSensor(false)
-                end
+                Device:toggleGSensor(not G_reader_settings:isTrue("input_ignore_gsensor"))
             end)
         end
         Notification:notify(new_text)
