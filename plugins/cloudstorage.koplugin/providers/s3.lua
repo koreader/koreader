@@ -1,9 +1,11 @@
 local CheckButton = require("ui/widget/checkbutton")
+local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
 local DocumentRegistry = require("document/documentregistry")
 local InfoMessage = require("ui/widget/infomessage")
 local MultiInputDialog = require("ui/widget/multiinputdialog")
 local NetworkMgr = require("ui/network/manager")
+local PathChooser = require("ui/widget/pathchooser")
 local UIManager = require("ui/uimanager")
 local datetime = require("datetime")
 local ffiUtil = require("ffi/util")
@@ -80,10 +82,20 @@ function S3Api.selfTest()
     return auth:match("Signature=(%x+)") == "572c8e8d67db39d797ecb6e7c67bcb4cd4a24214d59e5a0dc1a84aff012157cc"
 end
 
+local function filled(v)
+    return v ~= nil and v ~= ""
+end
+
+-- Placeholders ("") left by the dialog count as missing.
+function S3Api.isComplete(server)
+    return filled(server.bucket) and (server.anonymous == true
+        or (filled(server.access_key) and filled(server.secret_key))) or false
+end
+
 -- Performs a signed request on object `key` ("" for the bucket itself).
 -- `opts`: query (table), source, sink, headers. Returns code, headers, status.
 function S3Api.request(server, method, key, opts)
-    if not (server.bucket and (server.anonymous or (server.access_key and server.secret_key))) then
+    if not S3Api.isComplete(server) then
         logger.warn("S3Api: server settings not available")
         return nil, nil, "no server settings"
     end
@@ -238,10 +250,12 @@ function S3Api.uploadFile(server, key, local_path, progress_callback)
     return code
 end
 
--- Settings file, so nothing has to be typed on the device. Deleted after a successful save.
--- Location: <KOReader data dir>/s3.txt (koreader/s3.txt on Kindle/Kobo).
--- Format: one "key = value" per line, spaces around "=" optional, lines without "=" (e.g. # comments) ignored.
--- Missing keys leave the field empty; booleans accept true/yes/1, anything else is false.
+-- Only Name and Path-style are set in the on-device dialog (it must fit above the keyboard);
+-- the rest is saved as "" placeholders in settings/cloudstorage.lua (cs_servers entry) and filled in either by
+--  * Server settings -> Import…: pick a settings file anywhere (deletion offered after saving), or
+--  * editing settings/cloudstorage.lua while Cloud storage is closed (it flushes its settings on close).
+-- Import file format: one "key = value" per line, spaces around "=" optional, lines without "=" (e.g. # comments)
+-- ignored. Missing keys keep their current value; booleans accept true/yes/1, anything else is false.
 --
 --   # KOReader S3 settings
 --   name = My S3                          -- label in the server list
@@ -255,7 +269,26 @@ end
 --   anonymous = false                     -- unsigned requests, public buckets only
 --
 -- (The "--" notes above are for this comment only: in the file, everything after "=" is the value.)
-S3.CONFIG_FILE = DataStorage:getDataDir() .. "/s3.txt"
+S3.SETTINGS_FILE = DataStorage:getSettingsDir() .. "/cloudstorage.lua"
+
+-- Settings-file template, pre-filled with `item`'s values except the secret (never written out).
+function S3Api.templateText(item)
+    item = item or {}
+    local function v(x) return x ~= nil and tostring(x) or "" end
+    return table.concat({
+        "# KOReader S3 settings: fill in, then use Server settings -> Import… (empty values are kept as is)",
+        "name = " .. v(item.name),
+        "endpoint = " .. v(item.address),
+        "region = " .. v(item.region),
+        "bucket = " .. v(item.bucket),
+        "access_key = " .. v(item.access_key),
+        "secret_key = ",
+        "folder = " .. v(item.url),
+        "path_style = " .. tostring(item.path_style == true),
+        "anonymous = " .. tostring(item.anonymous == true),
+        "",
+    }, "\n")
+end
 
 function S3Api.readConfigFile(path)
     local f = io.open(path, "r")
@@ -266,7 +299,11 @@ function S3Api.readConfigFile(path)
         if k then conf[k:lower()] = v end
     end
     f:close()
-    local function bool(v) return v ~= nil and (v:lower() == "true" or v:lower() == "yes" or v == "1") end
+    local function bool(v)
+        if v == nil then return nil end
+        v = v:lower()
+        return v == "true" or v == "yes" or v == "1"
+    end
     return {
         name       = conf.name,
         address    = conf.endpoint,
@@ -290,6 +327,12 @@ function S3.server()
 end
 
 function S3.run(caller_callback)
+    if not S3Api.isComplete(S3.server()) then
+        UIManager:show(InfoMessage:new{
+            text = ffiUtil.template(_("S3 settings are incomplete.\nUse Server settings → Import…, or edit\n%1\nwhile Cloud storage is closed."), S3.SETTINGS_FILE),
+        })
+        return
+    end
     if NetworkMgr:willRerunWhenConnected(function() S3.run(caller_callback) end) then
         return
     end
@@ -324,21 +367,26 @@ function S3.createFolder(url, folder_name)
     logger.warn("S3Api: cannot create folder:", status or code)
 end
 
--- `imported`: values read from S3.CONFIG_FILE, pre-filled in the dialog.
-function S3.config(server_idx, caller_callback, imported)
-    local text_info = _([[Leave the endpoint empty for Amazon S3.
-For S3-compatible storage (MinIO, Cloudflare R2, Backblaze B2, Wasabi…), enter its endpoint, for example https://minio.example.com:9000
+local STRING_KEYS = { "address", "region", "bucket", "access_key", "secret_key", "url" }
 
-Path-style puts the bucket in the path (https://endpoint/bucket/key) instead of the host name (https://bucket.endpoint/key). Most self-hosted servers need it, as do bucket names containing dots.
+-- Fill "" placeholders so every key shows up in settings/cloudstorage.lua, and tidy paths.
+function S3Api.normalize(item)
+    for _, k in ipairs(STRING_KEYS) do
+        item[k] = util.trim(item[k] or "")
+    end
+    item.anonymous = item.anonymous == true
+    item.address = item.address:gsub("/+$", "")
+    if item.url ~= "" then
+        item.url = ("/" .. item.url):gsub("^/+", "/"):gsub("/+$", "")
+    end
+    return item
+end
 
-Region defaults to us-east-1 (use "auto" for Cloudflare R2).
-The device clock must be correct, or requests will be rejected.
+-- `imported`/`imported_path`: values read from a settings file chosen with Import…, applied on Save.
+function S3.config(server_idx, caller_callback, imported, imported_path)
+    local text_info = ffiUtil.template(_([[Only the name and path-style are set here. Fill in the other settings in one of two ways:
 
-Advanced: anonymous access sends requests without a signature (keys are ignored). It only works if the bucket policy allows public access — anyone could then read (or write) it.
-
-Import from file: instead of typing, put a text file at
-%1
-containing:
+1. Template… writes s3.txt to a folder you choose (pre-filled, secret left empty). Fill it in, then Import… it. The file contains:
 name = My S3
 endpoint = https://s3.example.com
 region = us-east-1
@@ -347,23 +395,79 @@ access_key = AKIA…
 secret_key = …
 folder = /books
 path_style = true
-The file is deleted once the settings are saved.]])
-    text_info = ffiUtil.template(text_info, S3.CONFIG_FILE)
+anonymous = false
+You will be asked whether to delete the file after saving, as it contains your secret key.
+
+2. Save, then edit this server's entry (placeholders) in
+%1
+while Cloud storage is closed.
+
+Endpoint: empty for Amazon S3. Path-style (https://endpoint/bucket/key) is needed by most self-hosted servers. Region: empty means us-east-1, "auto" for Cloudflare R2. Anonymous: unsigned requests, public buckets only. The device clock must be correct.]]), S3.SETTINGS_FILE)
     local item = server_idx and S3.base.servers[server_idx] or { type = S3.type }
-    local values = imported or item
-    local settings_dialog, check_button_path_style, check_button_anonymous
+    imported = imported or {}
+    local path_style = imported.path_style
+    if path_style == nil then path_style = item.path_style end
+    local settings_dialog, check_button_path_style
     settings_dialog = MultiInputDialog:new{
         title = _("S3 server settings"),
         fields = {
-            { text = values.name, hint = _("Name") },
-            { text = values.address, hint = _("Endpoint (empty for Amazon S3)") },
-            { text = values.region, hint = _("Region, for example us-east-1") },
-            { text = values.bucket, hint = _("Bucket") },
-            { text = values.access_key, hint = _("Access key ID") },
-            { text = values.secret_key, text_type = "password", hint = _("Secret access key") },
-            { text = values.url, hint = _("Start folder, for example /books") },
+            { text = filled(imported.name) and imported.name or item.name, hint = _("Name") },
         },
         buttons = {
+            {
+                {
+                    text = _("Template…"),
+                    callback = function()
+                        UIManager:show(PathChooser:new{
+                            select_file = false,
+                            select_directory = true,
+                            path = DataStorage:getDataDir(),
+                            onConfirm = function(dir)
+                                local path = dir:gsub("/+$", "") .. "/s3.txt"
+                                local text
+                                if lfs.attributes(path, "mode") then
+                                    text = ffiUtil.template(_("%1 already exists, not overwritten."), path)
+                                else
+                                    local f = io.open(path, "w")
+                                    if f then
+                                        f:write(S3Api.templateText(item))
+                                        f:close()
+                                        text = ffiUtil.template(_("Template written to %1\nFill it in, then use Import…"), path)
+                                    else
+                                        text = ffiUtil.template(_("Could not write %1"), path)
+                                    end
+                                end
+                                UIManager:show(InfoMessage:new{ text = text })
+                            end,
+                        })
+                    end,
+                },
+                {
+                    text = _("Import…"),
+                    callback = function()
+                        UIManager:show(PathChooser:new{
+                            select_file = true,
+                            select_directory = false,
+                            path = DataStorage:getDataDir(),
+                            onConfirm = function(path)
+                                local conf = S3Api.readConfigFile(path)
+                                if not conf then
+                                    UIManager:show(InfoMessage:new{
+                                        text = ffiUtil.template(_("Could not read %1"), path),
+                                    })
+                                    return
+                                end
+                                UIManager:close(settings_dialog)
+                                -- keep what was typed/ticked before importing: a typed name wins over the file's
+                                local typed_name = util.trim(settings_dialog:getFields()[1])
+                                if typed_name ~= "" then conf.name = typed_name end
+                                if conf.path_style == nil then conf.path_style = check_button_path_style.checked end
+                                S3.config(server_idx, caller_callback, conf, path)
+                            end,
+                        })
+                    end,
+                },
+            },
             {
                 {
                     text = _("Cancel"),
@@ -381,53 +485,26 @@ The file is deleted once the settings are saved.]])
                 {
                     text = _("Save"),
                     callback = function()
-                        local fields = settings_dialog:getFields()
-                        -- stray spaces/newlines are invisible in the password field and break the signature
-                        for i = 2, #fields do
-                            fields[i] = util.trim(fields[i])
-                        end
-                        local anonymous = check_button_anonymous.checked
-                        if fields[4] == "" or (not anonymous and (fields[5] == "" or fields[6] == "")) then
-                            UIManager:show(InfoMessage:new{ text = _("Bucket, access key ID and secret access key are required.") })
-                            return
-                        end
-                        -- make sure the start folder is a valid path
-                        if fields[7] ~= "" then
-                            if not fields[7]:match("^/") then
-                                fields[7] = "/" .. fields[7]
-                            end
-                            fields[7] = fields[7]:gsub("/$", "")
-                        end
-                        item.name       = fields[1]
-                        item.address    = fields[2]:gsub("/+$", "")
-                        item.region     = fields[3]
-                        item.bucket     = fields[4]
-                        item.access_key = fields[5]
-                        item.secret_key = fields[6]
-                        item.url        = fields[7]
+                        local name = util.trim(settings_dialog:getFields()[1])
+                        item.name = name ~= "" and name or "S3"
                         item.path_style = check_button_path_style.checked
-                        item.anonymous  = anonymous
-                        UIManager:close(settings_dialog)
-                        if imported then
-                            os.remove(S3.CONFIG_FILE) -- don't leave the secret lying around in plain text
+                        for _, k in ipairs(STRING_KEYS) do
+                            -- empty values in the file (e.g. a template's blank secret) keep the current one
+                            if filled(imported[k]) then item[k] = imported[k] end
                         end
+                        if imported.anonymous ~= nil then item.anonymous = imported.anonymous end
+                        S3Api.normalize(item)
+                        UIManager:close(settings_dialog)
                         caller_callback(item)
-                    end,
-                },
-            },
-            {
-                {
-                    text = _("Import from file"),
-                    callback = function()
-                        local conf = S3Api.readConfigFile(S3.CONFIG_FILE)
-                        if not conf then
-                            UIManager:show(InfoMessage:new{
-                                text = ffiUtil.template(_("Could not read %1\nSee Info for the file format."), S3.CONFIG_FILE),
+                        if imported_path then
+                            UIManager:show(ConfirmBox:new{
+                                text = ffiUtil.template(_("Delete %1?\nIt contains your secret key in plain text."), imported_path),
+                                ok_text = _("Delete"),
+                                ok_callback = function()
+                                    os.remove(imported_path)
+                                end,
                             })
-                            return
                         end
-                        UIManager:close(settings_dialog)
-                        S3.config(server_idx, caller_callback, conf)
                     end,
                 },
             },
@@ -435,16 +512,10 @@ The file is deleted once the settings are saved.]])
     }
     check_button_path_style = CheckButton:new{
         text = _("Path-style endpoint"),
-        checked = values.path_style,
+        checked = path_style,
         parent = settings_dialog,
     }
     settings_dialog:addWidget(check_button_path_style)
-    check_button_anonymous = CheckButton:new{
-        text = _("Advanced: anonymous access (unsigned, public buckets only)"),
-        checked = values.anonymous,
-        parent = settings_dialog,
-    }
-    settings_dialog:addWidget(check_button_anonymous)
     UIManager:show(settings_dialog)
     settings_dialog:onShowKeyboard()
 end
