@@ -1,3 +1,455 @@
+describe("CalibreMetadata wireless connect", function()
+    local CalibreMetadata
+    local util
+    local original_package_path
+    local original_loaded = {}
+    local tmp_root
+
+    local function touch(path, content)
+        util.makePath(path:match("^(.*)/[^/]*$"))
+        local f = assert(io.open(path, "wb"))
+        f:write(content or "x")
+        f:close()
+    end
+
+    local function basename(path)
+        return path and path:match("([^/]*)$")
+    end
+
+    local function newLibrary()
+        local dir = tmp_root .. "/lib" .. tostring(math.random(1, 1e9))
+        util.makePath(dir)
+        return dir
+    end
+
+    setup(function()
+        require("commonrequire")
+        util = require("util")
+        original_package_path = package.path
+        for _, name in ipairs({ "extensions", "metadata" }) do
+            original_loaded[name] = package.loaded[name]
+            package.loaded[name] = nil
+        end
+        package.path = "plugins/calibre.koplugin/?.lua;" .. original_package_path
+        CalibreMetadata = dofile("plugins/calibre.koplugin/metadata.lua")
+        tmp_root = os.tmpname()
+        os.remove(tmp_root)
+        util.makePath(tmp_root)
+    end)
+
+    teardown(function()
+        package.path = original_package_path
+        for name, mod in pairs(original_loaded) do
+            package.loaded[name] = mod
+        end
+        if tmp_root then
+            require("ffi/util").purgeDir(tmp_root)
+        end
+    end)
+
+    before_each(function()
+        CalibreMetadata:clean()
+        -- leave the scope setting and home_dir unset: the scan folder is inbox_dir
+        G_reader_settings:delSetting("calibre_wireless_scan_home_only")
+        G_reader_settings:delSetting("home_dir")
+    end)
+
+    it("empty folder uses visible calibre file names", function()
+        local dir = newLibrary()
+        CalibreMetadata:init(dir)
+        assert.are.equal("metadata.calibre", basename(CalibreMetadata.metadata))
+        assert.are.equal("driveinfo.calibre", basename(CalibreMetadata.driveinfo))
+    end)
+
+    it("only calibre files, notes.json and a .sdr folder give 0 books", function()
+        local dir = newLibrary()
+        touch(dir .. "/metadata.calibre", "[]")
+        touch(dir .. "/driveinfo.calibre", "{}")
+        touch(dir .. "/notes.json", "{}")
+        touch(dir .. "/Book.sdr/metadata.epub.lua", "return {}")
+        CalibreMetadata:init(dir)
+        assert.are.equal(0, #CalibreMetadata.books)
+    end)
+end)
+
+-- Behavior that must not change: existing calibre files, entries and pruning are kept as they are,
+-- and the search path (init with is_search) never writes anything.
+describe("CalibreMetadata preservation (existing libraries and non-scan behavior)", function()
+    local CalibreMetadata
+    local lfs
+    local util
+    local rapidjson
+    local original_package_path
+    local original_loaded = {}
+    local tmp_root
+    local seed
+    local counter = 0
+
+    local supported = { "epub", "pdf", "azw", "mobi", "cbz", "txt", "EPUB", "Pdf" }
+    local unsupported = { "jpg", "json", "lua", "bin", "xyz", "calibre", "sdr", "" }
+
+    local function touch(path, content)
+        util.makePath(path:match("^(.*)/[^/]*$"))
+        local f = assert(io.open(path, "wb"))
+        f:write(content or "x")
+        f:close()
+    end
+
+    local function readAll(path)
+        local f = io.open(path, "rb")
+        if not f then return nil end
+        local data = f:read("*a")
+        f:close()
+        return data
+    end
+
+    local function basename(path)
+        return path and path:match("([^/]*)$")
+    end
+
+    local function newLibrary()
+        counter = counter + 1
+        local dir = tmp_root .. "/lib" .. counter
+        util.makePath(dir)
+        return dir
+    end
+
+    -- sorted names (not recursive) of the four calibre files that can exist in dir
+    local calibre_names = {
+        ["metadata.calibre"] = true, [".metadata.calibre"] = true,
+        ["driveinfo.calibre"] = true, [".driveinfo.calibre"] = true,
+    }
+    local function calibreFiles(dir)
+        local names = {}
+        for name in lfs.dir(dir) do
+            if calibre_names[name] then table.insert(names, name) end
+        end
+        table.sort(names)
+        return names
+    end
+
+    local function makeEntry(lpath, n)
+        return {
+            uuid = string.format("00000000-0000-4000-8000-%012d", n),
+            lpath = lpath,
+            last_modified = "2001-02-03T04:05:06.000000+00:00",
+            size = 12345 + n, -- deliberately different from the size on disk
+            title = "Title " .. n,
+            authors = { "Author " .. n },
+            author_sort = "Author, " .. n,
+            tags = { "tag" .. n },
+            series = rapidjson.null,
+            series_index = rapidjson.null,
+        }
+    end
+
+    local function dumpEntries(path, entries)
+        rapidjson.dump(rapidjson.array(entries), path, { pretty = true })
+    end
+
+    local function loadEntries(path)
+        return assert(rapidjson.load_calibre(path))
+    end
+
+    -- compare the calibre fields of two entries
+    local function sameEntry(a, b)
+        for _, k in ipairs({ "uuid", "lpath", "last_modified", "size", "title" }) do
+            assert.are.equal(a[k], b[k], "field " .. k .. " of " .. tostring(a.lpath))
+        end
+        assert.are.same(a.authors, b.authors)
+        assert.are.same(a.tags, b.tags)
+    end
+
+    setup(function()
+        require("commonrequire")
+        lfs = require("libs/libkoreader-lfs")
+        util = require("util")
+        rapidjson = require("rapidjson")
+        original_package_path = package.path
+        for _, name in ipairs({ "extensions", "metadata" }) do
+            original_loaded[name] = package.loaded[name]
+            package.loaded[name] = nil
+        end
+        package.path = "plugins/calibre.koplugin/?.lua;" .. original_package_path
+        CalibreMetadata = dofile("plugins/calibre.koplugin/metadata.lua")
+        seed = os.time()
+        math.randomseed(seed)
+        tmp_root = os.tmpname()
+        os.remove(tmp_root)
+        util.makePath(tmp_root)
+    end)
+
+    teardown(function()
+        package.path = original_package_path
+        for name, mod in pairs(original_loaded) do
+            package.loaded[name] = mod
+        end
+        if tmp_root then
+            require("ffi/util").purgeDir(tmp_root)
+        end
+        G_reader_settings:delSetting("calibre_wireless_scan_home_only")
+        G_reader_settings:delSetting("home_dir")
+    end)
+
+    before_each(function()
+        CalibreMetadata:clean()
+        G_reader_settings:delSetting("calibre_wireless_scan_home_only")
+        G_reader_settings:delSetting("home_dir")
+    end)
+
+    after_each(function()
+        G_reader_settings:delSetting("calibre_wireless_scan_home_only")
+        G_reader_settings:delSetting("home_dir")
+    end)
+
+    it("existing hidden calibre files keep being used and no visible ones are created", function()
+        local dir = newLibrary()
+        touch(dir .. "/a.epub", "aaaa")
+        dumpEntries(dir .. "/.metadata.calibre", { makeEntry("a.epub", 1) })
+        touch(dir .. "/.driveinfo.calibre", '{"device_name":"KOReader"}')
+        CalibreMetadata:init(dir)
+
+        assert.are.equal(".metadata.calibre", basename(CalibreMetadata.metadata))
+        assert.are.equal(".driveinfo.calibre", basename(CalibreMetadata.driveinfo))
+        assert.are.same({ ".driveinfo.calibre", ".metadata.calibre" }, calibreFiles(dir))
+        assert.are.equal(1, #CalibreMetadata.books)
+        sameEntry(makeEntry("a.epub", 1), loadEntries(dir .. "/.metadata.calibre")[1])
+    end)
+
+    it("hidden metadata without driveinfo still uses the hidden metadata and creates no visible file", function()
+        local dir = newLibrary()
+        touch(dir .. "/a.epub")
+        dumpEntries(dir .. "/.metadata.calibre", { makeEntry("a.epub", 1) })
+        CalibreMetadata:init(dir)
+        assert.are.equal(".metadata.calibre", basename(CalibreMetadata.metadata))
+        assert.are.same({ ".metadata.calibre" }, calibreFiles(dir))
+    end)
+
+    it("existing visible calibre files are read and updated", function()
+        local dir = newLibrary()
+        touch(dir .. "/a.epub")
+        touch(dir .. "/b.pdf")
+        -- c.epub is listed but gone, so init has to rewrite the file
+        dumpEntries(dir .. "/metadata.calibre", {
+            makeEntry("a.epub", 1), makeEntry("b.pdf", 2), makeEntry("c.epub", 3),
+        })
+        touch(dir .. "/driveinfo.calibre", '{"device_name":"KOReader"}')
+        CalibreMetadata:init(dir)
+
+        assert.are.equal("metadata.calibre", basename(CalibreMetadata.metadata))
+        assert.are.equal("driveinfo.calibre", basename(CalibreMetadata.driveinfo))
+        assert.are.same({ "driveinfo.calibre", "metadata.calibre" }, calibreFiles(dir))
+        local saved = loadEntries(dir .. "/metadata.calibre")
+        assert.are.equal(2, #saved)
+        sameEntry(makeEntry("a.epub", 1), saved[1])
+        sameEntry(makeEntry("b.pdf", 2), saved[2])
+        -- the driveinfo file is read
+        assert.are.equal("KOReader", CalibreMetadata.drive.device_name)
+    end)
+
+    it("an existing entry is unchanged after init, even if size and mtime differ on disk", function()
+        local dir = newLibrary()
+        touch(dir .. "/a.epub", "0123456789")
+        assert(lfs.touch(dir .. "/a.epub", 1000000000, 1000000000))
+        dumpEntries(dir .. "/metadata.calibre", { makeEntry("a.epub", 7) })
+        CalibreMetadata:init(dir)
+
+        assert.are.equal(1, #CalibreMetadata.books)
+        local expected = makeEntry("a.epub", 7)
+        sameEntry(expected, CalibreMetadata.books[1])
+        sameEntry(expected, loadEntries(dir .. "/metadata.calibre")[1])
+        assert.are.equal(12352, CalibreMetadata.books[1].size)
+        assert.are.equal("Title 7", CalibreMetadata.books[1].title)
+        assert.are.same({ "Author 7" }, CalibreMetadata.books[1].authors)
+    end)
+
+    it("an entry whose file was deleted is pruned and the file is saved", function()
+        local dir = newLibrary()
+        touch(dir .. "/keep.epub")
+        dumpEntries(dir .. "/metadata.calibre", { makeEntry("keep.epub", 1), makeEntry("gone.epub", 2) })
+        CalibreMetadata:init(dir)
+
+        assert.are.equal(1, #CalibreMetadata.books)
+        assert.are.equal("keep.epub", CalibreMetadata.books[1].lpath)
+        local saved = loadEntries(dir .. "/metadata.calibre")
+        assert.are.equal(1, #saved)
+        assert.are.equal("keep.epub", saved[1].lpath)
+    end)
+
+    it("pruning does not depend on the scan scope (entries outside home_dir)", function()
+        local dir = newLibrary()
+        util.makePath(dir .. "/Books")
+        touch(dir .. "/Books/in.epub")
+        touch(dir .. "/documents/out_kept.epub")
+        dumpEntries(dir .. "/metadata.calibre", {
+            makeEntry("Books/in.epub", 1),
+            makeEntry("Books/in_gone.epub", 2),
+            makeEntry("documents/out_kept.epub", 3),
+            makeEntry("documents/out_gone.epub", 4),
+        })
+        for _, home_only in ipairs({ true, false }) do
+            -- rewrite the same starting state on each pass
+            dumpEntries(dir .. "/metadata.calibre", {
+                makeEntry("Books/in.epub", 1),
+                makeEntry("Books/in_gone.epub", 2),
+                makeEntry("documents/out_kept.epub", 3),
+                makeEntry("documents/out_gone.epub", 4),
+            })
+            CalibreMetadata:clean()
+            G_reader_settings:saveSetting("home_dir", dir .. "/Books")
+            G_reader_settings:saveSetting("calibre_wireless_scan_home_only", home_only)
+            CalibreMetadata:init(dir)
+
+            local lpaths = {}
+            for _, book in ipairs(CalibreMetadata.books) do lpaths[book.lpath] = true end
+            -- books outside home_dir are kept while their file exists, and pruned once it is gone
+            assert.is_truthy(lpaths["documents/out_kept.epub"], "home_only=" .. tostring(home_only))
+            assert.is_truthy(lpaths["Books/in.epub"], "home_only=" .. tostring(home_only))
+            assert.is_falsy(lpaths["documents/out_gone.epub"], "home_only=" .. tostring(home_only))
+            assert.is_falsy(lpaths["Books/in_gone.epub"], "home_only=" .. tostring(home_only))
+            assert.are.equal(2, #loadEntries(dir .. "/metadata.calibre"))
+        end
+    end)
+
+    it("init(dir, true) (search path) does not write files and does not create calibre files", function()
+        local dir = newLibrary()
+        touch(dir .. "/a.epub")
+        touch(dir .. "/b.epub") -- unlisted on purpose
+        dumpEntries(dir .. "/metadata.calibre", { makeEntry("a.epub", 1), makeEntry("gone.epub", 2) })
+        local before = readAll(dir .. "/metadata.calibre")
+        local attr_before = lfs.attributes(dir .. "/metadata.calibre")
+        assert.is_true(CalibreMetadata:init(dir, true))
+
+        assert.are.equal(before, readAll(dir .. "/metadata.calibre"))
+        assert.are.equal(attr_before.modification, lfs.attributes(dir .. "/metadata.calibre", "modification"))
+        assert.are.same({ "metadata.calibre" }, calibreFiles(dir))
+        -- search keeps what is listed and does not scan the folder
+        assert.is_truthy(#CalibreMetadata.books >= 2)
+        for _, book in ipairs(CalibreMetadata.books) do
+            assert.is_truthy(book.lpath == "a.epub" or book.lpath == "gone.epub")
+        end
+
+        -- without any metadata file there is nothing to search and nothing is created
+        local empty = newLibrary()
+        touch(empty .. "/a.epub")
+        CalibreMetadata:clean()
+        assert.is_false(CalibreMetadata:init(empty, true))
+        assert.are.same({}, calibreFiles(empty))
+    end)
+
+    it("a folder with no ebooks reports 0 books and does not fail", function()
+        local dir = newLibrary()
+        touch(dir .. "/notes.json", "{}")
+        touch(dir .. "/cover.jpg")
+        touch(dir .. "/Book.sdr/metadata.epub.lua", "return {}")
+        touch(dir .. "/metadata.calibre", "[]")
+        local ok, res = pcall(CalibreMetadata.init, CalibreMetadata, dir)
+        assert.is_true(ok)
+        assert.is_true(res)
+        assert.are.equal(0, #CalibreMetadata.books)
+        assert.are.same({ "metadata.calibre" }, calibreFiles(dir))
+        assert.are.equal(0, #loadEntries(dir .. "/metadata.calibre"))
+    end)
+
+    it("random trees where every supported ebook is listed keep books, names and content", function()
+        local runs = 25
+        for run = 1, runs do
+            local info = string.format("seed=%d run=%d", seed, run)
+            local dir = newLibrary()
+            local listed = {}
+            local present = {} -- lpath -> true, for files that really are in the tree
+            local n = 0
+
+            local function randomName()
+                local base = "f" .. math.random(1, 1e6)
+                if math.random(4) == 1 then base = "." .. base end
+                return base
+            end
+
+            local nfiles = math.random(0, 25)
+            for _ = 1, nfiles do
+                local parts = {}
+                for _ = 1, math.random(0, 2) do
+                    local d = "d" .. math.random(1, 4)
+                    if math.random(5) == 1 then d = d .. ".sdr" end
+                    if math.random(8) == 1 then d = "." .. d end
+                    table.insert(parts, d)
+                end
+                local is_ebook = math.random(2) == 1
+                local ext = is_ebook and supported[math.random(#supported)]
+                    or unsupported[math.random(#unsupported)]
+                local name = randomName() .. (ext ~= "" and ("." .. ext) or "")
+                table.insert(parts, name)
+                local lpath = table.concat(parts, "/")
+                if not present[lpath] then
+                    touch(dir .. "/" .. lpath, string.rep("x", math.random(0, 50)))
+                    present[lpath] = true
+                    -- every supported, visible ebook outside .sdr and hidden folders is listed
+                    local visible = not lpath:match("/%.") and not lpath:match("^%.") and not lpath:match("%.sdr/")
+                    local ebook_ext = false
+                    for _, e in ipairs(supported) do
+                        if ext == e then ebook_ext = true end
+                    end
+                    if visible and ebook_ext then
+                        n = n + 1
+                        table.insert(listed, makeEntry(lpath, n))
+                    end
+                end
+            end
+            -- a few entries for files that are gone: they must be pruned
+            local expected = {}
+            for _, e in ipairs(listed) do table.insert(expected, e) end
+            -- Ghost entries are never adjacent: prune() removes entries while iterating with
+            -- ipairs, so two consecutive missing entries are not both removed. That is existing
+            -- behavior that is not under test here, so the property does not rely on it.
+            local all = {}
+            local ghost_count = 0
+            for _, e in ipairs(listed) do
+                table.insert(all, e)
+                if math.random(3) == 1 then
+                    ghost_count = ghost_count + 1
+                    table.insert(all, makeEntry("ghost/g" .. ghost_count .. ".epub", 1000 + ghost_count))
+                end
+            end
+            if #listed == 0 and math.random(2) == 1 then
+                table.insert(all, makeEntry("ghost/only.epub", 2000))
+            end
+
+            -- random combination of hidden/visible names, the metadata file always exists
+            local hidden_meta = math.random(2) == 1
+            local hidden_drive = math.random(2) == 1
+            local with_drive = math.random(2) == 1
+            local meta_name = (hidden_meta and "." or "") .. "metadata.calibre"
+            local drive_name = (hidden_drive and "." or "") .. "driveinfo.calibre"
+            dumpEntries(dir .. "/" .. meta_name, all)
+            local files_before = { meta_name }
+            if with_drive then
+                touch(dir .. "/" .. drive_name, '{"device_name":"KOReader"}')
+                table.insert(files_before, drive_name)
+            end
+            table.sort(files_before)
+
+            CalibreMetadata:clean()
+            CalibreMetadata:init(dir)
+
+            assert.are.equal(meta_name, basename(CalibreMetadata.metadata), info)
+            assert.are.same(files_before, calibreFiles(dir), info)
+            assert.are.equal(#expected, #CalibreMetadata.books, info)
+            local saved = loadEntries(dir .. "/" .. meta_name)
+            assert.are.equal(#expected, #saved, info)
+            for i, e in ipairs(expected) do
+                sameEntry(e, CalibreMetadata.books[i])
+                sameEntry(e, saved[i])
+            end
+
+            -- a second init gives the same result
+            CalibreMetadata:clean()
+            CalibreMetadata:init(dir)
+            assert.are.equal(#expected, #CalibreMetadata.books, info)
+            for i, e in ipairs(expected) do sameEntry(e, CalibreMetadata.books[i]) end
+        end
+    end)
+end)
 describe("CalibreMetadata prune", function()
     local CalibreMetadata
     local util

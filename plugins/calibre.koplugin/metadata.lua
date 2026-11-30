@@ -53,15 +53,15 @@ end
 --- find calibre files for a given dir
 local function findCalibreFiles(dir)
     local function existOrLast(file)
-        local fullname
         local options = { file, "." .. file }
         for _, option in ipairs(options) do
-            fullname = dir .. "/" .. option
+            local fullname = dir .. "/" .. option
             if util.fileExists(fullname) then
                 return true, fullname
             end
         end
-        return false, fullname
+        -- nothing found: default to the visible name
+        return false, dir .. "/" .. file
     end
     local ok_meta, file_meta = existOrLast("metadata.calibre")
     local ok_drive, file_drive = existOrLast("driveinfo.calibre")
