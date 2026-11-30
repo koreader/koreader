@@ -1,6 +1,8 @@
 describe("CalibreMetadata wireless connect", function()
     local CalibreMetadata
+    local lfs
     local util
+    local rapidjson
     local original_package_path
     local original_loaded = {}
     local tmp_root
@@ -22,9 +24,21 @@ describe("CalibreMetadata wireless connect", function()
         return dir
     end
 
+    local function isoUTC(path)
+        return os.date("!%FT%T.000000+00:00", lfs.attributes(path, "modification"))
+    end
+
+    local function findBook(lpath)
+        for _, book in ipairs(CalibreMetadata.books) do
+            if book.lpath == lpath then return book end
+        end
+    end
+
     setup(function()
         require("commonrequire")
+        lfs = require("libs/libkoreader-lfs")
         util = require("util")
+        rapidjson = require("rapidjson")
         original_package_path = package.path
         for _, name in ipairs({ "extensions", "metadata" }) do
             original_loaded[name] = package.loaded[name]
@@ -59,6 +73,169 @@ describe("CalibreMetadata wireless connect", function()
         CalibreMetadata:init(dir)
         assert.are.equal("metadata.calibre", basename(CalibreMetadata.metadata))
         assert.are.equal("driveinfo.calibre", basename(CalibreMetadata.driveinfo))
+    end)
+
+    after_each(function()
+        G_reader_settings:delSetting("calibre_wireless_scan_home_only")
+        G_reader_settings:delSetting("home_dir")
+    end)
+
+    local function lpaths()
+        local list = {}
+        for _, book in ipairs(CalibreMetadata.books) do table.insert(list, book.lpath) end
+        table.sort(list)
+        return list
+    end
+
+    it("unlisted ebooks get a stub entry", function()
+        local dir = newLibrary()
+        touch(dir .. "/a.epub", "aaaa")
+        touch(dir .. "/sub/b.pdf", "bbbbbb")
+        CalibreMetadata:init(dir)
+
+        assert.are.same({ "a.epub", "sub/b.pdf" }, lpaths())
+        local a, b = findBook("a.epub"), findBook("sub/b.pdf")
+        assert.are.equal(4, a.size)
+        assert.are.equal(6, b.size)
+        assert.are.equal("a", a.title)
+        assert.are.equal("b", b.title)
+        assert.are.equal(isoUTC(dir .. "/a.epub"), a.last_modified)
+        assert.are.equal(isoUTC(dir .. "/sub/b.pdf"), b.last_modified)
+        local allowed = {
+            uuid = true, lpath = true, last_modified = true, size = true, title = true,
+            authors = true, author_sort = true, tags = true, series = true, series_index = true,
+        }
+        for _, book in ipairs({ a, b }) do
+            assert.is_truthy(book.uuid:match("^[%x%-]+$"))
+            assert.are.equal(book.uuid:lower(), book.uuid)
+            assert.are.same({}, book.authors)
+            assert.are.same({}, book.tags)
+            for k in pairs(book) do
+                assert.is_true(allowed[k], "unexpected field " .. tostring(k))
+            end
+        end
+        assert.are_not.equal(a.uuid, b.uuid)
+
+        -- authors and tags are saved as JSON arrays, not objects
+        local f = assert(io.open(dir .. "/metadata.calibre", "rb"))
+        local raw = f:read("*a")
+        f:close()
+        assert.is_truthy(raw:find('"authors"%s*:%s*%[%s*%]'))
+        assert.is_truthy(raw:find('"tags"%s*:%s*%[%s*%]'))
+        assert.are.equal(2, #rapidjson.load_calibre(dir .. "/metadata.calibre"))
+    end)
+
+    it("a second init adds nothing and keeps the uuids", function()
+        local dir = newLibrary()
+        touch(dir .. "/a.epub")
+        touch(dir .. "/b.epub")
+        CalibreMetadata:init(dir)
+        local uuid_a, uuid_b = findBook("a.epub").uuid, findBook("b.epub").uuid
+
+        CalibreMetadata:clean()
+        CalibreMetadata:init(dir)
+        assert.are.same({ "a.epub", "b.epub" }, lpaths())
+        assert.are.equal(uuid_a, findBook("a.epub").uuid)
+        assert.are.equal(uuid_b, findBook("b.epub").uuid)
+    end)
+
+    it("skips hidden, .sdr, unsupported and calibre files, and does not follow directory links", function()
+        local dir = newLibrary()
+        touch(dir .. "/ok.epub")
+        touch(dir .. "/UP.EPUB")
+        touch(dir .. "/sub/deep.pdf")
+        touch(dir .. "/.hidden.epub")
+        touch(dir .. "/.hid/in.epub")
+        touch(dir .. "/Book.sdr/in.epub")
+        touch(dir .. "/cover.jpg")
+        touch(dir .. "/notes.json")
+        touch(dir .. "/driveinfo.calibre", "{}")
+        touch(dir .. "/.driveinfo.calibre", "{}")
+        assert(lfs.link(dir, dir .. "/sub/loop", true)) -- would never end if followed
+        assert(lfs.link(dir .. "/missing.epub", dir .. "/dangling.epub", true))
+        CalibreMetadata:init(dir)
+        -- the links would trip up the recursive cleanup of the temporary folder
+        os.remove(dir .. "/sub/loop")
+        os.remove(dir .. "/dangling.epub")
+
+        assert.are.same({ "UP.EPUB", "ok.epub", "sub/deep.pdf" }, lpaths())
+    end)
+
+    it("existing entries are never modified", function()
+        local dir = newLibrary()
+        touch(dir .. "/a.epub", "aaaa")
+        touch(dir .. "/b.azw", "bb")
+        local entry = {
+            uuid = "11111111-2222-3333-4444-555555555555",
+            lpath = "a.epub",
+            last_modified = "2000-01-01T00:00:00.000000+00:00",
+            size = 999,
+            title = "Calibre Title",
+            authors = { "Some Author" },
+            tags = { "t1" },
+            series = rapidjson.null,
+            series_index = rapidjson.null,
+            author_sort = "Author, Some",
+        }
+        rapidjson.dump(rapidjson.array({ entry }), dir .. "/metadata.calibre")
+        CalibreMetadata:init(dir)
+
+        assert.are.same({ "a.epub", "b.azw" }, lpaths())
+        local a = findBook("a.epub")
+        assert.are.equal(entry.uuid, a.uuid)
+        assert.are.equal(entry.last_modified, a.last_modified)
+        assert.are.equal(999, a.size)
+        assert.are.equal("Calibre Title", a.title)
+        assert.are.same({ "Some Author" }, a.authors)
+        assert.are.same({ "t1" }, a.tags)
+    end)
+
+    describe("scan scope", function()
+        local dir
+        local all = { "Books/a.epub", "Books/sub/c.epub", "other/b.epub" }
+        local in_home = { "Books/a.epub", "Books/sub/c.epub" }
+
+        before_each(function()
+            dir = newLibrary()
+            touch(dir .. "/Books/a.epub")
+            touch(dir .. "/Books/sub/c.epub")
+            touch(dir .. "/other/b.epub")
+        end)
+
+        local function scanWith(home_dir, home_only)
+            G_reader_settings:saveSetting("home_dir", home_dir)
+            if home_only ~= nil then
+                G_reader_settings:saveSetting("calibre_wireless_scan_home_only", home_only)
+            end
+            CalibreMetadata:init(dir)
+            return lpaths()
+        end
+
+        it("only home_dir is scanned by default and when set, lpath relative to the inbox", function()
+            assert.are.same(in_home, scanWith(dir .. "/Books"))
+            CalibreMetadata:clean()
+            os.remove(dir .. "/metadata.calibre")
+            assert.are.same(in_home, scanWith(dir .. "/Books", true))
+        end)
+
+        it("everything is scanned when the setting is false", function()
+            assert.are.same(all, scanWith(dir .. "/Books", false))
+        end)
+
+        it("the whole inbox is scanned when home_dir is outside, missing or unset", function()
+            local outside = newLibrary()
+            assert.are.same(all, scanWith(outside))
+            for _, home in ipairs({ dir .. "/nope", "" }) do
+                CalibreMetadata:clean()
+                os.remove(dir .. "/metadata.calibre")
+                assert.are.same(all, scanWith(home))
+            end
+            CalibreMetadata:clean()
+            os.remove(dir .. "/metadata.calibre")
+            G_reader_settings:delSetting("home_dir")
+            CalibreMetadata:init(dir)
+            assert.are.same(all, lpaths())
+        end)
     end)
 
     it("only calibre files, notes.json and a .sdr folder give 0 books", function()

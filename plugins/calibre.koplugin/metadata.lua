@@ -221,6 +221,75 @@ function CalibreMetadata:prune()
     return count
 end
 
+-- adds a stub entry for each supported ebook in the scan folder that is not listed yet.
+-- Only path, size and mtime are used (one stat per entry), no file is opened.
+function CalibreMetadata:scan()
+    local start_time = time.now()
+    -- required here so loading this module (e.g. for search) doesn't pull in the UI
+    local FileChooser = require("ui/widget/filechooser")
+    local data_dir = ffiUtil.realpath(require("datastorage"):getDataDir())
+    local random = require("random")
+
+    local exts = {}
+    for _, ext in ipairs(require("extensions"):get()) do
+        exts[ext:lower()] = true
+    end
+    local known = {}
+    for _, book in ipairs(self.books) do
+        known[book.lpath] = true
+    end
+
+    local home_only = G_reader_settings:nilOrTrue("calibre_wireless_scan_home_only")
+    local root = scanRoot(self.path, G_reader_settings:readSetting("home_dir"), home_only)
+    -- lpath is always relative to the library folder, even when scanning only home_dir
+    local base = (ffiUtil.realpath(self.path) or self.path):gsub("/+$", "")
+    root = (ffiUtil.realpath(root) or root):gsub("/+$", "")
+    local lpath_prefix = root:sub(#base + 2)
+
+    local added = 0
+    local function walk(dir, lpath_dir)
+        local ok, iter, dir_obj = pcall(lfs.dir, dir)
+        if not ok then return end
+        for name in iter, dir_obj do
+            if not util.stringStartsWith(name, ".") then
+                local path = dir .. "/" .. name
+                local lpath = lpath_dir == "" and name or lpath_dir .. "/" .. name
+                local attr = lfs.symlinkattributes(path)
+                local is_link = attr and attr.mode == "link"
+                if is_link then
+                    attr = lfs.attributes(path) -- follow file links, skip dangling ones
+                end
+                if attr and attr.mode == "directory" then
+                    -- directory symlinks are not followed, to avoid loops
+                    if not is_link and path ~= data_dir and FileChooser:show_dir(name) then
+                        walk(path, lpath)
+                    end
+                elseif attr and attr.mode == "file" and not known[lpath] then
+                    local title, ext = util.splitFileNameSuffix(name)
+                    if exts[ext:lower()] then
+                        table.insert(self.books, slim{
+                            uuid = random.uuid(true):lower(),
+                            lpath = lpath,
+                            last_modified = os.date("!%FT%T.000000+00:00", attr.modification),
+                            size = attr.size,
+                            title = title,
+                            authors = rapidjson.array({}),
+                            tags = rapidjson.array({}),
+                        })
+                        known[lpath] = true
+                        added = added + 1
+                    end
+                end
+            end
+        end
+    end
+    walk(root, lpath_prefix)
+
+    logger.info(string.format("calibre scan of %s added %d books in %.3f milliseconds",
+        root, added, time.to_ms(time.since(start_time))))
+    return added
+end
+
 -- removes unused metadata from books
 function CalibreMetadata:cleanUnused(is_search)
     for index, book in ipairs(self.books) do
@@ -289,6 +358,7 @@ function CalibreMetadata:init(dir, is_search)
             time.to_ms(time.since(start_time)), #self.books)
     else
         local deleted_count = self:prune()
+        self:scan()
         self:cleanUnused()
         msg = string.format("in %.3f milliseconds: %d books. %d pruned",
             time.to_ms(time.since(start_time)), #self.books, deleted_count)
