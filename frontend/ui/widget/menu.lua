@@ -1343,7 +1343,7 @@ function Menu:goToMenuItemMatching(search_string, goto_letter)
         local item = self.item_table[i]
         if not item.is_go_up then
             local item_text = util.stringLower(item.text)
-            local idx = item_text:find(search_string)
+            local idx = item_text:find(search_string, 1, true)
             if idx and (idx == 1 or not goto_letter) then
                 if not goto_letter then
                     self.search_string = search_string
