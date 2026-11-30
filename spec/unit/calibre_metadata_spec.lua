@@ -450,6 +450,87 @@ describe("CalibreMetadata preservation (existing libraries and non-scan behavior
         end
     end)
 end)
+describe("CalibreMetadata scan folder selection", function()
+    local CalibreMetadata
+    local lfs
+    local util
+    local original_package_path
+    local original_loaded = {}
+    local tmp_root
+    local inbox, home, sibling, link
+
+    setup(function()
+        require("commonrequire")
+        lfs = require("libs/libkoreader-lfs")
+        util = require("util")
+        original_package_path = package.path
+        for _, name in ipairs({ "extensions", "metadata" }) do
+            original_loaded[name] = package.loaded[name]
+            package.loaded[name] = nil
+        end
+        package.path = "plugins/calibre.koplugin/?.lua;" .. original_package_path
+        CalibreMetadata = dofile("plugins/calibre.koplugin/metadata.lua")
+        tmp_root = os.tmpname()
+        os.remove(tmp_root)
+        inbox = tmp_root .. "/us"
+        home = inbox .. "/Books"
+        sibling = tmp_root .. "/us2"
+        link = tmp_root .. "/link"
+        util.makePath(home)
+        util.makePath(sibling)
+        assert(lfs.link(inbox, link, true))
+    end)
+
+    teardown(function()
+        package.path = original_package_path
+        for name, mod in pairs(original_loaded) do
+            package.loaded[name] = mod
+        end
+        if tmp_root then
+            require("ffi/util").purgeDir(tmp_root)
+        end
+    end)
+
+    it("uses the inbox folder when the scan is not limited to home", function()
+        assert.are.equal(inbox, CalibreMetadata.scanRoot(inbox, home, false))
+    end)
+
+    it("uses home when it is inside the inbox folder and the scan is limited to home", function()
+        assert.are.equal(home, CalibreMetadata.scanRoot(inbox, home, true))
+    end)
+
+    it("uses the inbox folder when home is the inbox folder", function()
+        assert.are.equal(inbox, CalibreMetadata.scanRoot(inbox, inbox, true))
+    end)
+
+    it("uses the inbox folder when home is unset, empty, missing or outside the inbox", function()
+        assert.are.equal(inbox, CalibreMetadata.scanRoot(inbox, nil, true))
+        assert.are.equal(inbox, CalibreMetadata.scanRoot(inbox, "", true))
+        assert.are.equal(inbox, CalibreMetadata.scanRoot(inbox, inbox .. "/missing", true))
+        assert.are.equal(inbox, CalibreMetadata.scanRoot(inbox, sibling, true))
+    end)
+
+    it("does not treat a sibling with a shared name prefix as inside", function()
+        assert.is_false(CalibreMetadata.isInside(sibling, inbox))
+        assert.is_true(CalibreMetadata.isInside(home, inbox))
+    end)
+
+    it("ignores trailing slashes", function()
+        assert.is_true(CalibreMetadata.isInside(home .. "/", inbox .. "/"))
+        assert.is_true(CalibreMetadata.isInside(inbox .. "/", inbox))
+    end)
+
+    it("does not let .. escape the inbox folder", function()
+        local escape = home .. "/../../us2"
+        assert.is_false(CalibreMetadata.isInside(escape, inbox))
+        assert.are.equal(inbox, CalibreMetadata.scanRoot(inbox, escape, true))
+    end)
+
+    it("resolves symlinks on either side", function()
+        assert.is_true(CalibreMetadata.isInside(link .. "/Books", inbox))
+        assert.is_true(CalibreMetadata.isInside(home, link))
+    end)
+end)
 describe("CalibreMetadata prune", function()
     local CalibreMetadata
     local util

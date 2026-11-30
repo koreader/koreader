@@ -8,6 +8,7 @@ of storing it.
 @module koplugin.calibre.metadata
 --]]--
 
+local ffiUtil = require("ffi/util")
 local lfs = require("libs/libkoreader-lfs")
 local rapidjson = require("rapidjson")
 local logger = require("logger")
@@ -68,6 +69,24 @@ local function findCalibreFiles(dir)
     return ok_meta, ok_drive, file_meta, file_drive
 end
 
+-- true when path is base or lies below it (compares realpath'd, "/"-normalized values)
+local function isInside(path, base)
+    path = (ffiUtil.realpath(path) or path):gsub("/+$", "")
+    base = (ffiUtil.realpath(base) or base):gsub("/+$", "")
+    return path == base or path:sub(1, #base + 1) == base .. "/"
+end
+
+-- folder the connect-time scan walks: home_dir if requested and usable, else inbox_dir
+local function scanRoot(inbox_dir, home_dir, home_only)
+    if not home_only or not home_dir or home_dir == "" then
+        return inbox_dir
+    end
+    if lfs.attributes(home_dir, "mode") ~= "directory" or not isInside(home_dir, inbox_dir) then
+        return inbox_dir
+    end
+    return home_dir
+end
+
 local CalibreMetadata = {
     -- info about the library itself. It should
     -- hold a table with the contents of "driveinfo.calibre"
@@ -75,6 +94,8 @@ local CalibreMetadata = {
     -- info about the books in this library. It should
     -- hold a table with the contents of "metadata.calibre"
     books = rapidjson.array({}),
+    isInside = isInside,
+    scanRoot = scanRoot,
 }
 
 --- loads driveinfo from JSON file
