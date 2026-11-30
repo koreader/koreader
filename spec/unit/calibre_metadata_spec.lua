@@ -163,6 +163,34 @@ describe("CalibreMetadata wireless connect", function()
         assert.are.same({ "UP.EPUB", "ok.epub", "sub/deep.pdf" }, lpaths())
     end)
 
+    it("a user extension list replaces the defaults and ignores case", function()
+        local extensions = require("extensions")
+        local original = extensions.user_overrides
+        local dir = newLibrary()
+        touch(dir .. "/a.xyz")
+        touch(dir .. "/B.XyZ")
+        touch(dir .. "/c.epub")
+        extensions.user_overrides = { "XYZ" }
+        local ok, err = pcall(CalibreMetadata.init, CalibreMetadata, dir)
+        extensions.user_overrides = original
+        assert.is_true(ok, err)
+        assert.are.same({ "B.XyZ", "a.xyz" }, lpaths())
+    end)
+
+    it("skips the KOReader data folder inside the library", function()
+        local DataStorage = require("datastorage")
+        local original = DataStorage.getDataDir
+        local dir = newLibrary()
+        touch(dir .. "/keep.epub")
+        touch(dir .. "/koreader/settings.epub")
+        touch(dir .. "/koreader/sub/deep.epub")
+        DataStorage.getDataDir = function() return dir .. "/koreader" end
+        local ok, err = pcall(CalibreMetadata.init, CalibreMetadata, dir)
+        DataStorage.getDataDir = original
+        assert.is_true(ok, err)
+        assert.are.same({ "keep.epub" }, lpaths())
+    end)
+
     it("existing entries are never modified", function()
         local dir = newLibrary()
         touch(dir .. "/a.epub", "aaaa")
@@ -628,6 +656,61 @@ describe("CalibreMetadata preservation (existing libraries and non-scan behavior
             for i, e in ipairs(expected) do sameEntry(e, CalibreMetadata.books[i]) end
         end
     end)
+
+    it("random trees list every supported visible file once and keep a pre-listed subset as it was", function()
+        for run = 1, 25 do
+            local info = string.format("seed=%d run=%d", seed, run)
+            local dir = newLibrary()
+            local expected, listed = {}, {}
+            for i = 1, math.random(0, 30) do
+                local parts, hidden = {}, false
+                for _ = 1, math.random(0, 2) do
+                    local d = "d" .. math.random(1, 3)
+                    if math.random(6) == 1 then d = d .. ".sdr" end
+                    if math.random(8) == 1 then d = "." .. d end
+                    hidden = hidden or d:sub(1, 1) == "." or d:sub(-4) == ".sdr"
+                    table.insert(parts, d)
+                end
+                local is_ebook = math.random(2) == 1
+                local ext = is_ebook and supported[math.random(#supported)] or unsupported[math.random(#unsupported)]
+                local name = (math.random(8) == 1 and ".f" or "f") .. i .. (ext ~= "" and "." .. ext or "")
+                hidden = hidden or name:sub(1, 1) == "."
+                table.insert(parts, name)
+                local lpath = table.concat(parts, "/")
+                touch(dir .. "/" .. lpath, string.rep("x", math.random(0, 20)))
+                if is_ebook and not hidden then
+                    table.insert(expected, lpath)
+                    if math.random(2) == 1 then table.insert(listed, makeEntry(lpath, #expected)) end
+                end
+            end
+            if #listed > 0 then dumpEntries(dir .. "/metadata.calibre", listed) end
+            CalibreMetadata:clean()
+            CalibreMetadata:init(dir)
+
+            local got, by_lpath = {}, {}
+            for _, book in ipairs(CalibreMetadata.books) do
+                table.insert(got, book.lpath)
+                by_lpath[book.lpath] = book
+            end
+            table.sort(got)
+            table.sort(expected)
+            assert.are.same(expected, got, info)
+            for _, e in ipairs(listed) do sameEntry(e, by_lpath[e.lpath]) end
+            assert.are.equal(#expected, #loadEntries(dir .. "/metadata.calibre"), info)
+        end
+    end)
+
+    it("logs how long init takes on a few thousand files", function()
+        local dir = newLibrary()
+        local total = 3000
+        for i = 1, total do
+            touch(string.format("%s/d%d/f%d.%s", dir, i % 30, i, i % 5 == 0 and "jpg" or "epub"))
+        end
+        local start = os.clock()
+        CalibreMetadata:init(dir)
+        require("logger").warn(string.format("calibre init on %d files took %.0f ms", total, (os.clock() - start) * 1000))
+        assert.are.equal(total - total / 5, #CalibreMetadata.books)
+    end)
 end)
 describe("CalibreMetadata scan folder selection", function()
     local CalibreMetadata
@@ -708,6 +791,97 @@ describe("CalibreMetadata scan folder selection", function()
     it("resolves symlinks on either side", function()
         assert.is_true(CalibreMetadata.isInside(link .. "/Books", inbox))
         assert.is_true(CalibreMetadata.isInside(home, link))
+    end)
+end)
+
+describe("CalibreMetadata stubs with search and wireless", function()
+    local CalibreMetadata
+    local util
+    local original_package_path
+    local original_loaded = {}
+    local modules = { "extensions", "metadata", "search", "wireless" }
+    local tmp_root
+
+    setup(function()
+        require("commonrequire")
+        util = require("util")
+        original_package_path = package.path
+        for _, name in ipairs(modules) do
+            original_loaded[name] = package.loaded[name]
+            package.loaded[name] = nil
+        end
+        package.path = "plugins/calibre.koplugin/?.lua;" .. original_package_path
+        CalibreMetadata = require("metadata")
+        tmp_root = os.tmpname()
+        os.remove(tmp_root)
+        util.makePath(tmp_root)
+        for _, name in ipairs({ "a.epub", "sub/b.PDF", "c.jpg" }) do
+            util.makePath((tmp_root .. "/" .. name):match("^(.*)/[^/]*$"))
+            local f = assert(io.open(tmp_root .. "/" .. name, "wb"))
+            f:write("x")
+            f:close()
+        end
+    end)
+
+    teardown(function()
+        package.path = original_package_path
+        for _, name in ipairs(modules) do
+            package.loaded[name] = original_loaded[name]
+        end
+        if tmp_root then
+            require("ffi/util").purgeDir(tmp_root)
+        end
+    end)
+
+    before_each(function()
+        CalibreMetadata:clean()
+        G_reader_settings:delSetting("calibre_wireless_scan_home_only")
+        G_reader_settings:delSetting("home_dir")
+    end)
+
+    it("search lists stub entries", function()
+        CalibreMetadata:init(tmp_root)
+        CalibreMetadata:clean()
+
+        local CalibreSearch = require("search")
+        local original = { CalibreSearch.libraries, CalibreSearch.cache_metadata, CalibreSearch.find_by_title }
+        CalibreSearch.libraries = { [tmp_root] = true }
+        CalibreSearch.cache_metadata = false
+        CalibreSearch.find_by_title = true
+        local ok, err = pcall(function()
+            CalibreSearch.books = CalibreSearch:getMetadata()
+            assert.are.equal(2, #CalibreSearch.books)
+            local found = CalibreSearch:findBooks("b")
+            assert.are.equal(1, #found)
+            assert.are.equal("sub/b.PDF", found[1].lpath)
+            local catalog = CalibreSearch:bookCatalog(CalibreSearch.books)
+            assert.are.equal(2, #catalog)
+            assert.is_truthy(catalog[1].info:find("Title: ", 1, true))
+            -- a stub has no author: the placeholder shows, not "title - nil"
+            for _, entry in ipairs(catalog) do
+                assert.is_truthy(entry.text:find(" - Unknown", 1, true))
+                assert.is_nil(entry.text:find("nil", 1, true))
+            end
+        end)
+        CalibreSearch.libraries, CalibreSearch.cache_metadata, CalibreSearch.find_by_title = unpack(original)
+        CalibreSearch.books = {}
+        assert.is_true(ok, err)
+    end)
+
+    it("getBookCount reports the stub entries", function()
+        CalibreMetadata:init(tmp_root)
+        local CalibreWireless = require("wireless")
+        local wireless = setmetatable({ responses = {} }, { __index = CalibreWireless })
+        function wireless:sendJsonData(status, data)
+            table.insert(self.responses, { status = status, data = data })
+        end
+        wireless:getBookCount({})
+
+        assert.are.equal(3, #wireless.responses) -- the count, then one id per book
+        assert.are.equal(2, wireless.responses[1].data.count)
+        local lpaths = { wireless.responses[2].data.lpath, wireless.responses[3].data.lpath }
+        table.sort(lpaths)
+        assert.are.same({ "a.epub", "sub/b.PDF" }, lpaths)
     end)
 end)
 describe("CalibreMetadata prune", function()
