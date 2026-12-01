@@ -17,8 +17,8 @@ local sha2 = require("ffi/sha2")
 local socket = require("socket")
 local socketutil = require("socketutil")
 local util = require("util")
-local T = ffiUtil.template
 local _ = require("gettext")
+local T = ffiUtil.template
 
 local S3 = {
     name = _("S3"),
