@@ -1359,6 +1359,7 @@ function ReaderView:onToggleReadingOrder(toggle)
         local is_rtl = self.inverse_reading_order ~= BD.mirroredUILayout() -- mirrored reading
         Notification:notify(is_rtl and _("RTL page turning.") or _("LTR page turning."))
     end
+    self.footer:maybeUpdateFooter({ "page_turning_inverted" })
     return true
 end
 
