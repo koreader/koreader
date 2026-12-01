@@ -116,14 +116,6 @@ local dictionaries = {
         url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_chinese-eng-2.4.2.tar.gz"
     },
     {
-        name = "Chinese-English dictionary",
-        lang_in = "zho",
-        lang_out = "eng",
-        entries = 26017,
-        license = "from CEDICT http://www.mandarintools.com/cedict",
-        url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/001/stardict-comn_sdict02_chinese-eng-2.4.2.tar.gz"
-    },
-    {
         name = "Computer Security (En-Ru)",
         lang_in = "eng",
         lang_out = "rus",
