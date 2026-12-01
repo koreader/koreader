@@ -27,7 +27,7 @@ local dictionaries = {
         url = "https://gitlab.com/koreader/stardict-dictionaries/uploads/ce281fd8b5e83751d5c7b82d1e07a663/etymonline.tar.gz",
     },
     {
-        name = "Folkets lexikon",
+        name = "Folkets lexikon (En-Sv)",
         lang_in = "eng",
         lang_out = "swe",
         entries = 53618,
@@ -35,7 +35,7 @@ local dictionaries = {
         url = "https://gitlab.com/koreader/stardict-dictionaries/uploads/619cbab2537b4d115d5503cdd023ce05/folkets_en-sv.tar.gz",
     },
     {
-        name = "Folkets lexikon",
+        name = "Folkets lexikon (Sv-En)",
         lang_in = "swe",
         lang_out = "eng",
         entries = 36513,
@@ -356,7 +356,7 @@ local dictionaries = {
         url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_finnish-english-2.4.2.tar.gz"
     },
     {
-        name = "Finnish-English dictionary",
+        name = "Finnish-English dictionary (2)",
         lang_in = "fin",
         lang_out = "eng",
         entries = 29180,
@@ -396,7 +396,7 @@ local dictionaries = {
         url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/001/stardict-comn_dictd03_geology_ru-en-2.4.2.tar.gz"
     },
     {
-        name = "German-English dictionary",
+        name = "German-English dictionary (ae, oe, ue headwords)",
         lang_in = "deu",
         lang_out = "eng",
         entries = 79276,
@@ -404,7 +404,7 @@ local dictionaries = {
         url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_german_english-2.4.2.tar.gz"
     },
     {
-        name = "German-English dictionary",
+        name = "German-English dictionary (jDictionary, ss for ß, gender in headword)",
         lang_in = "deu",
         lang_out = "eng",
         entries = 96743,
@@ -412,7 +412,7 @@ local dictionaries = {
         url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_ger_eng-2.4.2.tar.gz"
     },
     {
-        name = "German-English dictionary",
+        name = "German-English dictionary (umlauts and ß, gender in headword)",
         lang_in = "deu",
         lang_out = "eng",
         entries = 96803,
