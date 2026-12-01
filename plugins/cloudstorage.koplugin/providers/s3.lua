@@ -17,6 +17,7 @@ local sha2 = require("ffi/sha2")
 local socket = require("socket")
 local socketutil = require("socketutil")
 local util = require("util")
+local T = ffiUtil.template
 local _ = require("gettext")
 
 local S3 = {
@@ -330,7 +331,7 @@ end
 function S3.run(caller_callback)
     if not S3Api.isComplete(S3.server()) then
         UIManager:show(InfoMessage:new{
-            text = ffiUtil.template(_("S3 settings are incomplete.\nUse Server settings → Import settings, or edit\n%1\nwhile Cloud storage is closed."), S3.SETTINGS_FILE),
+            text = T(_("S3 settings are incomplete.\nUse Server settings → Import settings, or edit\n%1\nwhile Cloud storage is closed."), S3.SETTINGS_FILE),
         })
         return
     end
@@ -385,7 +386,7 @@ end
 
 -- `imported`/`imported_path`: values read from a settings file chosen with Import settings, applied on Save.
 function S3.config(server_idx, caller_callback, imported, imported_path)
-    local text_info = ffiUtil.template(_([[Only the name, endpoint and path-style are set here. Fill in the other settings in one of two ways:
+    local text_info = T(_([[Only the name, endpoint and path-style are set here. Fill in the other settings in one of two ways:
 
 1. Create template writes s3.txt to a folder you choose (pre-filled, secret left empty). Fill it in, then use Import settings. The file contains:
 name = My S3
@@ -435,15 +436,15 @@ Endpoint: empty for Amazon S3. Path-style (https://endpoint/bucket/key) is neede
                                 local path = dir:gsub("/+$", "") .. "/s3.txt"
                                 local text
                                 if lfs.attributes(path, "mode") then
-                                    text = ffiUtil.template(_("%1 already exists, not overwritten."), path)
+                                    text = T(_("%1 already exists, not overwritten."), path)
                                 else
                                     local f = io.open(path, "w")
                                     if f then
                                         f:write(S3Api.templateText(item))
                                         f:close()
-                                        text = ffiUtil.template(_("Template written to %1\nFill it in, then use Import settings."), path)
+                                        text = T(_("Template written to %1\nFill it in, then use Import settings."), path)
                                     else
-                                        text = ffiUtil.template(_("Could not write %1"), path)
+                                        text = T(_("Could not write %1"), path)
                                     end
                                 end
                                 UIManager:show(InfoMessage:new{ text = text })
@@ -463,7 +464,7 @@ Endpoint: empty for Amazon S3. Path-style (https://endpoint/bucket/key) is neede
                                 local conf = S3Api.readConfigFile(path)
                                 if not conf then
                                     UIManager:show(InfoMessage:new{
-                                        text = ffiUtil.template(_("Could not read %1"), path),
+                                        text = T(_("Could not read %1"), path),
                                     })
                                     return
                                 end
@@ -513,7 +514,7 @@ Endpoint: empty for Amazon S3. Path-style (https://endpoint/bucket/key) is neede
                         caller_callback(item)
                         if imported_path then
                             UIManager:show(ConfirmBox:new{
-                                text = ffiUtil.template(_("Delete %1?\nIt contains your secret key in plain text."), imported_path),
+                                text = T(_("Delete %1?\nIt contains your secret key in plain text."), imported_path),
                                 ok_text = _("Delete"),
                                 ok_callback = function()
                                     os.remove(imported_path)
