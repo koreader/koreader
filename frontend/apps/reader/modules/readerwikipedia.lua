@@ -3,6 +3,7 @@ local DataStorage = require("datastorage")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
+local IsoLanguage = require("ui/data/isolanguage")
 local KeyValuePage = require("ui/widget/keyvaluepage")
 local LuaData = require("luadata")
 local NetworkMgr = require("ui/network/manager")
@@ -365,7 +366,8 @@ function ReaderWikipedia:initLanguages(word)
                 -- convert "zh-CN" and "zh-TW" to "zh"
                 lang = lang:match("([^_-]+)") or lang
                 if lang == "C" then lang="en" end
-                lang = lang:lower()
+                -- convert ISO 639-2/3 codes like "eng" or "ENG" to "en"
+                lang = IsoLanguage:getBCPLanguageTag(lang:lower())
                 if not self.seen_lang[lang] then
                     table.insert(self.wiki_languages, lang)
                     self.seen_lang[lang] = true
