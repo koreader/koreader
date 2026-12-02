@@ -8,6 +8,7 @@ of storing it.
 @module koplugin.calibre.metadata
 --]]--
 
+local ffiUtil = require("ffi/util")
 local lfs = require("libs/libkoreader-lfs")
 local rapidjson = require("rapidjson")
 local logger = require("logger")
@@ -53,19 +54,37 @@ end
 --- find calibre files for a given dir
 local function findCalibreFiles(dir)
     local function existOrLast(file)
-        local fullname
         local options = { file, "." .. file }
         for _, option in ipairs(options) do
-            fullname = dir .. "/" .. option
+            local fullname = dir .. "/" .. option
             if util.fileExists(fullname) then
                 return true, fullname
             end
         end
-        return false, fullname
+        -- nothing found: default to the visible name
+        return false, dir .. "/" .. file
     end
     local ok_meta, file_meta = existOrLast("metadata.calibre")
     local ok_drive, file_drive = existOrLast("driveinfo.calibre")
     return ok_meta, ok_drive, file_meta, file_drive
+end
+
+-- true when path is base or lies below it (compares realpath'd, "/"-normalized values)
+local function isInside(path, base)
+    path = (ffiUtil.realpath(path) or path):gsub("/+$", "")
+    base = (ffiUtil.realpath(base) or base):gsub("/+$", "")
+    return path == base or path:sub(1, #base + 1) == base .. "/"
+end
+
+-- folder the connect-time scan walks: home_dir if requested and usable, else inbox_dir
+local function scanRoot(inbox_dir, home_dir, home_only)
+    if not home_only or not home_dir or home_dir == "" then
+        return inbox_dir
+    end
+    if lfs.attributes(home_dir, "mode") ~= "directory" or not isInside(home_dir, inbox_dir) then
+        return inbox_dir
+    end
+    return home_dir
 end
 
 local CalibreMetadata = {
@@ -75,6 +94,8 @@ local CalibreMetadata = {
     -- info about the books in this library. It should
     -- hold a table with the contents of "metadata.calibre"
     books = rapidjson.array({}),
+    isInside = isInside,
+    scanRoot = scanRoot,
 }
 
 --- loads driveinfo from JSON file
@@ -184,18 +205,90 @@ end
 -- removes deleted books from table
 function CalibreMetadata:prune()
     local count = 0
-    for index, book in ipairs(self.books) do
-        local path = self.path .. "/" .. book.lpath
-        if not util.fileExists(path) then
-            logger.dbg("prunning book from DB at index", index, "path", path)
-            self:removeBook(book.lpath)
-            count = count + 1
+    local function keep_existing(t, i, j)
+        local path = self.path .. "/" .. t[i].lpath
+        if util.fileExists(path) then
+            return true
         end
+        logger.dbg("prunning book from DB at index", i, "path", path)
+        count = count + 1
+        return false
     end
+    util.arrayRemove(self.books, keep_existing)
     if count > 0 then
         self:saveBookList()
     end
     return count
+end
+
+-- adds a stub entry for each supported ebook in the scan folder that is not listed yet.
+-- Only path, size and mtime are used (one stat per entry), no file is opened.
+function CalibreMetadata:scan()
+    local start_time = time.now()
+    -- required here so loading this module (e.g. for search) doesn't pull in the UI
+    local FileChooser = require("ui/widget/filechooser")
+    local data_dir = ffiUtil.realpath(require("datastorage"):getDataDir())
+    local random = require("random")
+
+    local exts = {}
+    for _, ext in ipairs(require("extensions"):get()) do
+        exts[ext:lower()] = true
+    end
+    local known = {}
+    for _, book in ipairs(self.books) do
+        known[book.lpath] = true
+    end
+
+    local home_only = G_reader_settings:nilOrTrue("calibre_wireless_scan_home_only")
+    local root = scanRoot(self.path, G_reader_settings:readSetting("home_dir"), home_only)
+    -- lpath is always relative to the library folder, even when scanning only home_dir
+    local base = (ffiUtil.realpath(self.path) or self.path):gsub("/+$", "")
+    root = (ffiUtil.realpath(root) or root):gsub("/+$", "")
+    local lpath_prefix = root:sub(#base + 2)
+
+    local added = 0
+    local function walk(dir, lpath_dir)
+        local ok, iter, dir_obj = pcall(lfs.dir, dir)
+        if not ok then return end
+        for name in iter, dir_obj do
+            if not util.stringStartsWith(name, ".") then
+                local path = dir .. "/" .. name
+                local lpath = lpath_dir == "" and name or lpath_dir .. "/" .. name
+                local attr = lfs.symlinkattributes(path)
+                local is_link = attr and attr.mode == "link"
+                if is_link then
+                    attr = lfs.attributes(path) -- follow file links, skip dangling ones
+                end
+                if attr and attr.mode == "directory" then
+                    -- directory symlinks are not followed, to avoid loops
+                    if not is_link and path ~= data_dir and FileChooser:show_dir(name) then
+                        walk(path, lpath)
+                    end
+                elseif attr and attr.mode == "file" and not known[lpath] then
+                    local title, ext = util.splitFileNameSuffix(name)
+                    if exts[ext:lower()] then
+                        table.insert(self.books, slim{
+                            uuid = random.uuid(true):lower(),
+                            lpath = lpath,
+                            last_modified = os.date("!%FT%T.000000+00:00", attr.modification),
+                            size = attr.size,
+                            title = title,
+                            authors = rapidjson.array({"Unknown"}),
+                            author_sort = "Unknown",
+                            tags = rapidjson.array({}),
+                        })
+                        known[lpath] = true
+                        added = added + 1
+                    end
+                end
+            end
+        end
+    end
+    walk(root, lpath_prefix)
+
+    logger.info(string.format("calibre scan of %s added %d books in %.3f milliseconds",
+        root, added, time.to_ms(time.since(start_time))))
+    return added
 end
 
 -- removes unused metadata from books
@@ -266,6 +359,7 @@ function CalibreMetadata:init(dir, is_search)
             time.to_ms(time.since(start_time)), #self.books)
     else
         local deleted_count = self:prune()
+        self:scan()
         self:cleanUnused()
         msg = string.format("in %.3f milliseconds: %d books. %d pruned",
             time.to_ms(time.since(start_time)), #self.books, deleted_count)
