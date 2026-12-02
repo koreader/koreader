@@ -49,8 +49,6 @@ local function format(booknotes)
             table.insert(tbl, "-=-=-=-=-=-")
         end
     end
-    -- Terminate the last separator line and leave a blank line, so that the next
-    -- book (or the next export, when appending) doesn't start on the same line.
     table.insert(tbl, "\n")
     return table.concat(tbl, "\n")
 end
