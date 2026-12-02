@@ -736,6 +736,7 @@ function BookInfo:editSummary(doc_settings_or_file, book_props)
                 text = "",
                 no_vertical_sep = true,
                 enabled = false,
+                focusable = false,
             })
         else
             table.insert(rating_buttons_row, {
