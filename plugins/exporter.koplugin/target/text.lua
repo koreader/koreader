@@ -49,7 +49,8 @@ local function format(booknotes)
             table.insert(tbl, "-=-=-=-=-=-")
         end
     end
-    return tbl
+    table.insert(tbl, "\n")
+    return table.concat(tbl, "\n")
 end
 
 function TextExporter:export(t)
@@ -57,8 +58,7 @@ function TextExporter:export(t)
     local file = io.open(path, self.settings.overwrite_export_file and "w" or "a")
     if not file then return false end
     for __, booknotes in ipairs(t) do
-        local tbl = format(booknotes)
-        file:write(table.concat(tbl, "\n"))
+        file:write(format(booknotes))
     end
     file:close()
     return true
