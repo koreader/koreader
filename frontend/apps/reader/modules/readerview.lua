@@ -974,7 +974,7 @@ function ReaderView:onReadSettings(config)
             config:delSetting("gamma")
         end
     end
-    if G_reader_settings:nilOrFalse("lock_rotation") then
+    if G_reader_settings:nilOrFalse("lock_rotation") and not Device:followsSystemRotation() then
         local setting_name = self.ui.paging and "kopt_rotation_mode" or "copt_rotation_mode"
         -- document.configurable.rotation_mode is not ready yet
         local rotation_mode = config:readSetting(setting_name)
