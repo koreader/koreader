@@ -1,6 +1,6 @@
 local DocSettings = require("docsettings")
+local IsoLanguage = require("ui/data/isolanguage")
 local Menu = require("ui/widget/menu")
-local Utf8Proc = require("ffi/utf8proc")
 local datetime = require("datetime")
 local ffiUtil = require("ffi/util")
 local sort = require("sort")
@@ -16,6 +16,94 @@ local BookList = Menu:extend{
     book_info_cache = {}, -- cache in the base class
 }
 
+BookList.strcoll = ffiUtil.strcoll
+
+BookList.leading_articles = {
+    af = { "'n", "die" },
+    de = { "der", "die", "das", "den", "ein", "eine", "einen", "dem", "des", "einem", "eines" },
+    el = { "o", "i", "to", "ta", "tus", "tis", "'enas", "'mia", "'ena", "'enan" },
+    en = { "a", "the", "an" },
+    eo = { "la", "l'" },
+    es = { "el", "la", "lo", "los", "las", "un", "una", "unos", "unas" },
+    fr = { "le", "la", "l'", "les", "un", "une", "des", "de la", "de", "d'" },
+    hu = { "a", "az", "egy" },
+    it = { "lo", "il", "l'", "la", "gli", "i", "le", "uno", "un", "una", "un'",
+           "dei", "degli", "delle", "del", "della", "dello", "dell'" },
+    nl = { "de", "het", "een", "'n", "'s", "ene", "ener", "enes", "den", "der", "des", "'t" },
+    pl = {},
+    pt = { "a", "o", "os", "as", "um", "uns", "uma", "umas" },
+    ro = { "un", "o", "nişte" },
+    sv = { "en", "ett", "det", "den", "de" },
+    tr = { "bir" },
+}
+
+local leading_article_langs = {}
+local leading_article_prefixes = {}
+
+local function getLeadingArticlePrefixes(lang)
+    local lang_id = lang or false
+    lang = leading_article_langs[lang_id]
+    if not lang then
+        lang = lang_id or G_reader_settings:readSetting("language", "en")
+        lang = lang:lower():match("^%a+")
+        lang = lang and IsoLanguage:getBCPLanguageTag(lang)
+        if not BookList.leading_articles[lang] then
+            lang = "en"
+        end
+        leading_article_langs[lang_id] = lang
+    end
+    local prefixes = leading_article_prefixes[lang]
+    if not prefixes then
+        prefixes = {}
+        for _, article in ipairs(BookList.leading_articles[lang]) do
+            if article:sub(-1) == "'" then
+                local stem = article:sub(1, -2)
+                table.insert(prefixes, article)
+                table.insert(prefixes, stem .. "\u{2019}") -- right single quotation mark
+                table.insert(prefixes, stem .. "\u{00B4}") -- acute accent
+            else
+                table.insert(prefixes, article .. " ")
+            end
+        end
+        leading_article_prefixes[lang] = prefixes
+    end
+    return prefixes
+end
+
+function BookList.removeLeadingArticle(str, lang)
+    local start = str:match("^%s*()")
+    local lower_str = str:lower()
+    for _, prefix in ipairs(getLeadingArticlePrefixes(lang)) do
+        if lower_str:sub(start, start + #prefix - 1) == prefix then
+            local rest = str:sub(start + #prefix):match("^%s*(.-)$")
+            if rest ~= "" then
+                return rest
+            end
+        end
+    end
+    return str
+end
+
+function BookList.updateSortTextFunc()
+    BookList.getSortText = G_reader_settings:isTrue("sort_ignore_articles") and BookList.removeLeadingArticle
+        or function() end
+end
+BookList.updateSortTextFunc()
+
+function BookList.compareSortTitles(a_sort, b_sort, a_str, b_str, compare_func)
+    compare_func = compare_func or BookList.strcoll
+    if not (a_sort or b_sort) then
+        return compare_func(a_str, b_str)
+    end
+    a_sort, b_sort = a_sort or a_str, b_sort or b_str
+    if compare_func(a_sort, b_sort) then
+        return true
+    elseif compare_func(b_sort, a_sort) then
+        return false
+    end
+    return compare_func(a_str, b_str)
+end
+
 BookList.collates = {
     strcoll = {
         text = _("name"),
@@ -23,8 +111,11 @@ BookList.collates = {
         can_collate_mixed = true,
         init_sort_func = function()
             return function(a, b)
-                return ffiUtil.strcoll(a.text, b.text)
+                return BookList.compareSortTitles(a.sort_text, b.sort_text, a.text, b.text)
             end
+        end,
+        item_func = function(item)
+            item.sort_text = BookList.getSortText(item.text)
         end,
     },
     natural = {
@@ -35,13 +126,17 @@ BookList.collates = {
             local natsort
             natsort, cache = sort.natsort_cmp(cache)
             return function(a, b)
-                return natsort(a.text, b.text)
+                return BookList.compareSortTitles(a.sort_text, b.sort_text, a.text, b.text, natsort)
             end, cache
+        end,
+        item_func = function(item)
+            item.sort_text = BookList.getSortText(item.text)
         end,
     },
     access = {
         text = _("last read date"),
         menu_order = 30,
+        compares_names = false,
         can_collate_mixed = true,
         init_sort_func = function()
             return function(a, b)
@@ -49,12 +144,13 @@ BookList.collates = {
             end
         end,
         mandatory_func = function(item)
-            return datetime.secondsToDateTime(item.attr.access)
+            return datetime.secondsToDateTime(item.attr.access, nil, true)
         end,
     },
     date = {
         text = _("date modified"),
         menu_order = 40,
+        compares_names = false,
         can_collate_mixed = true,
         init_sort_func = function()
             return function(a, b)
@@ -62,13 +158,13 @@ BookList.collates = {
             end
         end,
         mandatory_func = function(item)
-            return datetime.secondsToDateTime(item.attr.modification)
+            return datetime.secondsToDateTime(item.attr.modification, nil, true)
         end,
     },
     size = {
         text = _("size"),
         menu_order = 50,
-        can_collate_mixed = false,
+        compares_names = false,
         init_sort_func = function()
             return function(a, b)
                 return a.attr.size < b.attr.size
@@ -78,30 +174,29 @@ BookList.collates = {
     type = {
         text = _("type"),
         menu_order = 60,
-        can_collate_mixed = false,
         init_sort_func = function()
             return function(a, b)
                 if (a.suffix or b.suffix) and a.suffix ~= b.suffix then
-                    return ffiUtil.strcoll(a.suffix, b.suffix)
+                    return BookList.strcoll(a.suffix, b.suffix)
                 end
-                return ffiUtil.strcoll(a.text, b.text)
+                return BookList.compareSortTitles(a.sort_text, b.sort_text, a.text, b.text)
             end
         end,
         item_func = function(item)
             item.suffix = util.getFileNameSuffix(item.text)
+            item.sort_text = BookList.getSortText(item.text)
         end,
     },
     percent_unopened_first = {
         text = _("percent - unopened first"),
         menu_order = 70,
-        can_collate_mixed = false,
         init_sort_func = function()
             return function(a, b)
                 if a.opened == b.opened then
                     if a.opened then
                         return a.percent_finished < b.percent_finished
                     end
-                    return ffiUtil.strcoll(a.text, b.text)
+                    return BookList.compareSortTitles(a.sort_text, b.sort_text, a.text, b.text)
                 end
                 return b.opened
             end
@@ -111,6 +206,7 @@ BookList.collates = {
             item.opened = book_info.been_opened
             -- smooth 2 decimal points (0.00) instead of 16 decimal points
             item.percent_finished = util.round_decimal(book_info.percent_finished or 0, 2)
+            item.sort_text = BookList.getSortText(item.text)
         end,
         mandatory_func = function(item)
             return item.opened and string.format("%d\u{202F}%%", 100 * item.percent_finished) or "–"
@@ -119,14 +215,13 @@ BookList.collates = {
     percent_unopened_last = {
         text = _("percent - unopened last"),
         menu_order = 80,
-        can_collate_mixed = false,
         init_sort_func = function()
             return function(a, b)
                 if a.opened == b.opened then
                     if a.opened then
                         return a.percent_finished < b.percent_finished
                     end
-                    return ffiUtil.strcoll(a.text, b.text)
+                    return BookList.compareSortTitles(a.sort_text, b.sort_text, a.text, b.text)
                 end
                 return a.opened
             end
@@ -136,6 +231,7 @@ BookList.collates = {
             item.opened = book_info.been_opened
             -- smooth 2 decimal points (0.00) instead of 16 decimal points
             item.percent_finished = util.round_decimal(book_info.percent_finished or 0, 2)
+            item.sort_text = BookList.getSortText(item.text)
         end,
         mandatory_func = function(item)
             return item.opened and string.format("%d\u{202F}%%", 100 * item.percent_finished) or "–"
@@ -145,13 +241,12 @@ BookList.collates = {
         -- sort 90% > 50% > 0% > on hold > unopened > 100% or finished
         text = _("percent – unopened – finished last"),
         menu_order = 90,
-        can_collate_mixed = false,
         init_sort_func = function(cache)
             local natsort
             natsort, cache = sort.natsort_cmp(cache)
             local sortfunc =  function(a, b)
                 if a.sort_percent == b.sort_percent then
-                    return natsort(a.text, b.text)
+                    return BookList.compareSortTitles(a.sort_text, b.sort_text, a.text, b.text, natsort)
                 elseif a.sort_percent == 1 then
                     return false
                 elseif b.sort_percent == 1 then
@@ -178,6 +273,7 @@ BookList.collates = {
             -- smooth 2 decimal points (0.00) instead of 16 decimal points
             item.sort_percent = sort_percent or util.round_decimal(percent_finished or -1, 2)
             item.percent_finished = percent_finished or 0
+            item.sort_text = BookList.getSortText(item.text)
         end,
         mandatory_func = function(item)
             return item.opened and string.format("%d\u{202F}%%", 100 * item.percent_finished) or "–"
@@ -188,11 +284,13 @@ BookList.collates = {
         menu_order = 100,
         item_func = function(item, ui)
             local doc_props = ui.bookinfo:getDocProps(item.path or item.file)
+            item.sort_text = BookList.getSortText(doc_props.display_title, doc_props.language)
             item.doc_props = doc_props
         end,
         init_sort_func = function()
             return function(a, b)
-                return ffiUtil.strcoll(a.doc_props.display_title, b.doc_props.display_title)
+                return BookList.compareSortTitles(a.sort_text, b.sort_text,
+                    a.doc_props.display_title, b.doc_props.display_title)
             end
         end,
     },
@@ -202,14 +300,16 @@ BookList.collates = {
         item_func = function(item, ui)
             local doc_props = ui.bookinfo:getDocProps(item.path or item.file)
             doc_props.authors = doc_props.authors or "\u{FFFF}" -- sorted last
+            item.sort_text = BookList.getSortText(doc_props.display_title, doc_props.language)
             item.doc_props = doc_props
         end,
         init_sort_func = function()
             return function(a, b)
                 if a.doc_props.authors ~= b.doc_props.authors then
-                    return ffiUtil.strcoll(a.doc_props.authors, b.doc_props.authors)
+                    return BookList.strcoll(a.doc_props.authors, b.doc_props.authors)
                 end
-                return ffiUtil.strcoll(a.doc_props.display_title, b.doc_props.display_title)
+                return BookList.compareSortTitles(a.sort_text, b.sort_text,
+                    a.doc_props.display_title, b.doc_props.display_title)
             end
         end,
     },
@@ -219,17 +319,20 @@ BookList.collates = {
         item_func = function(item, ui)
             local doc_props = ui.bookinfo:getDocProps(item.path or item.file)
             doc_props.series = doc_props.series or "\u{FFFF}"
+            doc_props.series_index = tonumber(doc_props.series_index)
+            item.sort_text = BookList.getSortText(doc_props.display_title, doc_props.language)
             item.doc_props = doc_props
         end,
         init_sort_func = function()
             return function(a, b)
                 if a.doc_props.series ~= b.doc_props.series then
-                    return ffiUtil.strcoll(a.doc_props.series, b.doc_props.series)
+                    return BookList.strcoll(a.doc_props.series, b.doc_props.series)
                 end
                 if a.doc_props.series_index and b.doc_props.series_index then
                     return a.doc_props.series_index < b.doc_props.series_index
                 end
-                return ffiUtil.strcoll(a.doc_props.display_title, b.doc_props.display_title)
+                return BookList.compareSortTitles(a.sort_text, b.sort_text,
+                    a.doc_props.display_title, b.doc_props.display_title)
             end
         end,
     },
@@ -239,18 +342,46 @@ BookList.collates = {
         item_func = function(item, ui)
             local doc_props = ui.bookinfo:getDocProps(item.path or item.file)
             doc_props.keywords = doc_props.keywords or "\u{FFFF}"
+            item.sort_text = BookList.getSortText(doc_props.display_title, doc_props.language)
             item.doc_props = doc_props
         end,
         init_sort_func = function()
             return function(a, b)
                 if a.doc_props.keywords ~= b.doc_props.keywords then
-                    return ffiUtil.strcoll(a.doc_props.keywords, b.doc_props.keywords)
+                    return BookList.strcoll(a.doc_props.keywords, b.doc_props.keywords)
                 end
-                return ffiUtil.strcoll(a.doc_props.display_title, b.doc_props.display_title)
+                return BookList.compareSortTitles(a.sort_text, b.sort_text,
+                    a.doc_props.display_title, b.doc_props.display_title)
             end
         end,
     },
+    rating = {
+        text = _("rating"),
+        menu_order = 140,
+        item_func = function(item, ui)
+            local file = item.path or item.file
+            item.doc_props = ui.bookinfo:getDocProps(file)
+            item.rating = BookList.getBookInfo(file).rating or 0
+            item.sort_text = BookList.getSortText(item.doc_props.display_title, item.doc_props.language)
+        end,
+        init_sort_func = function()
+            return function(a, b)
+                if a.rating ~= b.rating then
+                    return a.rating > b.rating
+                end
+                return BookList.compareSortTitles(a.sort_text, b.sort_text,
+                    a.doc_props.display_title, b.doc_props.display_title)
+            end
+        end,
+        mandatory_func = function(item)
+            return BookList.getBookRatingString(item.rating)
+        end,
+    },
 }
+
+function BookList.getCollateSortFunc(collate)
+    return BookList.collates[collate or "strcoll"].init_sort_func()
+end
 
 function BookList:init()
     self.title_bar_fm_style = not self.custom_title_bar
@@ -263,6 +394,7 @@ function BookList.setBookInfoCache(file, doc_settings)
     local book_info = {
         been_opened      = true,
         status           = nil,
+        rating           = nil,
         pages            = nil,
         has_annotations  = nil,
         percent_finished = doc_settings:readSetting("percent_finished"),
@@ -272,6 +404,7 @@ function BookList.setBookInfoCache(file, doc_settings)
     if BookList.getBookStatusString(book_info.status) == nil then
         book_info.status = "reading"
     end
+    book_info.rating = summary and summary.rating or 0
     local pages = doc_settings:isTrue("pagemap_use_page_labels")
         and doc_settings:readSetting("pagemap_doc_pages")
          or doc_settings:readSetting("doc_pages")
@@ -362,13 +495,11 @@ local status_strings_singular = {
 
 function BookList.getBookStatusString(status, with_prefix, singular)
     local status_string = status and (singular and status_strings_singular[status] or status_strings[status])
-    if status_string then
-        if with_prefix then
-            status_string = Utf8Proc.lowercase(util.fixUtf8(status_string, "?"))
-            return T(_("Status: %1"), status_string)
-        end
-        return status_string
-    end
+    return status_string and (with_prefix and T(_("Status: %1"), util.stringLower(status_string)) or status_string)
+end
+
+function BookList.getBookRatingString(rating)
+    return ({ "☆☆☆☆☆", "★☆☆☆☆", "★★☆☆☆", "★★★☆☆", "★★★★☆", "★★★★★" })[rating + 1]
 end
 
 return BookList

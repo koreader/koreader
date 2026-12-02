@@ -2,6 +2,7 @@ local Device = require("device")
 local Screensaver = require("ui/screensaver")
 local lfs = require("libs/libkoreader-lfs")
 local _ = require("gettext")
+local N_ = _.ngettext
 local T = require("ffi/util").template
 
 local is_touch_device = Device:isTouchDevice() or nil
@@ -43,7 +44,7 @@ end
 
 local exit_help_text = _("The 'Exit sleep screen' action is located in the Device group of the Taps and gestures settings")
 
-return {
+local sub_item_table = {
     {
         text = _("Wallpaper"),
         sub_item_table = {
@@ -102,9 +103,8 @@ return {
             {
                 text = _("Border fill, rotation, and fit"),
                 enabled_func = function()
-                    return G_reader_settings:readSetting("screensaver_type") == "cover"
-                           or G_reader_settings:readSetting("screensaver_type") == "document_cover"
-                           or G_reader_settings:readSetting("screensaver_type") == "random_image"
+                    local screensaver_type = G_reader_settings:readSetting("screensaver_type")
+                    return screensaver_type == "cover" or screensaver_type == "document_cover" or screensaver_type == "random_image"
                 end,
                 sub_item_table = {
                     genMenuItem(_("Black fill"), "screensaver_img_background", "black"),
@@ -127,22 +127,33 @@ return {
                         end,
                     },
                     {
+                        text = _("Crop cover to fit screen"),
+                        checked_func = function()
+                            return G_reader_settings:isTrue("screensaver_images_crop_to_fit")
+                        end,
+                        callback = function()
+                            G_reader_settings:flipNilOrFalse("screensaver_images_crop_to_fit")
+                            if G_reader_settings:isTrue("screensaver_images_crop_to_fit") then
+                                G_reader_settings:makeFalse("screensaver_stretch_images")
+                            end
+                        end,
+                    },
+                    {
                         text = _("Rotate cover for best fit"),
                         checked_func = function()
                             return G_reader_settings:isTrue("screensaver_rotate_auto_for_best_fit")
                         end,
-                        callback = function(touchmenu_instance)
+                        callback = function()
                             G_reader_settings:flipNilOrFalse("screensaver_rotate_auto_for_best_fit")
-                            touchmenu_instance:updateItems()
                         end,
-                    }
+                    },
                 },
             },
             {
                 text = _("Postpone screen update after wake-up"),
                 sub_item_table = {
                     genMenuItem(_("Never"), "screensaver_delay", "disable"),
-                    genMenuItem(_("1 second"), "screensaver_delay", "1"),
+                    genMenuItem(T(N_("1 second", "%1 seconds", 1), 1), "screensaver_delay", "1"),
                     genMenuItem(_("3 seconds"), "screensaver_delay", "3"),
                     genMenuItem(_("5 seconds"), "screensaver_delay", "5"),
                     genMenuItem(is_touch_device and _("Until a tap") or _("Until a key press"), "screensaver_delay", "tap"),
@@ -168,7 +179,7 @@ return {
                         end,
                         keep_menu_open = true,
                         callback = function()
-                            Screensaver:setMessage(true)
+                            Screensaver:setMessage(ui, true)
                         end,
                     },
                 },
@@ -229,7 +240,7 @@ return {
                 end,
                 keep_menu_open = true,
                 callback = function()
-                    Screensaver:setMessage()
+                    Screensaver:setMessage(ui)
                 end,
             },
             {
@@ -298,3 +309,21 @@ return {
         },
     },
 }
+
+if ui.document then
+    table.insert(sub_item_table, {
+        text = _("Do not show this book cover on sleep screen"),
+        enabled_func = function()
+            local screensaver_type = G_reader_settings:readSetting("screensaver_type")
+            return screensaver_type == "cover" or screensaver_type == "disable"
+        end,
+        checked_func = function()
+            return ui.doc_settings:isTrue("exclude_screensaver")
+        end,
+        callback = function()
+            ui.doc_settings:flipNilOrFalse("exclude_screensaver")
+        end,
+    })
+end
+
+return sub_item_table

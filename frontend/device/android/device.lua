@@ -250,6 +250,7 @@ function Device:init()
         gocolor7_2 = true,
         hibreak = true,
         moaanmix7 = true,
+        ["tab-executive"] = true,
         xiaomi_reader = true,
     }
 
@@ -266,6 +267,7 @@ function Device:init()
     -- check if we have a touchscreen
     if android.lib.AConfiguration_getTouchscreen(android.app.config)
        ~= C.ACONFIGURATION_TOUCHSCREEN_NOTOUCH
+       or android.prop.brokenTouchReport
     then
         self.isTouchDevice = yes
     end

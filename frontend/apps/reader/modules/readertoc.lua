@@ -1,6 +1,7 @@
 local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local Button = require("ui/widget/button")
+local ButtonDialog = require("ui/widget/buttondialog")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local ConfirmBox = require("ui/widget/confirmbox")
 local Device = require("device")
@@ -32,12 +33,11 @@ local ReaderToc = InputContainer:extend{
     collapse_depth = 2,
     expanded_nodes = nil, -- table
     toc_items_per_page_default = 14,
+    toc_items_per_page_landscape_default = 10,
     alt_toc_symbol = "\u{E298}" -- two-folders in circle (custom toc uses a pen in square symbol)
 }
 
 function ReaderToc:init()
-    self:registerKeyEvents()
-
     if G_reader_settings:hasNot("toc_items_per_page") then
         -- The TOC items per page and items' font size can now be
         -- configured. Previously, the ones set for the file browser
@@ -61,13 +61,10 @@ end
 
 function ReaderToc:onGesture() end
 
-function ReaderToc:registerKeyEvents()
-    if Device:hasScreenKB() then
-        self.key_events.ShowToc = { { "ScreenKB", "Up" } }
-    elseif Device:hasKeyboard() then
-        self.key_events.ShowToc = { { "T" }, { "Shift", "Up" } }
-    end
-end
+-- function ReaderToc:registerKeyEvents()
+--     Now handled by hotkeys.koplugin:
+--     onShowToc = { { "T" }, { "Shift", "Up" } }
+-- end
 
 function ReaderToc:getTitle()
     local title = _("Table of contents")
@@ -79,8 +76,6 @@ function ReaderToc:getTitle()
     end
     return title
 end
-
-ReaderToc.onPhysicalKeyboardConnected = ReaderToc.registerKeyEvents
 
 function ReaderToc:onReadSettings(config)
     self.toc_ticks_ignored_levels = config:readSetting("toc_ticks_ignored_levels") or {}
@@ -810,12 +805,25 @@ function ReaderToc:expandParentNode(index)
     end
 end
 
+function ReaderToc:getItemsPerPage(is_portrait)
+    if is_portrait == nil then
+        local screen_size = Screen:getSize()
+        is_portrait = screen_size.h > screen_size.w
+    end
+    if is_portrait then
+        return G_reader_settings:readSetting("toc_items_per_page") or self.toc_items_per_page_default
+    end
+    return G_reader_settings:readSetting("toc_items_per_page_landscape")
+        or G_reader_settings:readSetting("toc_items_per_page") or self.toc_items_per_page_landscape_default
+end
+
 function ReaderToc:onShowToc()
+    local screen_size = Screen:getSize()
     if self.view:shouldInvertBiDiLayoutMirroring() then
         BD.invert()
     end
 
-    local items_per_page = G_reader_settings:readSetting("toc_items_per_page") or self.toc_items_per_page_default
+    local items_per_page = self:getItemsPerPage(screen_size.h > screen_size.w)
     local items_font_size = G_reader_settings:readSetting("toc_items_font_size") or Menu.getItemFontSize(items_per_page)
     local items_show_chapter_length = G_reader_settings:isTrue("toc_items_show_chapter_length")
     local items_with_dots = G_reader_settings:nilOrTrue("toc_items_with_dots")
@@ -832,65 +840,15 @@ function ReaderToc:onShowToc()
             end
         end
         -- Have the width of 4 spaces be the unit of indentation
-        local tmp = TextWidget:new{
-            text = "    ",
-            face = Font:getFace("smallinfofont", items_font_size),
-            }
-        local toc_indent = tmp:getSize().w
-        tmp:free()
-
-        local has_hidden_flows = self.ui.document:hasHiddenFlows()
-        for k, v in ipairs(self.toc) do
-            v.index = k
-            v.indent = toc_indent * (v.depth-1)
-            v.text = self:cleanUpTocTitle(v.title, true)
-            if items_show_chapter_length then
-                v.post_text = T("(%1)", v.chapter_length)
-            else
-                v.post_text = nil
-            end
-            v.bidi_wrap_func = BD.auto
-            v.mandatory = v.page
-            if has_hidden_flows then
-                local flow = self.ui.document:getPageFlow(v.page)
-                if v.orig_page then -- bogus page fixed: show original page number
-                    -- This is an ugly piece of code, which can result in an ugly TOC,
-                    -- but it shouldn't be needed very often, only when bogus page numbers
-                    -- are fixed, and then showing everything gets complicated
-                    local orig_flow = self.ui.document:getPageFlow(v.orig_page)
-                    if flow == 0 and orig_flow == flow then
-                        v.mandatory = T("(%1) %2", self.ui.document:getPageNumberInFlow(v.orig_page), self.ui.document:getPageNumberInFlow(v.page))
-                    elseif flow == 0 and orig_flow ~= flow then
-                        v.mandatory = T("[%1]%2", self.ui.document:getPageNumberInFlow(v.orig_page), self.ui.document:getPageFlow(v.orig_page))
-                    elseif flow > 0 and orig_flow == flow then
-                        v.mandatory = T("[(%1) %2]%3", self.ui.document:getPageNumberInFlow(v.orig_page),
-                                                       self.ui.document:getPageNumberInFlow(v.page), self.ui.document:getPageFlow(v.page))
-                    else
-                        v.mandatory = T("([%1]%2) [%3]%4", self.ui.document:getPageNumberInFlow(v.orig_page), self.ui.document:getPageFlow(v.orig_page),
-                                                           self.ui.document:getPageNumberInFlow(v.page), self.ui.document:getPageFlow(v.page))
-                    end
-                else
-                    -- Plain numbers for the linear entries,
-                    -- for non-linear entries we use the same syntax as in the Go to dialog
-                    if flow == 0 then
-                        v.mandatory = self.ui.document:getPageNumberInFlow(v.page)
-                    else
-                        v.mandatory = T("[%1]%2", self.ui.document:getPageNumberInFlow(v.page), self.ui.document:getPageFlow(v.page))
-                    end
-                end
-            elseif v.orig_page then -- bogus page fixed: show original page number
-                v.mandatory = T("(%1) %2", v.orig_page, v.page)
-            end
-            if self.ui.pagemap and self.ui.pagemap:wantsPageLabels() then
-                v.mandatory = self.ui.pagemap:getXPointerPageLabel(v.xpointer)
-            end
-        end
+        self.toc_indent = TextWidget.getTextWidth("    ", Font:getFace("smallinfofont", items_font_size))
+        self:updateChaptersDisplayedTitlePageNumber()
     end
 
     -- Estimate expand/collapse icon size
     -- *2/5 to account for Menu top title and bottom icons, and add some space between consecutive icons
-    local icon_size = math.floor(Screen:getHeight() / items_per_page * 2/5)
+    local icon_size = math.floor(screen_size.h / items_per_page * 2/5)
     local button_width = icon_size * 2
+    -- no_focus: expand/collapse is on the left/right keys, so the buttons don't need to take focus.
     self.expand_button = Button:new{
         icon = "control.expand",
         icon_rotation_angle = BD.mirroredUILayout() and 180 or 0,
@@ -898,6 +856,7 @@ function ReaderToc:onShowToc()
         icon_width = icon_size,
         icon_height = icon_size,
         bordersize = 0,
+        no_focus = true,
         show_parent = self,
         callback = function(index) self:expandToc(index) end,
         onTapSelectButton = function() end, -- pass through taps to onMenuSelect
@@ -909,6 +868,7 @@ function ReaderToc:onShowToc()
         icon_width = icon_size,
         icon_height = icon_size,
         bordersize = 0,
+        no_focus = true,
         show_parent = self,
         callback = function(index) self:collapseToc(index) end,
         onTapSelectButton = function() end, -- pass through taps to onMenuSelect
@@ -938,7 +898,8 @@ function ReaderToc:onShowToc()
     local button_size = self.expand_button:getSize()
     local toc_menu = Menu:new{
         title = self:getTitle(),
-        subtitle = self.search_string and T(_("Query: %1"), self.search_string) or "",
+        subtitle = self.search_string and T(_("Query: %1"), self.search_string)
+                                       or T(_("Current page: %1"), self.ui.bookinfo:expandString("%c")),
         state_w = can_collapse and button_size.w or 0,
         ui = self.ui,
         is_borderless = true,
@@ -960,8 +921,8 @@ function ReaderToc:onShowToc()
                 ges = "two_finger_swipe",
                 range = Geom:new{
                     x = 0, y = 0,
-                    w = Screen:getWidth(),
-                    h = Screen:getHeight(),
+                    w = screen_size.w,
+                    h = screen_size.h,
                 },
                 direction = BD.flipDirectionIfMirroredUILayout("west")
             }
@@ -969,7 +930,7 @@ function ReaderToc:onShowToc()
     }
 
     local menu_container = CenterContainer:new{
-        dimen = Screen:getSize(),
+        dimen = screen_size,
         covers_fullscreen = true, -- hint for UIManager:_repaint()
         toc_menu,
     }
@@ -1003,15 +964,106 @@ function ReaderToc:onShowToc()
             -- non touch to expand toc
             item.state.callback(item.index)
         else
-            -- Match the items' width
-            local infomessage = InfoMessage:new{
-                width = Screen:getWidth() - (Size.padding.fullscreen * (can_collapse and 4 or 3)),
-                alignment = "center",
-                show_icon = false,
-                text = item.text,
-                face = Font:getFace("infofont", self.items_font_size),
-            }
-            UIManager:show(infomessage)
+            if self.ui.handmade:isHandmadeHiddenFlowsEnabled() and self.ui.handmade:isHandmadeHiddenFlowsEditEnabled() then
+                local chapter_start = item.page
+                local chapter_end
+                if item.chapter_length then
+                    chapter_end = chapter_start + item.chapter_length - 1
+                else
+                    local next_start = self.ui.toc:getNextChapter(chapter_start)
+                    chapter_end = next_start and next_start - 1 or self.ui.document:getPageCount()
+                end
+                local toc_hide_dialog
+                local function updateToc()
+                    UIManager:close(toc_hide_dialog)
+                    self.ui.toc:updateChaptersDisplayedTitlePageNumber()
+                    self:switchItemTable(nil, nil, -1)
+                end
+                toc_hide_dialog = ButtonDialog:new{
+                    title = item.text,
+                    title_align = "center",
+                    width_factor = 0.8,
+                    buttons = {
+                        {
+                            {
+                                text = _("Include all chapters in regular flow"),
+                                enabled = self.ui.document:hasHiddenFlows(),
+                                callback = function()
+                                    self.ui.handmade:includeAllPagesInRegularFlow()
+                                    updateToc()
+                                end,
+                            },
+                        },
+                        {
+                            {
+                                text = _("Include chapter in regular flow"),
+                                enabled = self.ui.document:hasHiddenFlows(),
+                                callback = function()
+                                    self.ui.handmade:includePagesInRegularOrHiddenFlow(chapter_start, chapter_end)
+                                    updateToc()
+                                end,
+                            },
+                        },
+                        {
+                            {
+                                text = _("Include chapter in hidden flow"),
+                                callback = function()
+                                    self.ui.handmade:includePagesInRegularOrHiddenFlow(chapter_start, chapter_end, true)
+                                    updateToc()
+                                end,
+                            },
+                        },
+                    },
+                }
+                UIManager:show(toc_hide_dialog)
+            else
+                -- Match the items' width
+                UIManager:show(InfoMessage:new{
+                    width = screen_size.w - (Size.padding.fullscreen * (can_collapse and 4 or 3)),
+                    alignment = "center",
+                    show_icon = false,
+                    text = item.text,
+                    face = Font:getFace("infofont", self.items_font_size),
+                })
+            end
+        end
+        return true
+    end
+
+    -- Tree-view idiom: right arrow key expands the focused node, left collapses
+    -- it (swapped in mirrored UI layout). Replaces the horizontal focus moves,
+    -- no-ops in this single-column menu; hasFewKeys devices use these keys otherwise.
+    -- Runs again whenever the focus keys are rebuilt, e.g. when a hot-plugged
+    -- keyboard brings a D-Pad along.
+    toc_menu.focus_keys_callback = function(menu)
+        if not Device:hasDPad() or Device:hasFewKeys() then
+            menu.key_events.ExpandCurrentNode = nil
+            menu.key_events.CollapseCurrentNode = nil
+            return
+        end
+        menu:releaseFocusKeys("FocusLeft", "FocusRight")
+        local mirrored = BD.mirroredUILayout()
+        local expand_key = mirrored and "Left" or "Right"
+        local collapse_key = mirrored and "Right" or "Left"
+        menu.key_events.ExpandCurrentNode = { { expand_key } }
+        menu.key_events.CollapseCurrentNode = { { collapse_key } }
+    end
+    toc_menu:focus_keys_callback()
+
+    toc_menu.onExpandCurrentNode = function(menu)
+        local focused_widget = menu:getFocusItem()
+        local item = focused_widget and focused_widget.entry
+        if item and item.state and item.state.icon == "control.expand" then
+            self:expandToc(item.index, true)
+        end
+        return true
+    end
+
+    toc_menu.onCollapseCurrentNode = function(menu)
+        local focused_widget = menu:getFocusItem()
+        local item = focused_widget and focused_widget.entry
+        if item and item.state and item.state.icon == "control.collapse" then
+            self:collapseToc(item.index, true)
         end
         return true
     end
@@ -1040,6 +1092,10 @@ function ReaderToc:onShowToc()
         end
     end
 
+    if self.collapsed_toc.current then
+        self:refocusTocNode(self.collapsed_toc[self.collapsed_toc.current])
+    end
+
     -- auto goto page of the current toc entry
     self.toc_menu:switchItemTable(nil, self.collapsed_toc, self.collapsed_toc.current or -1)
 
@@ -1048,12 +1104,170 @@ function ReaderToc:onShowToc()
     return true
 end
 
+function ReaderToc:updateChaptersDisplayedTitlePageNumber()
+    local items_show_chapter_length = G_reader_settings:isTrue("toc_items_show_chapter_length")
+    local has_hidden_flows = self.ui.document:hasHiddenFlows()
+    for k, v in ipairs(self.toc) do
+        v.index = k
+        v.indent = self.toc_indent * (v.depth-1)
+        v.text = self:cleanUpTocTitle(v.title, true)
+        if items_show_chapter_length then
+            v.post_text = T("(%1)", v.chapter_length)
+        else
+            v.post_text = nil
+        end
+        v.bidi_wrap_func = BD.auto
+        v.mandatory = v.page
+        if has_hidden_flows then
+            local flow = self.ui.document:getPageFlow(v.page)
+            if v.orig_page then -- bogus page fixed: show original page number
+                -- This is an ugly piece of code, which can result in an ugly TOC,
+                -- but it shouldn't be needed very often, only when bogus page numbers
+                -- are fixed, and then showing everything gets complicated
+                local orig_flow = self.ui.document:getPageFlow(v.orig_page)
+                if flow == 0 and orig_flow == flow then
+                    v.mandatory = T("(%1) %2", self.ui.document:getPageNumberInFlow(v.orig_page), self.ui.document:getPageNumberInFlow(v.page))
+                elseif flow == 0 and orig_flow ~= flow then
+                    v.mandatory = T("[%1]%2", self.ui.document:getPageNumberInFlow(v.orig_page), self.ui.document:getPageFlow(v.orig_page))
+                elseif flow > 0 and orig_flow == flow then
+                    v.mandatory = T("[(%1) %2]%3", self.ui.document:getPageNumberInFlow(v.orig_page),
+                                                   self.ui.document:getPageNumberInFlow(v.page), self.ui.document:getPageFlow(v.page))
+                else
+                    v.mandatory = T("([%1]%2) [%3]%4", self.ui.document:getPageNumberInFlow(v.orig_page), self.ui.document:getPageFlow(v.orig_page),
+                                                       self.ui.document:getPageNumberInFlow(v.page), self.ui.document:getPageFlow(v.page))
+                end
+            else
+                -- Plain numbers for the linear entries,
+                -- for non-linear entries we use the same syntax as in the Go to dialog
+                if flow == 0 then
+                    v.mandatory = self.ui.document:getPageNumberInFlow(v.page)
+                else
+                    v.mandatory = T("[%1]%2", self.ui.document:getPageNumberInFlow(v.page), self.ui.document:getPageFlow(v.page))
+                end
+            end
+        elseif v.orig_page then -- bogus page fixed: show original page number
+            v.mandatory = T("(%1) %2", v.orig_page, v.page)
+        end
+        if self.ui.pagemap and self.ui.pagemap:wantsPageLabels() then
+            v.mandatory = self.ui.pagemap:getXPointerPageLabel(v.xpointer)
+        end
+    end
+end
+
 function ReaderToc:showTocDialog()
-    self:searchToc()
+    local dialog
+    local buttons = {
+        {{
+            text = self.search_string and _("Show full ToC") or "\u{f002} " .. _("Search"), -- 'magnifying glass' sign
+            align = "left",
+            enabled = #self.toc > 0,
+            callback = function()
+                UIManager:close(dialog)
+                self:searchToc()
+            end,
+        }},
+        {}, -- separator
+        {{
+            text_func = function()
+                return T(_("Entries per page: %1"), self:getItemsPerPage())
+            end,
+            align = "left",
+            callback = function()
+                UIManager:close(dialog)
+                local DoubleSpinWidget = require("ui/widget/doublespinwidget")
+                UIManager:show(DoubleSpinWidget:new{
+                    title_text =  _("Entries per page"),
+                    width_factor = 0.6,
+                    left_text = _("Portrait"),
+                    left_value = self:getItemsPerPage(true),
+                    left_min = 5,
+                    left_max = 50,
+                    left_default = self.toc_items_per_page_default,
+                    right_text = _("Landscape"),
+                    right_value = self:getItemsPerPage(false),
+                    right_min = 5,
+                    right_max = 30,
+                    right_default = self.toc_items_per_page_landscape_default,
+                    callback = function(left_value, right_value)
+                        G_reader_settings:saveSetting("toc_items_per_page", left_value)
+                        G_reader_settings:saveSetting("toc_items_per_page_landscape", right_value)
+                        -- We need to reset the TOC so cached expand/collapsed icons
+                        -- instances (as item.state), which were sized for a previous
+                        -- value or items_per_page, are forgotten.
+                        self:resetToc()
+                        self.toc_menu.close_callback()
+                        self:onShowToc()
+                    end,
+                })
+            end,
+        }},
+        {{
+            text_func = function()
+                local curr_font_size = G_reader_settings:readSetting("toc_items_font_size")
+                    or Menu.getItemFontSize(self:getItemsPerPage())
+                return T(_("Entry font size: %1"), curr_font_size)
+            end,
+            align = "left",
+            callback = function()
+                UIManager:close(dialog)
+                local default_font_size = Menu.getItemFontSize(self:getItemsPerPage())
+                local curr_font_size = G_reader_settings:readSetting("toc_items_font_size") or default_font_size
+                local SpinWidget = require("ui/widget/spinwidget")
+                UIManager:show(SpinWidget:new{
+                    title_text = _("Entry font size"),
+                    value = curr_font_size,
+                    value_min = 10,
+                    value_max = 72,
+                    default_value = default_font_size,
+                    callback = function(spin)
+                        G_reader_settings:saveSetting("toc_items_font_size", spin.value)
+                        self.toc_menu.close_callback()
+                        self:onShowToc()
+                    end
+                })
+            end,
+        }},
+        {{
+            text = _("Show chapter length"),
+            align = "left",
+            checked_func = function()
+                return not G_reader_settings:nilOrFalse("toc_items_show_chapter_length")
+            end,
+            no_refresh_checkmark = true,
+            callback = function()
+                UIManager:close(dialog)
+                G_reader_settings:flipNilOrFalse("toc_items_show_chapter_length")
+                self.toc_menu_items_built = false
+                self.toc_menu.close_callback()
+                self:onShowToc()
+            end,
+        }},
+        {{
+            text = _("Show dot leaders"),
+            align = "left",
+            checked_func = function()
+                return G_reader_settings:nilOrTrue("toc_items_with_dots")
+            end,
+            no_refresh_checkmark = true,
+            callback = function()
+                UIManager:close(dialog)
+                G_reader_settings:flipNilOrTrue("toc_items_with_dots")
+                self.toc_menu.close_callback()
+                self:onShowToc()
+            end,
+        }},
+    }
+    dialog = ButtonDialog:new{
+        shrink_unneeded_width = true,
+        buttons = buttons,
+        anchor = function()
+            return self.toc_menu.title_bar.left_button.image.dimen
+        end,
+    }
+    UIManager:show(dialog)
 end
 
 function ReaderToc:searchToc()
-    if #self.toc == 0 then return end
     if self.search_string then -- restore full ToC
         self.search_string = nil
         self.toc_menu_items_built = false
@@ -1116,8 +1330,20 @@ function ReaderToc:searchToc()
     input_dialog:onShowKeyboard()
 end
 
+-- Keep the focus on the toggled node across the menu rebuild.
+function ReaderToc:refocusTocNode(node)
+    if not Device:hasDPad() then return end
+    for i, v in ipairs(self.collapsed_toc) do
+        if v == node then
+            self.toc_menu.itemnumber = i
+            break
+        end
+    end
+end
+
 -- expand TOC node of index in raw toc table
-function ReaderToc:expandToc(index)
+-- refocus: keep the focus even on touch-capable devices (set by key-driven callers)
+function ReaderToc:expandToc(index, refocus)
     if self.expanded_nodes[index] == true then return end
 
     self.expanded_nodes[index] = true
@@ -1147,11 +1373,15 @@ function ReaderToc:expandToc(index)
     if cur_node.state then cur_node.state:free() end
     cur_node.state = self.collapse_button:new{}
     self:updateCurrentNode()
+    if refocus or not Device:isTouchDevice() then
+        self:refocusTocNode(cur_node)
+    end
     self.toc_menu:switchItemTable(nil, self.collapsed_toc, -1)
 end
 
 -- collapse TOC node of index in raw toc table
-function ReaderToc:collapseToc(index)
+-- refocus: see expandToc
+function ReaderToc:collapseToc(index, refocus)
     if self.expanded_nodes[index] == true then
         self.expanded_nodes[index] = nil
     end
@@ -1185,6 +1415,9 @@ function ReaderToc:collapseToc(index)
     cur_node.state:free()
     cur_node.state = self.expand_button:new{}
     self:updateCurrentNode()
+    if refocus or not Device:isTouchDevice() then
+        self:refocusTocNode(cur_node)
+    end
     self.toc_menu:switchItemTable(nil, self.collapsed_toc, -1)
 end
 
@@ -1201,7 +1434,6 @@ function ReaderToc:addToMainMenu(menu_items)
     -- ToC (and other navigation) settings
     menu_items.navi_settings = {
         text = _("Settings"),
-        max_per_page = 11,
     }
     -- Alternative ToC (only available with CRE documents)
     if self.ui.document:canHaveAlternativeToc() then
@@ -1348,71 +1580,6 @@ Enabling this option will restrict display to the chapter titles of progress bar
             })
             return toc_ticks_levels
         end,
-    }
-    menu_items.toc_items_per_page = {
-        text = _("ToC entries per page"),
-        keep_menu_open = true,
-        callback = function()
-            local SpinWidget = require("ui/widget/spinwidget")
-            local curr_perpage = G_reader_settings:readSetting("toc_items_per_page") or self.toc_items_per_page_default
-            local items = SpinWidget:new{
-                value = curr_perpage,
-                value_min = 6,
-                value_max = 24,
-                default_value = self.toc_items_per_page_default,
-                title_text =  _("ToC entries per page"),
-                callback = function(spin)
-                    G_reader_settings:saveSetting("toc_items_per_page", spin.value)
-                    -- We need to reset the TOC so cached expand/collapsed icons
-                    -- instances (as item.state), which were sized for a previous
-                    -- value or items_per_page, are forgotten.
-                    self:resetToc()
-                end
-            }
-            UIManager:show(items)
-        end
-    }
-    menu_items.toc_items_font_size = {
-        text = _("ToC entry font size"),
-        keep_menu_open = true,
-        callback = function()
-            local SpinWidget = require("ui/widget/spinwidget")
-            local curr_perpage = G_reader_settings:readSetting("toc_items_per_page") or self.toc_items_per_page_default
-            local default_font_size = Menu.getItemFontSize(curr_perpage)
-            local curr_font_size = G_reader_settings:readSetting("toc_items_font_size") or default_font_size
-            local items_font = SpinWidget:new{
-                value = curr_font_size,
-                value_min = 10,
-                value_max = 72,
-                default_value = default_font_size,
-                title_text =  _("ToC entry font size"),
-                callback = function(spin)
-                    G_reader_settings:saveSetting("toc_items_font_size", spin.value)
-                end
-            }
-            UIManager:show(items_font)
-        end,
-    }
-    menu_items.toc_items_show_chapter_length = {
-        text = _("Show chapter length"),
-        keep_menu_open = true,
-        checked_func = function()
-            return not G_reader_settings:nilOrFalse("toc_items_show_chapter_length")
-        end,
-        callback = function()
-            G_reader_settings:flipNilOrFalse("toc_items_show_chapter_length")
-            self.toc_menu_items_built = false
-        end
-    }
-    menu_items.toc_items_with_dots = {
-        text = _("Dot leaders"),
-        keep_menu_open = true,
-        checked_func = function()
-            return G_reader_settings:nilOrTrue("toc_items_with_dots")
-        end,
-        callback = function()
-            G_reader_settings:flipNilOrTrue("toc_items_with_dots")
-        end
     }
 end
 

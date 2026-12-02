@@ -11,7 +11,6 @@ local Math = require("optmath")
 local ReaderProgress = require("readerprogress")
 local ReadHistory = require("readhistory")
 local SQ3 = require("lua-ljsqlite3/init")
-local SyncService = require("frontend/apps/cloudstorage/syncservice")
 local UIManager = require("ui/uimanager")
 local Widget = require("ui/widget/widget")
 local datetime = require("datetime")
@@ -59,6 +58,7 @@ local STATISTICS_SQL_BOOK_TOTALS_QUERY = [[
 
 local ReaderStatistics = Widget:extend{
     name = "statistics",
+    settings_key = "statistics",
     start_current_period = 0,
     preserved_start_current_period = nil, -- should stay a class property
     curr_page = 0,
@@ -106,7 +106,7 @@ function ReaderStatistics:onDispatcherRegisterActions()
     Dispatcher:registerAction("stats_calendar_day_view",
         {category="none", event="ShowCalendarDayView", title=_("Reading statistics: show today's timeline"), general=true})
     Dispatcher:registerAction("stats_sync",
-        {category="none", event="SyncBookStats", title=_("Reading statistics: synchronize"), general=true, separator=true})
+        {category="none", event="SyncBookStats", arg=true, title=_("Reading statistics: synchronize"), general=true, separator=true})
     Dispatcher:registerAction("book_statistics",
         {category="none", event="ShowBookStats", title=_("Reading statistics: current book"), reader=true})
 end
@@ -116,17 +116,12 @@ function ReaderStatistics:useColorRendering()
 end
 
 function ReaderStatistics:init()
-    if self.document and self.document.is_pic then
-        self.settings = { is_enabled = false }
-        return -- disable in PIC documents
-    end
-
     self.color = self:useColorRendering()
     self.is_doc = false
     self.is_doc_not_frozen = false -- freeze finished books statistics
 
     -- Placeholder until onReaderReady
-    self.data = {
+    self.data = self.document and {
         title = "",
         authors = "N/A",
         language = "N/A",
@@ -145,7 +140,7 @@ function ReaderStatistics:init()
     end
     self:resetVolatileStats()
 
-    self.settings = G_reader_settings:readSetting("statistics", self.default_settings)
+    self.settings = G_reader_settings:readSetting(self.settings_key, self.default_settings)
 
     self.ui.menu:registerToMainMenu(self)
     self:onDispatcherRegisterActions()
@@ -1230,73 +1225,16 @@ Time is in hours and minutes.]]),
                         separator = true,
                     },
                     {
-                        text = _("Cloud sync"),
-                        callback = function(touchmenu_instance)
-                            local server = self.settings.sync_server
-                            local edit_cb = function()
-                                local sync_settings = SyncService:new{}
-                                sync_settings.onClose = function(this)
-                                    UIManager:close(this)
-                                end
-                                sync_settings.onConfirm = function(sv)
-                                    if server and (server.type ~= sv.type
-                                        or server.url ~= sv.url
-                                        or server.address ~= sv.address) then
-                                            SyncService.removeLastSyncDB(db_location)
-                                    end
-                                    self.settings.sync_server = sv
-                                    touchmenu_instance:updateItems()
-                                end
-                                UIManager:show(sync_settings)
-                            end
-                            if not server then
-                                edit_cb()
-                                return
-                            end
-                            local dialogue
-                            local delete_button = {
-                                text = _("Delete"),
-                                callback = function()
-                                    UIManager:close(dialogue)
-                                    UIManager:show(ConfirmBox:new{
-                                        text = _("Delete server info?"),
-                                        cancel_text = _("Cancel"),
-                                        cancel_callback = function()
-                                            return
-                                        end,
-                                        ok_text = _("Delete"),
-                                        ok_callback = function()
-                                            self.settings.sync_server = nil
-                                            SyncService.removeLastSyncDB(db_location)
-                                            touchmenu_instance:updateItems()
-                                        end,
-                                    })
-                                end,
-                            }
-                            local edit_button = {
-                                text = _("Edit"),
-                                callback = function()
-                                    UIManager:close(dialogue)
-                                    edit_cb()
-                                end
-                            }
-                            local close_button = {
-                                text = _("Close"),
-                                callback = function()
-                                    UIManager:close(dialogue)
-                                end
-                            }
-                            local type = server.type == "dropbox" and " (DropBox)" or " (WebDAV)"
-                            dialogue = ButtonDialog:new{
-                                title = T(_("Cloud storage:\n%1\n\nFolder path:\n%2\n\nSet up the same cloud folder on each device to sync across your devices."),
-                                             server.name.." "..type, SyncService.getReadablePath(server)),
-                                buttons = {
-                                    {delete_button, edit_button, close_button}
-                                },
-                            }
-                            UIManager:show(dialogue)
+                        text_func = function()
+                            local text = self.ui.cloudstorage and self.ui.cloudstorage:getServerNameType(self.settings.sync_server)
+                            return T(_("Cloud sync: %1"), text or _("not set"))
                         end,
-                        enabled_func = function() return self.settings.is_enabled end,
+                        callback = function(touchmenu_instance)
+                            self:setSyncRemoteFolder(touchmenu_instance)
+                        end,
+                        enabled_func = function()
+                            return self:canSync(true)
+                        end,
                         keep_menu_open = true,
                     },
                 },
@@ -1307,9 +1245,9 @@ Time is in hours and minutes.]]),
                 separator = true,
             },
             {
-                text = _("Synchronize now"),
+                text = _("Sync now"),
                 callback = function()
-                    self:onSyncBookStats()
+                    self:onSyncBookStats(true)
                 end,
                 enabled_func = function()
                     return self:canSync()
@@ -2747,6 +2685,34 @@ function ReaderStatistics:onAnnotationsModified(annotations)
     end
 end
 
+function ReaderStatistics:updateBookAnnotationsNumber(doc_props, md5, highlights_nb, notes_nb) -- for Bookmark browser
+    if doc_props.title and doc_props.authors and md5 then
+        local conn = SQ3.open(db_location)
+        local sql_stmt = [[
+            SELECT id
+            FROM   book
+            WHERE  title = ?
+              AND  authors = ?
+              AND  md5 = ?;
+        ]]
+        local stmt = conn:prepare(sql_stmt)
+        local res = stmt:reset():bind(doc_props.title, doc_props.authors, md5):step()
+        local id_book = res[1]
+        if id_book then
+            sql_stmt = [[
+                UPDATE book
+                SET    highlights = ?,
+                       notes = ?
+                WHERE  id = ?;
+            ]]
+            stmt = conn:prepare(sql_stmt)
+            stmt:reset():bind(highlights_nb, notes_nb, id_book):step()
+        end
+        stmt:close()
+        conn:close()
+    end
+end
+
 -- Triggered by auto_save_settings_interval_minutes
 function ReaderStatistics:onSaveSettings()
     self:insertDB()
@@ -2794,10 +2760,12 @@ end
 
 function ReaderStatistics:onReaderReady(config)
     if self.settings.is_enabled then
-        self.data = config:readSetting("stats", { performance_in_pages = {} })
-        self.doc_md5 = config:readSetting("partial_md5_checksum")
-        -- we have correct page count now, do the actual initialization work
-        self:initData()
+        if not self.document.is_pic then -- disabled in PIC documents
+            self.data = config:readSetting("stats", { performance_in_pages = {} })
+            self.doc_md5 = config:readSetting("partial_md5_checksum")
+            -- we have correct page count now, do the actual initialization work
+            self:initData()
+        end
         self.view.footer:maybeUpdateFooter()
     end
 end
@@ -3052,7 +3020,7 @@ function ReaderStatistics:getCurrentBookReadPages()
         SELECT
           page,
           min(sum(duration), ?) AS durations,
-          strftime("%s", "now") - max(start_time) AS delay
+          strftime('%s', 'now') - max(start_time) AS delay
         FROM page_stat
         WHERE id_book = ?
         GROUP BY page
@@ -3089,21 +3057,103 @@ function ReaderStatistics:getTimeForPages(pages)
     end
 end
 
-function ReaderStatistics:canSync()
-    return self.settings.sync_server ~= nil and self.settings.is_enabled
+-- cloud sync (Cloud storage plugin required)
+
+function ReaderStatistics:canSync(no_server_check)
+    return self.settings.is_enabled and self.ui.cloudstorage ~= nil
+        and (no_server_check or self.settings.sync_server ~= nil)
 end
 
-function ReaderStatistics:onSyncBookStats()
-    if not self:canSync() then return end
+function ReaderStatistics:setSyncRemoteFolder(touchmenu_instance)
+    local cs = self.ui.cloudstorage
+    local server = self.settings.sync_server
+    local dialogue
+    local buttons = {
+        {
+            {
+                text = _("Delete"),
+                enabled = server and true or false,
+                callback = function()
+                    UIManager:show(ConfirmBox:new{
+                        text = _("Delete server info?"),
+                        ok_text = _("Delete"),
+                        ok_callback = function()
+                            UIManager:close(dialogue)
+                            self.settings.sync_server = nil
+                            os.remove(db_location .. ".sync")
+                            touchmenu_instance:updateItems()
+                        end,
+                    })
+                end,
+            },
+            {
+                text = _("Edit"),
+                callback = function()
+                    UIManager:close(dialogue)
+                    cs:onShowCloudStorageList(function(sv)
+                        self.settings.sync_server = sv
+                        if server and (server.type ~= sv.type or server.url ~= sv.url or server.address ~= sv.address) then
+                            os.remove(db_location .. ".sync")
+                        end
+                        touchmenu_instance:updateItems()
+                        self:setSyncRemoteFolder(touchmenu_instance) -- keep the dialog open
+                    end)
+                end,
+            },
+            {
+                text = _("Close"),
+                callback = function()
+                    UIManager:close(dialogue)
+                end,
+            },
+        },
+    }
+    local text = cs:getServerNameType(server) or _("not set")
+    if server then
+        text = text .. "\n\n" .. T(_("Folder path:\n%1"), cs.getReadablePath(server))
+                    .. "\n\n" .. _("Set up the same cloud folder on each device to sync across your devices.")
+    end
+    dialogue = ButtonDialog:new{
+        title = T(_("Cloud storage: %1"), text),
+        buttons = buttons,
+    }
+    UIManager:show(dialogue)
+end
 
-    UIManager:show(InfoMessage:new {
-        text = _("Syncing book statistics. This may take a while."),
-        timeout = 1,
-    })
+-- `interactive` marks a sync the user asked for: the menu entry and the Dispatcher action both pass
+-- it. A plugin driving a periodic sync sends the bare event and gets a silent one, leaving the page
+-- the user is reading alone. Same flag as KOSync:updateProgress.
+function ReaderStatistics:onSyncBookStats(interactive)
+    if self:canSync() then
+        if not ReaderStatistics.walCheckpoint() then
+            if interactive then
+                UIManager:show(InfoMessage:new{
+                    text = _("Statistics database is busy"),
+                })
+            end
+            return true
+        end
+        local caller_pre_callback
+        if interactive then
+            caller_pre_callback = function()
+                UIManager:show(InfoMessage:new {
+                    text = _("Syncing book statistics…"),
+                    timeout = 1,
+                })
+            end
+        end
+        self.ui.cloudstorage:sync(self.settings.sync_server, db_location, self.onSync, not interactive, caller_pre_callback)
+    end
+    return true
+end
 
-    UIManager:nextTick(function()
-        SyncService.sync(self.settings.sync_server, db_location, self.onSync)
-    end)
+function ReaderStatistics.walCheckpoint()
+    if not Device:canUseWAL() then return true end
+    local conn = SQ3.open(db_location)
+    local res = conn:exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn:close()
+    local busy = tonumber(res and res[1] and res[1][1])
+    return busy == 0
 end
 
 function ReaderStatistics.onSync(local_path, cached_path, income_path)

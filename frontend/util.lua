@@ -919,35 +919,18 @@ function util.removeFile(file)
     end
 end
 
--- Gets total, used and available bytes for the mountpoint that holds a given directory.
--- @string path of the directory
+-- Gets total, used and available bytes for the mountpoint that holds a given path.
+-- @string path of a file or a directory
 -- @treturn table with total, used and available bytes
-function util.diskUsage(dir)
-    -- safe way of testing df & awk
-    local function doCommand(d)
-        local handle = io.popen("df -kP " .. util.shell_escape({d}) .. " 2>/dev/null | awk '$3 ~ /[0-9]+/ { print $2,$3,$4 }' 2>/dev/null || echo ::ERROR::")
-        if not handle then return end
-        local output = handle:read("*all")
-        handle:close()
-        if not output:find "::ERROR::" then
-            return output
-        end
-    end
+function util.diskUsage(path)
     local err = { total = nil, used = nil, available = nil }
-    if not dir or lfs.attributes(dir, "mode") ~= "directory" then return err end
-    local usage = doCommand(dir)
-    if not usage then return err end
-    local stage, result = {}, {}
-    for size in usage:gmatch("%w+") do
-        table.insert(stage, size)
-    end
-    for k, v in pairs({"total", "used", "available"}) do
-        if stage[k] ~= nil then
-            -- sizes are in kb, return bytes here
-            result[v] = stage[k] * 1024
-        end
-    end
-    return result
+    local total, free, available = ffiUtil.df(path)
+    if not total then return err end
+    return {
+        total = total,
+        used = total - free,
+        available = available,
+    }
 end
 
 
@@ -1452,17 +1435,23 @@ end
 
 --- Encode URL also known as percent-encoding see https://en.wikipedia.org/wiki/Percent-encoding
 --- @string text the string to encode
+--- @string preserve_chars a string containing all the charactes to preserve unencoded - e.g. "/"
 --- @treturn encode string
---- Taken from https://gist.github.com/liukun/f9ce7d6d14fa45fe9b924a3eed5c3d99
-function util.urlEncode(url)
+--- Originally taken from https://gist.github.com/liukun/f9ce7d6d14fa45fe9b924a3eed5c3d99
+--- Modified to comply with RFC 3986's unreserved characters definition:
+---    ALPHA (A-Z, a-z), DIGIT (0-9), '-', '.', '_', '~'
+function util.urlEncode(url, preserve_chars)
     local char_to_hex = function(c)
         return string.format("%%%02X", string.byte(c))
     end
+    preserve_chars = preserve_chars or ""
+    local pattern_base = "^%w%-%._~"
+    local pattern = string.format("([%s%s])", pattern_base, preserve_chars)
     if url == nil then
         return
     end
     url = url:gsub("\n", "\r\n")
-    url = url:gsub("([^%w%-%.%_%~%!%*%'%(%)])", char_to_hex)
+    url = url:gsub(pattern, char_to_hex)
     return url
 end
 
@@ -1493,6 +1482,11 @@ function util.checkLuaSyntax(lua_text)
     -- with: Line 3: '=' expected near '123'
     err = err and err:gsub("%[string \".-%\"]:", "Line ")
     return err
+end
+
+--- Convert UTF-8 string to lower case.
+function util.stringLower(str)
+   return str and Utf8Proc.lowercase(util.fixUtf8(str, "?"))
 end
 
 --- Simple startsWith string helper.

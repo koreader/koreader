@@ -106,10 +106,8 @@ function FileManager:onSetDimensions(dimen)
 end
 
 function FileManager:updateTitleBarPath(path)
-    local text = BD.directory(filemanagerutil.abbreviate(path))
-    if self.folder_shortcuts:hasFolderShortcut(path) then
-        text = "☆ " .. text
-    end
+    path = path or self.file_chooser.path
+    local text = self.folder_shortcuts:getShortcutFullName(path) or BD.directory(filemanagerutil.abbreviate(path))
     self.title_bar:setSubTitle(text)
 end
 
@@ -165,7 +163,7 @@ function FileManager:setupLayout()
             file_manager.selected_files[item.path] = item.dim
             self:updateItems(1, true)
         else
-            file_manager:openFile(item.path)
+            filemanagerutil.openFile(file_manager, item.path)
         end
         return true
     end
@@ -286,6 +284,15 @@ function FileManager:setupLayout()
                     FileManagerConverter:genConvertButton(file, close_dialog_callback, refresh_callback)
                 })
             end
+            if been_opened then
+                local annotations = doc_settings_or_file:readSetting("annotations")
+                if annotations and #annotations > 0 then
+                    table.insert(buttons, {
+                        file_manager.collections:genExportHighlightsButton({ [file] = true }, close_dialog_callback),
+                        file_manager.collections:genBookmarkBrowserButton({ [file] = true }, close_dialog_callback),
+                    })
+                end
+            end
             table.insert(buttons, {
                 {
                     text = _("Open with…"),
@@ -357,11 +364,7 @@ function FileManager:registerKeyEvents()
         self.key_events.Home = { { "Home" } }
         -- Override the menu.lua way of handling the back key
         self.file_chooser.key_events.Back = { { Device.input.group.Back } }
-        if Device:hasScreenKB() then
-            self.key_events.ToggleWifi = { { "ScreenKB", "Home" } }
-        elseif Device:hasKeyboard() then
-            self.key_events.ToggleWifi = { { "Shift", "Home" } }
-        end
+        -- ToggleWifi = { { "Shift", "Home" } } handled by hotkeys
         if not Device:hasFewKeys() then
             -- Also remove the handler assigned to the "Back" key by menu.lua
             self.file_chooser.key_events.Close = nil
@@ -385,9 +388,14 @@ function FileManager:registerModule(name, ui_module, always_active)
     end
 end
 
+function FileManager:registerPostInitCallback(callback)
+    table.insert(self.postInitCallback, callback)
+end
+
 -- NOTE: The only thing that will *ever* instantiate a new FileManager object is our very own showFiles below!
 function FileManager:init()
     self.active_widgets = {}
+    self.postInitCallback = {}
 
     self:registerModule("screenshot", Screenshoter:new{
         prefix = "FileManager",
@@ -424,6 +432,11 @@ function FileManager:init()
     self:initGesListener()
     self:handleEvent(Event:new("SetDimensions", self.dimen))
     self:handleEvent(Event:new("PathChanged", self.file_chooser.path))
+
+    for _, v in ipairs(self.postInitCallback) do
+        v()
+    end
+    self.postInitCallback = nil
 
     if FileManager.instance == nil then
         logger.dbg("Spinning up new FileManager instance", tostring(self))
@@ -539,18 +552,21 @@ function FileManager:getPlusDialogButtons()
                     text = _("Delete"),
                     enabled = actions_enabled,
                     callback = function()
-                        UIManager:show(ConfirmBox:new{
-                            text = _("Delete selected files?\nIf you delete a file, it is permanently lost."),
+                        local confirmbox
+                        confirmbox = ConfirmBox:new{
+                            text = _("Delete selected files?\nIf you delete a file, it is permanently lost.") .. "\n",
                             ok_text = _("Delete"),
                             ok_callback = function()
                                 UIManager:close(self.plus_dialog)
                                 self:deleteSelectedFiles()
                             end,
-                        })
+                        }
+                        self.addMetadataArcCheckButton(confirmbox)
+                        UIManager:show(confirmbox)
                     end,
                 },
                 {
-                    text = _("Move"),
+                    text = _("Move here"),
                     enabled = actions_enabled,
                     callback = function()
                         self.cutfile = true
@@ -558,7 +574,7 @@ function FileManager:getPlusDialogButtons()
                     end,
                 },
                 {
-                    text = _("Copy"),
+                    text = _("Copy here"),
                     enabled = actions_enabled,
                     callback = function()
                         self.cutfile = false
@@ -577,13 +593,19 @@ function FileManager:getPlusDialogButtons()
                     close_dialog_callback, toggle_select_mode_callback, not actions_enabled),
             },
             {
+                self.collections:genExportHighlightsButton(self.selected_files, close_dialog_callback, not actions_enabled),
+                self.collections:genBookmarkBrowserButton(self.selected_files, close_dialog_callback, not actions_enabled),
+            },
+            {}, -- separator
+            {
                 {
-                    text = _("Export highlights"),
-                    enabled = (actions_enabled and self.exporter) and true or false,
+                    text = _("New folder"),
                     callback = function()
-                        self.exporter:exportFilesNotes(self.selected_files)
+                        UIManager:close(self.plus_dialog)
+                        self:createFolder()
                     end,
                 },
+                self.folder_shortcuts:genShowFolderShortcutsButton(close_dialog_callback),
             },
             {}, -- separator
             {
@@ -622,17 +644,6 @@ function FileManager:getPlusDialogButtons()
                         self:showSelectedFilesList()
                     end,
                 },
-            },
-            {}, -- separator
-            {
-                {
-                    text = _("New folder"),
-                    callback = function()
-                        UIManager:close(self.plus_dialog)
-                        self:createFolder()
-                    end,
-                },
-                self.folder_shortcuts:genShowFolderShortcutsButton(close_dialog_callback),
             },
         }
 
@@ -852,6 +863,7 @@ FileManager.onRefreshContent = FileManager.onRefresh
 FileManager.onBookMetadataChanged = FileManager.onRefresh
 
 function FileManager:onHome()
+    UIManager:setSuspendRepaints(false)
     if not self.file_chooser:goHome() then
         self:setHome()
     end
@@ -864,9 +876,11 @@ function FileManager:setHome(path)
         text = T(_("Set '%1' as HOME folder?"), BD.dirpath(path)),
         ok_text = _("Set as HOME"),
         ok_callback = function()
+            local path_refreshed = self.folder_shortcuts:updateShortcut("home_dir", path)
             G_reader_settings:saveSetting("home_dir", path)
-            if G_reader_settings:isTrue("lock_home_folder") then
-                self:onRefresh()
+            self:updateTitleBarPath()
+            if not path_refreshed and G_reader_settings:isTrue("lock_home_folder") then
+                self.file_chooser:refreshPath()
             end
         end,
     })
@@ -943,6 +957,7 @@ function FileManager:pasteFileFromClipboard(file)
                 else
                     ReadHistory:updateItemsByPath(orig_file, dest_file)
                     ReadCollection:updateItemsByPath(orig_file, dest_file)
+                    self.folder_shortcuts:updateItemsByPath(orig_file, dest_file) -- will update system folders in settings
                 end
             end
             self.clipboard = nil
@@ -981,13 +996,13 @@ function FileManager:pasteFileFromClipboard(file)
     end
 end
 
-function FileManager:showCopyMoveSelectedFilesDialog(close_callback)
+function FileManager:showCopyMoveSelectedFilesDialog(close_callback, folder)
     local text, ok_text
     if self.cutfile then
-        text = _("Move selected files to the current folder?")
+        text = folder and _("Move selected files?") or _("Move selected files to the current folder?")
         ok_text = _("Move")
     else
-        text = _("Copy selected files to the current folder?")
+        text = folder and _("Copy selected files?") or _("Copy selected files to the current folder?")
         ok_text = _("Copy")
     end
     local confirmbox, check_button_overwrite
@@ -996,7 +1011,7 @@ function FileManager:showCopyMoveSelectedFilesDialog(close_callback)
         ok_text = ok_text,
         ok_callback = function()
             close_callback()
-            self:pasteSelectedFiles(check_button_overwrite.checked)
+            self:pasteSelectedFiles(check_button_overwrite.checked, folder)
         end,
     }
     check_button_overwrite = CheckButton:new{
@@ -1008,8 +1023,8 @@ function FileManager:showCopyMoveSelectedFilesDialog(close_callback)
     UIManager:show(confirmbox)
 end
 
-function FileManager:pasteSelectedFiles(overwrite)
-    local dest_path = ffiUtil.realpath(self.file_chooser.path)
+function FileManager:pasteSelectedFiles(overwrite, folder)
+    local dest_path = ffiUtil.realpath(folder or self.file_chooser.path)
     local ok_files = {}
     for orig_file in pairs(self.selected_files) do
         local orig_name = ffiUtil.basename(orig_file)
@@ -1113,11 +1128,10 @@ function FileManager:showDeleteFileDialog(filepath, post_delete_callback, pre_de
         return
     end
     local is_file = isFile(file)
-    local text = (is_file and _("Delete file permanently?") or _("Delete folder permanently?")) .. "\n\n" .. BD.filepath(file)
-    if is_file and BookList.hasBookBeenOpened(file) then
-        text = text .. "\n\n" .. _("Book settings, highlights and notes will be deleted.")
-    end
-    UIManager:show(ConfirmBox:new{
+    local text = (is_file and _("Delete file permanently?") or _("Delete folder permanently?"))
+        .. "\n\n" .. BD.filepath(file) .. "\n"
+    local confirmbox
+    confirmbox = ConfirmBox:new{
         text = text,
         ok_text = _("Delete"),
         ok_callback = function()
@@ -1127,6 +1141,27 @@ function FileManager:showDeleteFileDialog(filepath, post_delete_callback, pre_de
             if self:deleteFile(file, is_file) and post_delete_callback then
                 post_delete_callback()
             end
+        end,
+    }
+    if is_file then
+        local doc_settings = BookList.hasBookBeenOpened(file) and BookList.getDocSettings(file)
+        if doc_settings and doc_settings:has("doc_props") and doc_settings:has("partial_md5_checksum") then
+            self.addMetadataArcCheckButton(confirmbox)
+        end
+    end
+    UIManager:show(confirmbox)
+end
+
+function FileManager.addMetadataArcCheckButton(confirmbox)
+    local folder = G_reader_settings:readSetting("document_metadata_arc_folder")
+    local enabled = folder ~= nil and lfs.attributes(folder, "mode") == "directory"
+    confirmbox:addWidget(CheckButton:new{
+        text = _("save book metadata to archive"),
+        enabled = enabled,
+        checked = enabled and G_reader_settings:isTrue("document_metadata_arc_on_deletion"),
+        parent = confirmbox,
+        callback = function()
+            G_reader_settings:flipNilOrFalse("document_metadata_arc_on_deletion")
         end,
     })
 end
@@ -1146,6 +1181,7 @@ function FileManager:deleteFile(file, is_file)
         if ok then
             ReadHistory:folderDeleted(file) -- will delete sdr
             ReadCollection:removeItemsByPath(file)
+            self.folder_shortcuts:updateItemsByPath(nil, file) -- will delete system folders in settings
             return true
         end
     end
@@ -1227,6 +1263,7 @@ function FileManager:renameFile(file, basename, is_file)
             else
                 ReadHistory:updateItemsByPath(file, dest)
                 ReadCollection:updateItemsByPath(file, dest)
+                self.folder_shortcuts:updateItemsByPath(file, dest) -- will update system folders in settings
             end
             self:onRefresh()
         else
@@ -1328,7 +1365,8 @@ function FileManager:onShowFolderMenu()
         }}
     end
 
-    local home_dir = G_reader_settings:readSetting("home_dir") or filemanagerutil.getDefaultDir()
+    local curr_path = self.file_chooser.path
+    local home_dir = filemanagerutil.getHomeFolder()
     local home_dir_shortened = G_reader_settings:nilOrTrue("shorten_home_dir")
     local home_dir_not_locked = G_reader_settings:nilOrFalse("lock_home_folder")
     local home_dir_suffix = "  \u{f015}" -- "home" character
@@ -1346,9 +1384,9 @@ function FileManager:onShowFolderMenu()
         table.insert(buttons, genButton(text, path))
     end
     -- other folders
-    local indent = ""
-    for part in self.file_chooser.path:gmatch("([^/]+)") do
-        text = (#buttons == 0 and path or indent .. "└ ") .. part
+    local indent = 0
+    for part in curr_path:gmatch("([^/]+)") do
+        text = (#buttons == 0 and path or (" "):rep(indent) .. "└ ") .. part
         path = path .. part .. "/"
         is_home = path == home_dir or path == home_dir .. "/"
         if not home_found and is_home then
@@ -1359,7 +1397,33 @@ function FileManager:onShowFolderMenu()
                 text = text .. home_dir_suffix
             end
             table.insert(buttons, genButton(text, path))
-            indent = indent .. " "
+            indent = indent + 1
+        end
+    end
+    -- subfolders
+    if FileChooser.show_flat_view then
+        local subfolders = {}
+        local ok, iter, dir_obj = pcall(lfs.dir, curr_path)
+        if ok then
+            for f in iter, dir_obj do
+                if FileChooser.show_hidden or not util.stringStartsWith(f, ".") then
+                    local attributes = lfs.attributes(curr_path .. "/" .. f)
+                    if attributes and attributes.mode == "directory" and f ~= "." and f ~= ".."
+                            and self.file_chooser:show_dir(f) then
+                        table.insert(subfolders, { text = f })
+                    end
+                end
+            end
+        end
+        if #subfolders > 0 then
+            if #subfolders > 1 then
+                table.sort(subfolders, BookList.getCollateSortFunc())
+            end
+            table.insert(buttons, {}) -- separator
+            local prefix = (" "):rep(indent + 1) .. "└ "
+            for _, f in ipairs(subfolders) do
+                table.insert(buttons, genButton(prefix .. f.text, curr_path .. "/" .. f.text))
+            end
         end
     end
 
@@ -1382,13 +1446,14 @@ function FileManager:showSelectedFilesList()
             bidi_wrap_func = BD.filepath,
         })
     end
+    local sort_func = BookList.getCollateSortFunc()
     local function sorting(a, b)
         local a_path, a_name = util.splitFilePathName(a.text)
         local b_path, b_name = util.splitFilePathName(b.text)
         if a_path == b_path then
-            return ffiUtil.strcoll(a_name, b_name)
+            return sort_func({ text = a_name }, { text = b_name })
         end
-        return ffiUtil.strcoll(a_path, b_path)
+        return sort_func({ text = a_path }, { text = b_path })
     end
     table.sort(selected_files, sorting)
 
@@ -1417,7 +1482,7 @@ function FileManager:showOpenWithDialog(file)
         return {{
             -- @translators %1 is the provider name, such as Cool Reader Engine or MuPDF.
             text = is_unsupported and T(_("%1 ~Unsupported"), provider.provider_name) or provider.provider_name,
-            checked = provider.provider == file_provider_key,
+            checked = not is_unsupported and provider.provider == file_provider_key,
             provider = provider,
         }}
     end
@@ -1428,8 +1493,8 @@ function FileManager:showOpenWithDialog(file)
             table.insert(radio_buttons, genRadioButton(provider.provider))
         end
     else
-        local provider = DocumentRegistry:getFallbackProvider()
-        table.insert(radio_buttons, genRadioButton(provider, true))
+        table.insert(radio_buttons, genRadioButton(DocumentRegistry.known_providers["mupdf"], true))
+        table.insert(radio_buttons, genRadioButton(DocumentRegistry.known_providers["crengine"], true))
     end
     for _, provider in ipairs(DocumentRegistry:getAuxProviders()) do -- auxiliary providers
         local is_filetype_supported
@@ -1517,7 +1582,7 @@ function FileManager:showOpenWithDialog(file)
                         ok_text = _("Always"),
                         ok_callback = function()
                             DocumentRegistry:setProvider(file, provider, false)
-                            self:openFile(file, provider)
+                            FileManager.openFile(self, file, provider)
                             UIManager:close(dialog)
                         end,
                     })
@@ -1527,12 +1592,12 @@ function FileManager:showOpenWithDialog(file)
                         ok_text = _("Always"),
                         ok_callback = function()
                             DocumentRegistry:setProvider(file, provider, true)
-                            self:openFile(file, provider)
+                            FileManager.openFile(self, file, provider)
                             UIManager:close(dialog)
                         end,
                     })
                 else -- open just once
-                    self:openFile(file, provider)
+                    FileManager.openFile(self, file, provider)
                     UIManager:close(dialog)
                 end
             end,
@@ -1548,9 +1613,13 @@ function FileManager:showOpenWithDialog(file)
     UIManager:show(dialog)
 end
 
-function FileManager:openFile(file, provider, doc_caller_callback, aux_caller_callback)
-    local is_provider_forced = provider ~= nil
-    provider = provider or DocumentRegistry:getProvider(file, true) -- include auxiliary
+function FileManager:openFile(file, provider, doc_caller_callback, aux_caller_callback, after_open_callback)
+    local is_provider_forced
+    if provider then -- called from Open with… dialog
+        is_provider_forced = true
+    else
+        provider, is_provider_forced = DocumentRegistry:getProvider(file, true) -- include auxiliary
+    end
     if provider and provider.order then -- auxiliary
         if aux_caller_callback then
             aux_caller_callback()
@@ -1565,7 +1634,7 @@ function FileManager:openFile(file, provider, doc_caller_callback, aux_caller_ca
             doc_caller_callback()
         end
         local ReaderUI = require("apps/reader/readerui")
-        ReaderUI:showReader(file, provider, nil, is_provider_forced)
+        ReaderUI:showReader(file, provider, nil, is_provider_forced, after_open_callback)
     end
 end
 
@@ -1629,6 +1698,23 @@ end
 function FileManager:onSetMixedSorting(toggle)
     G_reader_settings:saveSetting("collate_mixed", toggle or nil)
     self.file_chooser:refreshPath()
+    return true
+end
+
+function FileManager:onSetFlatView(toggle)
+    FileChooser.show_flat_view = toggle
+    G_reader_settings:saveSetting("show_flat_view", toggle)
+    self.file_chooser:refreshPath()
+    return true
+end
+
+function FileManager:onOpenLastDoc()
+    local last_file = G_reader_settings:readSetting("lastfile")
+    if last_file and lfs.attributes(last_file, "mode") == "file" then
+        self:openFile(last_file)
+    else
+        UIManager:show(InfoMessage:new{ text = _("Cannot open previous document") })
+    end
     return true
 end
 

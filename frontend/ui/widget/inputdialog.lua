@@ -100,6 +100,7 @@ local ButtonTable = require("ui/widget/buttontable")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local CheckButton = require("ui/widget/checkbutton")
 local Device = require("device")
+local Event = require("ui/event")
 local FocusManager = require("ui/widget/focusmanager")
 local Font = require("ui/font")
 local FrameContainer = require("ui/widget/container/framecontainer")
@@ -200,7 +201,8 @@ local InputDialog = FocusManager:extend{
     _buttons_backup = nil,
 }
 
-function InputDialog:init()
+-- `reinit`: the caller has already decided the keyboard's visibility, don't reset it.
+function InputDialog:init(reinit)
     self.layout = {{}}
     self.screen_width = Screen:getWidth()
     self.screen_height = Screen:getHeight()
@@ -223,7 +225,7 @@ function InputDialog:init()
     if self.fullscreen or self.add_nav_bar then
         self.deny_keyboard_hiding = true
     end
-    if (Device:hasKeyboard() or Device:hasScreenKB()) and G_reader_settings:isFalse("virtual_keyboard_enabled") then
+    if not reinit and (Device:hasKeyboard() or Device:hasScreenKB()) and G_reader_settings:nilOrFalse("virtual_keyboard_enabled") then
         self.keyboard_visible = false
         self.skip_first_show_keyboard = true
     end
@@ -317,6 +319,11 @@ function InputDialog:init()
                                     - vspan_after_input_text:getSize().h
                                     - buttons_container:getSize().h
                                     - keyboard_height
+        if self._added_widgets then
+            for _, widget in ipairs(self._added_widgets) do
+                available_height = available_height - widget:getSize().h
+            end
+        end
         if self.fullscreen or self.use_available_height or text_height > available_height then
             -- Don't leave unusable space in the text widget, as the user could think
             -- it's an empty line: move that space in pads after and below (for centering)
@@ -388,11 +395,15 @@ function InputDialog:init()
         charpos = self._charpos,
     }
     table.insert(self.layout[1], self._input_widget)
+    self._password_toggle_widget = self._input_widget:getPasswordToggleWidget()
+    if self._password_toggle_widget then
+        table.insert(self.layout, { self._password_toggle_widget })
+    end
     self:mergeLayoutInVertical(self.button_table)
     -- NOTE: Never send a Focus event, as, on hasDPad device, InputText's onFocus *will* call onShowKeyboard,
     --       and that will wreak havoc on toggleKeyboard...
     --       Plus, the widget at (1, 1) will not have changed, so we don't actually need to change the visual focus anyway?
-    -- If it turns out something actually needed this, make this conditional on a new `reinit` arg passed to `init`, for toggleKeyboard & co.
+    -- If it turns out something actually needed this, make it conditional on `reinit`.
     self:refocusWidget(FocusManager.RENDER_NOW, FocusManager.NOT_FOCUS)
     -- Complementary setup for some of our added buttons
     if self.save_callback then
@@ -425,6 +436,17 @@ function InputDialog:init()
         vspan_after_input_text,
         buttons_container,
     }
+    if self._password_toggle_widget then
+        local toggle_row = CenterContainer:new{
+            dimen = Geom:new{
+                w = self.width,
+                h = self._password_toggle_widget:getSize().h,
+            },
+            self._password_toggle_widget,
+        }
+        -- Keep password toggle between input field and the post-input spacer.
+        table.insert(self.vgroup, 4, toggle_row)
+    end
 
     -- Final widget
     self.dialog_frame = FrameContainer:new{
@@ -494,7 +516,7 @@ function InputDialog:reinit()
 
     -- Same deal as in toggleKeyboard...
     self.keyboard_visible = visible and true or false
-    self:init()
+    self:init(true)
     if self.keyboard_visible then
         self:onShowKeyboard()
     end
@@ -502,8 +524,11 @@ function InputDialog:reinit()
     UIManager:setDirty("all", "flashui")
 end
 
-function InputDialog:addWidget(widget, re_init)
-    table.insert(self.layout, #self.layout, {widget})
+function InputDialog:addWidget(widget, re_init, skip_focus_layout)
+    local is_text_height_adjustable = self.fullscreen or self.use_available_height
+    if not skip_focus_layout then
+        table.insert(self.layout, #self.layout, {widget})
+    end
     if not re_init then -- backup widget for re-init
         widget = CenterContainer:new{
             dimen = Geom:new{
@@ -516,9 +541,15 @@ function InputDialog:addWidget(widget, re_init)
             self._added_widgets = {}
         end
         table.insert(self._added_widgets, widget)
+        if is_text_height_adjustable then
+            self.text_height = nil
+            self:init(true)
+        end
     end
     -- insert widget before the bottom buttons and their previous vspan
-    table.insert(self.vgroup, #self.vgroup-1, widget)
+    if re_init or not is_text_height_adjustable then
+        table.insert(self.vgroup, #self.vgroup-1, widget)
+    end
 end
 
 function InputDialog:getAddedWidgetAvailableWidth()
@@ -630,16 +661,25 @@ function InputDialog:isKeyboardVisible()
 end
 
 function InputDialog:lockKeyboard(toggle)
-    if (Device:hasKeyboard() or Device:hasScreenKB()) and G_reader_settings:isFalse("virtual_keyboard_enabled") then
+    if (Device:hasKeyboard() or Device:hasScreenKB()) and G_reader_settings:nilOrFalse("virtual_keyboard_enabled") then
         -- do not lock the virtual keyboard when user is hiding it, we still *might* want to activate it via shortcuts ("Shift" + "Home") when in need of special characters or symbols
         return
     end
     return self._input_widget:lockKeyboard(toggle)
 end
 
+-- Whether a key that toggles the keyboard has to reach us rather than the text widget: we are
+-- the one laid out around the keyboard, so we are the one that has to be laid out again.
+function InputDialog:shouldDelegateToggleKeyboard()
+    return self.fullscreen and self.add_nav_bar and not self.readonly
+end
+
 -- NOTE: Only called by fullscreen and/or add_nav_bar codepaths
 --       We do not currently have !fullscreen add_nav_bar callers...
 function InputDialog:toggleKeyboard(force_toggle)
+    -- An explicit toggle must not be eaten by the startup skip.
+    self.skip_first_show_keyboard = nil
+
     -- Remember the *current* visibility, as the following close will reset it
     local visible = self:isKeyboardVisible()
 
@@ -670,7 +710,7 @@ function InputDialog:toggleKeyboard(force_toggle)
     else
         self.keyboard_visible = not visible
     end
-    self:init()
+    self:init(true)
 
     -- NOTE: If we ever have non-fullscreen add_nav_bar callers, it might make sense *not* to lock the keyboard there?
     if self.keyboard_visible then
@@ -683,7 +723,10 @@ function InputDialog:toggleKeyboard(force_toggle)
     end
 
     -- Clear the FocusManager highlight, because that gets lost in the mess somehow...
-    self.button_table:getButtonById("keyboard"):onUnfocus()
+    local keyboard_button = self.button_table:getButtonById("keyboard") -- absent where a key toggles
+    if keyboard_button then
+        keyboard_button:onUnfocus()
+    end
 
     -- Make sure we refresh the nav bar, as it will have moved, and it belongs to us, not to VK or our input widget...
     self:refreshButtons()
@@ -697,7 +740,8 @@ function InputDialog:onKeyboardClosed()
         self:onClose()
         self:free()
 
-        self:init()
+        self.keyboard_visible = false -- it is already gone
+        self:init(true)
 
         self:refreshButtons()
     end
@@ -705,13 +749,38 @@ end
 
 InputDialog.onKeyboardHeightChanged = InputDialog.reinit
 
+function InputDialog:onHome()
+    if self._text_modified then
+        self._home_pending = true
+        -- If we are in the middle of the stack, being called by the Home unwind
+        -- mechanism, we need to halt and yield back control to the user.
+        if UIManager:getSuspendRepaints() then
+            UIManager:setSuspendRepaints(false)
+            UIManager:setDirty(self, function()
+                return "ui", self.dialog_frame.dimen
+            end)
+        end
+        self:onCloseDialog()
+    else
+        UIManager:setSuspendRepaints(true)
+        self:onCloseDialog()
+        UIManager:nextTick(function()
+            UIManager:sendEvent(Event:new("Home"))
+        end)
+    end
+    return true
+end
+
 function InputDialog:onCloseDialog()
     local close_button = self.button_table:getButtonById("close")
     if close_button and close_button.enabled then
         close_button.callback()
         return true
     end
-    return false
+    -- Nothing to defer to: a dialog that can lose work should add a Close button
+    -- (see _addSaveCloseButtons), so the rest can just go away, as ButtonDialog does.
+    UIManager:close(self)
+    return true
 end
 
 function InputDialog:onClose()
@@ -860,13 +929,25 @@ function InputDialog:_addSaveCloseButtons()
                 UIManager:show(MultiConfirmBox:new{
                     text = self.close_unsaved_confirm_text or _("You have unsaved changes."),
                     cancel_text = self.close_cancel_button_text or _("Cancel"),
+                    cancel_callback = function()
+                        if self._home_pending then
+                            self._home_pending = nil
+                        end
+                    end,
                     choice1_text = self.close_discard_button_text or _("Discard"),
                     choice1_callback = function()
+                        if self._home_pending then UIManager:setSuspendRepaints(true) end
                         if self.close_callback then self.close_callback(false) end
                         UIManager:close(self)
                         UIManager:show(Notification:new{
                             text = self.close_discarded_notif_text or _("Changes discarded"),
                         })
+                        if self._home_pending then
+                            self._home_pending = nil
+                            UIManager:nextTick(function()
+                                UIManager:sendEvent(Event:new("Home"))
+                            end)
+                        end
                     end,
                     choice2_text = self.close_save_button_text or _("Save"),
                     choice2_callback = function()
@@ -881,11 +962,20 @@ function InputDialog:_addSaveCloseButtons()
                                     })
                                 end
                             else -- nil or true
+                                if self._home_pending then UIManager:setSuspendRepaints(true) end
                                 if self.close_callback then self.close_callback(true) end
                                 UIManager:close(self)
                                 UIManager:show(Notification:new{
                                     text = msg or _("Saved"),
                                 })
+                                if self._home_pending then
+                                    self._home_pending = nil
+                                    -- Allow readerUI to catch up: ApplyStyleSheet is delayed
+                                    -- by 0.2s when used by ReaderStyleTweak:onEditBookTweak()
+                                    UIManager:scheduleIn(0.5, function()
+                                        UIManager:sendEvent(Event:new("Home"))
+                                    end)
+                                end
                             end
                         end)
                     end,
@@ -914,13 +1004,15 @@ function InputDialog:_addScrollButtons(nav_bar)
         row = self.buttons[1]
     end
     if nav_bar then -- Add the Home & End buttons
-        -- Also add Keyboard hide/show button if we can
-        if self.fullscreen and not self.readonly then
+        -- Also add Keyboard hide/show button if we can -- not where a key already does it.
+        local has_keyboard_toggle = Device:hasScreenKB() or Device:hasSymKey()
+        if self.fullscreen and not self.readonly and not has_keyboard_toggle then
             table.insert(row, {
                 text = self.keyboard_visible and "↓⌨" or "↑⌨",
                 id = "keyboard",
                 callback = function()
                     self:toggleKeyboard()
+                    Device:startTextInput()
                 end,
             })
         end
@@ -943,12 +1035,14 @@ function InputDialog:_addScrollButtons(nav_bar)
                                     callback = function()
                                         UIManager:close(input_dialog)
                                         self:toggleKeyboard()
+                                        Device:startTextInput()
                                     end,
                                 },
                                 {
                                     text = _("Find first"),
                                     callback = function()
                                         self:findCallback(input_dialog, true)
+                                        Device:startTextInput()
                                     end,
                                 },
                                 {
@@ -956,6 +1050,7 @@ function InputDialog:_addScrollButtons(nav_bar)
                                     is_enter_default = true,
                                     callback = function()
                                         self:findCallback(input_dialog)
+                                        Device:startTextInput()
                                     end,
                                 },
                             },
@@ -999,6 +1094,7 @@ function InputDialog:_addScrollButtons(nav_bar)
                                     callback = function()
                                         UIManager:close(input_dialog)
                                         self:toggleKeyboard()
+                                        Device:startTextInput()
                                     end,
                                 },
                                 {
@@ -1011,6 +1107,7 @@ function InputDialog:_addScrollButtons(nav_bar)
                                             self:toggleKeyboard()
                                             self._input_widget:moveCursorToCharPos(self._input_widget:getLineCharPos(new_line_num))
                                         end
+                                        Device:startTextInput()
                                     end,
                                 },
                             },

@@ -54,7 +54,8 @@ local MODE = {
     book_author = 18,
     page_turning_inverted = 19, -- includes both page-turn-button and swipe-and-tap inversion
     dynamic_filler = 20,
-    additional_content = 21,
+    dynamic_filler2 = 21,
+    additional_content = 22,
 }
 
 local symbol_prefix = {
@@ -240,55 +241,66 @@ footerTextGeneratorMap = {
         end
     end,
     page_progress = function(footer)
-        if footer.ui.pagemap and footer.ui.pagemap:wantsPageLabels() then
-            -- (Page labels might not be numbers)
-            return ("%s / %s"):format(footer.ui.pagemap:getCurrentPageLabel(true),
-                                      footer.ui.pagemap:getLastPageLabel(true))
-        elseif footer.ui.document:hasHiddenFlows() then
-            -- i.e., if we are hiding non-linear fragments and there's anything to hide,
+        local page_label = footer.ui.pagemap and footer.ui.pagemap:wantsPageLabels()
+            and footer.ui.pagemap:getCurrentPageLabel(true)
+        if footer.ui.document:hasHiddenFlows() then
             local flow = footer.ui.document:getPageFlow(footer.pageno)
             local page = footer.ui.document:getPageNumberInFlow(footer.pageno)
             local pages = footer.ui.document:getTotalPagesInFlow(flow)
             if flow == 0 then
+                if page_label then
+                    local last_page = footer.ui.document:getLastLinearPage()
+                    local last_page_label = footer.ui.pagemap:getPageLastLabel(last_page)
+                    return ("{%s / %s} %d // %d"):format(page_label, last_page_label, page, pages)
+                end
                 return ("%d // %d"):format(page, pages)
             else
+                if page_label then
+                    local first_page = footer.ui.document:getFirstPageInFlow(flow)
+                    local last_page_label = footer.ui.pagemap:getPageLastLabel(first_page + pages - 1)
+                    return ("{%s / %s} [%d / %d]%d"):format(page_label, last_page_label, page, pages, flow)
+                end
                 return ("[%d / %d]%d"):format(page, pages, flow)
             end
         else
+            if page_label then
+                return ("%s / %s"):format(page_label, footer.ui.pagemap:getLastPageLabel(true))
+            end
             return ("%d / %d"):format(footer.pageno, footer.pages)
         end
     end,
     pages_left_book = function(footer)
         local symbol_type = footer.settings.item_prefix
         local prefix = symbol_prefix[symbol_type].pages_left_book
-        if footer.ui.pagemap and footer.ui.pagemap:wantsPageLabels() then
-            -- (Page labels might not be numbers)
-            local label, idx, count = footer.ui.pagemap:getCurrentPageLabel(false) -- luacheck: no unused
-            local remaining = count - idx
-            if footer.settings.pages_left_includes_current_page then
-                remaining = remaining + 1
-            end
-            return ("%s %s / %s"):format(prefix, remaining, footer.ui.pagemap:getLastPageLabel(true))
-        elseif footer.ui.document:hasHiddenFlows() then
-            -- i.e., if we are hiding non-linear fragments and there's anything to hide,
+        local curr = footer.settings.pages_left_includes_current_page and 1 or 0
+        if footer.ui.document:hasHiddenFlows() then
             local flow = footer.ui.document:getPageFlow(footer.pageno)
             local page = footer.ui.document:getPageNumberInFlow(footer.pageno)
             local pages = footer.ui.document:getTotalPagesInFlow(flow)
-            local remaining = pages - page
-            if footer.settings.pages_left_includes_current_page then
-                remaining = remaining + 1
-            end
+            local page_label_idx = footer.ui.pagemap and footer.ui.pagemap:wantsPageLabels()
+                and select(2, footer.ui.pagemap:getCurrentPageLabel())
             if flow == 0 then
-                return ("%s %d // %d"):format(prefix, remaining, pages)
+                if page_label_idx then
+                    local last_page = footer.ui.document:getLastLinearPage()
+                    local _, last_page_label_idx = footer.ui.pagemap:getPageLastLabel(last_page)
+                    return ("%s {%d / %d}"):format(prefix, last_page_label_idx - page_label_idx + curr, last_page_label_idx)
+                end
+                return ("%s %d // %d"):format(prefix, pages - page + curr, pages)
             else
-                return ("%s [%d / %d]%d"):format(prefix, remaining, pages, flow)
+                if page_label_idx then
+                    local first_page = footer.ui.document:getFirstPageInFlow(flow)
+                    local _, last_page_label_idx = footer.ui.pagemap:getPageLastLabel(first_page + pages - 1)
+                    return ("%s {[%d / %d]%d}"):format(prefix, last_page_label_idx - page_label_idx + curr, last_page_label_idx, flow)
+                end
+                return ("%s [%d / %d]%d"):format(prefix, pages - page + curr, pages, flow)
             end
         else
-            local remaining = footer.pages - footer.pageno
-            if footer.settings.pages_left_includes_current_page then
-                remaining = remaining + 1
+            if footer.ui.pagemap and footer.ui.pagemap:wantsPageLabels() then
+                local _, idx, count = footer.ui.pagemap:getCurrentPageLabel()
+                return ("%s {%d / %s}"):format(prefix, count - idx + curr, footer.ui.pagemap:getLastPageLabel(true))
+            else
+                return ("%s %d / %d"):format(prefix, footer.pages - footer.pageno + curr, footer.pages)
             end
-            return ("%s %d / %d"):format(prefix, remaining, footer.pages)
         end
     end,
     pages_left = function(footer)
@@ -408,53 +420,21 @@ footerTextGeneratorMap = {
     custom_text = function(footer)
         -- if custom_text contains only spaces, request to merge it with the text before and after,
         -- in other words, don't add a separator then.
-        local merge = footer.custom_text:gsub(" ", "") == ""
-        return footer.ui.bookinfo:expandString(footer.custom_text):rep(footer.custom_text_repetitions), merge
+        if footer.custom_text:gsub(" ", "") == "" then
+            return footer.custom_text:rep(footer.custom_text_repetitions), true
+        end
+        local text = footer.ui.bookinfo:expandString(footer.custom_text)
+        if text and text:gsub(" ", "") ~= "" then -- display non-blank string only
+            return text:rep(footer.custom_text_repetitions)
+        end
     end,
     dynamic_filler = function(footer)
-        local margin = footer.horizontal_margin
-        if not footer.settings.disable_progress_bar then
-            if footer.settings.progress_bar_position == "alongside" then
-                return
-            end
-            if footer.settings.align == "center" then
-                margin = Screen:scaleBySize(footer.settings.progress_margin_width)
-            end
-        end
-        local max_width = math.floor(footer._saved_screen_width - 2 * margin)
-        -- when the filler is between other items, it replaces the separator
-        local text, is_filler_inside = footer:genAllFooterText(footerTextGeneratorMap.dynamic_filler)
-        local tmp = TextWidget:new{
-            text = text,
-            face = footer.footer_text_face,
-            bold = footer.settings.text_font_bold,
-        }
-        local text_width = tmp:getSize().w
-        tmp:free()
-        if footer.separator_width == nil then
-            tmp = TextWidget:new{
-                text = footer:genSeparator(),
-                face = footer.footer_text_face,
-                bold = footer.settings.text_font_bold,
-            }
-            footer.separator_width = tmp:getSize().w
-            tmp:free()
-        end
-        local separator_width = is_filler_inside and footer.separator_width or 0
-        local filler_space = " "
-        if footer.filler_space_width == nil then
-            tmp = TextWidget:new{
-                text = filler_space,
-                face = footer.footer_text_face,
-                bold = footer.settings.text_font_bold,
-            }
-            footer.filler_space_width = tmp:getSize().w
-            tmp:free()
-        end
-        local filler_nb = math.floor((max_width - text_width + separator_width) / footer.filler_space_width)
-        if filler_nb > 0 then
-            return filler_space:rep(filler_nb), true
-        end
+        local filler_enabled = footer.settings.disable_progress_bar or footer.settings.progress_bar_position ~= "alongside"
+        return nil, true, filler_enabled -- merge
+    end,
+    dynamic_filler2 = function(footer) -- same
+        local filler_enabled = footer.settings.disable_progress_bar or footer.settings.progress_bar_position ~= "alongside"
+        return nil, true, filler_enabled
     end,
     additional_content = function(footer)
         if #footer.additional_footer_content == 0 then
@@ -497,7 +477,6 @@ local ReaderFooter = WidgetContainer:extend{
 ReaderFooter.default_settings = {
     disable_progress_bar = false, -- enable progress bar by default
     chapter_progress_bar = false, -- the whole book
-    disabled = false,
     all_at_once = false,
     reclaim_height = false,
     toc_markers = true,
@@ -524,6 +503,7 @@ ReaderFooter.default_settings = {
     text_font_size = 14, -- unscaled_size_check: ignore
     text_font_bold = false,
     text_font_face = "./fonts/noto/NotoSans-Regular.ttf",
+    text_font_face_index = 0,
     container_height = G_defaults:readSetting("DMINIBAR_CONTAINER_HEIGHT"),
     container_bottom_padding = 1, -- unscaled_size_check: ignore
     progress_margin_width = Device:isAndroid() and Screen:scaleByDPI(16) or 10, -- android: guidelines for rounded corner margins
@@ -551,6 +531,7 @@ ReaderFooter.default_settings = {
 
 function ReaderFooter:init()
     self.settings = G_reader_settings:readSetting("footer", self.default_settings)
+    self.settings.text_font_face_index = self.settings.text_font_face_index or self.default_settings.text_font_face_index
 
     self.additional_footer_content = {} -- array, where additional header content can be inserted.
 
@@ -582,18 +563,14 @@ function ReaderFooter:init()
     for i = 0, #self.mode_index do
         self.mode_list[self.mode_index[i]] = i
     end
-    if self.settings.disabled then
-        -- footer feature is completely disabled, stop initialization now
-        self:disableFooter()
-        return
-    end
     self:set_has_no_mode()
     self.reclaim_height = self.settings.reclaim_height
 
     if not FontChooser.isFontRegistered(self.settings.text_font_face) then
         self.settings.text_font_face = self.default_settings.text_font_face
+        self.settings.text_font_face_index = self.default_settings.text_font_face_index
     end
-    self.footer_text_face = Font:getFace(self.settings.text_font_face, self.settings.text_font_size)
+    self.footer_text_face = Font:getFace(self.settings.text_font_face, self.settings.text_font_size, self.settings.text_font_face_index)
     self.footer_text = TextWidget:new{
         text = "",
         face = self.footer_text_face,
@@ -726,8 +703,10 @@ function ReaderFooter:set_custom_text(touchmenu_instance)
                     end,
                 },
                 {
-                    text = _("Info"),
-                    callback = self.ui.bookinfo.expandString,
+                    text = _("Patterns"),
+                    callback = function()
+                        self.ui.bookinfo.chooseExpandStringPattern(text_dialog, self.ui)
+                    end,
                 },
                 {
                     text = _("Set"),
@@ -801,12 +780,14 @@ function ReaderFooter:updateFooterContainer()
         }
     end
 
-    if self.settings.align == "left" then
+    -- always center footer text with dynamic filler
+    local no_dynamic_filler = not (self.settings.dynamic_filler or self.settings.dynamic_filler2)
+    if no_dynamic_filler and self.settings.align == "left" then
         self.footer_container = LeftContainer:new{
             dimen = Geom:new{ w = 0, h = self.height },
             self.horizontal_group
         }
-    elseif self.settings.align == "right" then
+    elseif no_dynamic_filler and self.settings.align == "right" then
         self.footer_container = RightContainer:new{
             dimen = Geom:new{ w = 0, h = self.height },
             self.horizontal_group
@@ -1001,15 +982,6 @@ function ReaderFooter:getHeight()
     end
 end
 
-function ReaderFooter:disableFooter()
-    self.onReaderReady = function() end
-    self.resetLayout = function() end
-    self.updateFooter = function() end
-    self.onUpdateFooter = function() end
-    self.mode = self.mode_list.off
-    self.view.footer_visible = false
-end
-
 function ReaderFooter:updateFooterTextGenerator()
     local footerTextGenerators = {}
     for i, m in pairs(self.mode_index) do
@@ -1070,7 +1042,8 @@ function ReaderFooter:textOptionTitles(option)
         custom_text = T(_("Custom text (long-press to edit): \'%1\'%2"), self.custom_text,
             self.custom_text_repetitions > 1 and
             string.format(" × %d", self.custom_text_repetitions) or ""),
-        dynamic_filler = _("Dynamic filler"),
+        dynamic_filler = _("Dynamic filler 1"),
+        dynamic_filler2 = _("Dynamic filler 2"),
         additional_content = _("External content"),
     }
     return option_titles[option]
@@ -1364,7 +1337,7 @@ function ReaderFooter:addToMainMenu(menu_items)
                         value_min = 5,
                         value_step = 5,
                         value_hold_step = 20,
-                        value_max = 50,
+                        value_max = 90,
                         unit = "%",
                         title_text = _("Minimum progress bar width"),
                         text = _("Minimum percentage of screen width assigned to progress bar"),
@@ -1378,6 +1351,21 @@ function ReaderFooter:addToMainMenu(menu_items)
                     UIManager:show(items)
                 end,
                 keep_menu_open = true,
+            },
+            {
+                text = _("Lock width at minimum"),
+                help_text = _("Anchors the width of the progress bar at the selected minimum."),
+                enabled_func = function()
+                    return self.settings.progress_bar_position == "alongside" and not self.settings.disable_progress_bar
+                        and self.settings.all_at_once
+                end,
+                checked_func = function()
+                    return self.settings.progress_bar_lock_width
+                end,
+                callback = function()
+                    self.settings.progress_bar_lock_width = not self.settings.progress_bar_lock_width or nil
+                    self:refreshFooter(true, true)
+                end,
                 separator = true,
             },
             {
@@ -1459,6 +1447,7 @@ function ReaderFooter:addToMainMenu(menu_items)
     table.insert(footer_items, getMinibarOption("book_chapter"))
     table.insert(footer_items, getMinibarOption("custom_text"))
     table.insert(footer_items, getMinibarOption("dynamic_filler"))
+    table.insert(footer_items, getMinibarOption("dynamic_filler2"))
     table.insert(footer_items, getMinibarOption("additional_content"))
 
     -- configure footer_items
@@ -1559,9 +1548,7 @@ With this feature enabled, the current page is factored in, resulting in the cou
             },
             {
                 text_func = function()
-                    local text = self.settings.text_font_face == self.default_settings.text_font_face
-                        and _("default") or FontChooser.getFontNameText(self.settings.text_font_face)
-                    text = text .. ", " .. self.settings.text_font_size
+                    local text = self:getFontNameText() .. ", " .. self.settings.text_font_size
                     if self.settings.text_font_bold then
                         text = text .. ", " .. _("bold")
                     end
@@ -1592,20 +1579,22 @@ With this feature enabled, the current page is factored in, resulting in the cou
                     },
                     {
                         text_func = function()
-                            local text = self.settings.text_font_face == self.default_settings.text_font_face
-                                and _("default") or FontChooser.getFontNameText(self.settings.text_font_face)
-                            return T(_("Item font: %1"), text)
+                            return T(_("Item font: %1"), self:getFontNameText())
                         end,
                         keep_menu_open = true,
                         callback = function(touchmenu_instance)
                             UIManager:show(FontChooser:new{
                                 title = _("Item font"),
                                 font_file = self.settings.text_font_face,
+                                font_file_index = self.settings.text_font_face_index,
                                 default_font_file = self.default_settings.text_font_face,
+                                default_font_file_index = self.default_settings.text_font_face_index,
                                 keep_shown_on_apply = true,
-                                callback = function(file)
-                                    if self.settings.text_font_face ~= file then
+                                callback = function(file, file_index)
+                                    if self.settings.text_font_face ~= file
+                                            or self.settings.text_font_face_index ~= file_index then
                                         self.settings.text_font_face = file
+                                        self.settings.text_font_face_index = file_index
                                         self:updateFooterFont()
                                         self:refreshFooter(true, true)
                                         touchmenu_instance:updateItems()
@@ -1614,8 +1603,10 @@ With this feature enabled, the current page is factored in, resulting in the cou
                             })
                         end,
                         hold_callback = function(touchmenu_instance)
-                            if self.settings.text_font_face ~= self.default_settings.text_font_face then
+                            if self.settings.text_font_face ~= self.default_settings.text_font_face
+                                    or self.settings.text_font_face_index ~= self.default_settings.text_font_face_index then
                                 self.settings.text_font_face = self.default_settings.text_font_face
+                                self.settings.text_font_face_index = self.default_settings.text_font_face_index
                                 self:updateFooterFont()
                                 self:refreshFooter(true, true)
                                 touchmenu_instance:updateItems()
@@ -1920,9 +1911,6 @@ function ReaderFooter:genItemSymbolsMenuItems(value)
         radio = true,
         callback = function()
             self.settings.item_prefix = value
-            if self.settings.items_separator == "none" then
-                self.separator_width = nil
-            end
             self:refreshFooter(true)
         end,
     }
@@ -1946,7 +1934,6 @@ function ReaderFooter:genItemSeparatorMenuItems(value)
         radio = true,
         callback = function()
             self.settings.items_separator = value
-            self.separator_width = nil
             self:refreshFooter(true)
         end,
     }
@@ -2003,6 +1990,13 @@ function ReaderFooter:genAlignmentMenuItems(value)
     }
 end
 
+function ReaderFooter:getFontNameText()
+    return self.settings.text_font_face == self.default_settings.text_font_face
+        and self.settings.text_font_face_index == self.default_settings.text_font_face_index
+        and _("default")
+        or FontChooser.getFontNameText(self.settings.text_font_face, self.settings.text_font_face_index)
+end
+
 function ReaderFooter:buildPreset()
     local mode = self.mode
     if mode == self.mode_list.off and not self.settings.disable_progress_bar then
@@ -2019,6 +2013,7 @@ end
 function ReaderFooter:loadPreset(preset)
     local old_text_font_size = self.settings.text_font_size
     local old_text_font_face = self.settings.text_font_face
+    local old_text_font_face_index = self.settings.text_font_face_index
     local old_text_font_bold = self.settings.text_font_bold
     G_reader_settings:saveSetting("footer", util.tableDeepCopy(preset.footer))
     G_reader_settings:saveSetting("reader_footer_mode", preset.reader_footer_mode)
@@ -2036,11 +2031,12 @@ function ReaderFooter:loadPreset(preset)
     end
     self:applyFooterMode(preset.reader_footer_mode)
     self:updateFooterTextGenerator()
-    if old_text_font_size ~= self.settings.text_font_size or old_text_font_face ~= self.settings.text_font_face
+    if old_text_font_size ~= self.settings.text_font_size
+            or old_text_font_face ~= self.settings.text_font_face
+            or old_text_font_face_index ~= self.settings.text_font_face_index
             or old_text_font_bold ~= self.settings.text_font_bold then
         self:updateFooterFont()
     else
-        self.separator_width = nil
         self.filler_space_width = nil
     end
     self:setTocMarkers()
@@ -2060,13 +2056,22 @@ end
 
 function ReaderFooter:addAdditionalFooterContent(content_func)
     table.insert(self.additional_footer_content, content_func)
+    if not self.settings.additional_content then
+        self.settings.additional_content = true
+        self:set_mode_index()
+        self:set_has_no_mode()
+        self:updateFooterTextGenerator()
+    end
 end
 
 function ReaderFooter:removeAdditionalFooterContent(content_func)
     for i, v in ipairs(self.additional_footer_content) do
         if v == content_func then
             table.remove(self.additional_footer_content, i)
-            return true
+            if #self.additional_footer_content == 0 then
+                self.settings.additional_content = nil
+            end
+            return
         end
     end
 end
@@ -2102,44 +2107,111 @@ function ReaderFooter:genSeparator()
         or (self.settings.item_prefix == "compact_items" and " " or "  ")
 end
 
-function ReaderFooter:genAllFooterText(gen_to_skip)
+function ReaderFooter:genAllFooterText()
     local info = {}
     -- We need to BD.wrap() all items and separators, so we're
     -- sure they are laid out in our order (reversed in RTL),
     -- without ordering by the RTL Bidi algorithm.
-    local count = 0 -- total number of visible items
-    local skipped_idx, prev_had_merge
+    local separator = BD.wrap(self:genSeparator())
+    local prev_had_merge = true -- there is no separator before the first generator
+    local filler1_idx, filler2_idx
     for _, gen in ipairs(self.footerTextGenerators) do
-        if gen == gen_to_skip then
-            count = count + 1
-            skipped_idx = count
-            goto continue
+        local text, merge, is_filler = gen(self)
+        -- 'merge' means no separators before and after the generator
+        if merge and not prev_had_merge then
+            table.remove(info) -- separator added by the previous generator
         end
-        -- Skip empty generators, so they don't generate bogus separators
-        local text, merge = gen(self)
-        if text and text ~= "" then
-            count = count + 1
-            if self.settings.item_prefix == "compact_items" and gen ~= footerTextGeneratorMap.dynamic_filler then
+        if text and text ~= "" then -- skip empty generators and fillers
+            if self.settings.item_prefix == "compact_items" then
                 -- remove whitespace from footer items if symbol_type is compact_items
                 -- use a hair-space to avoid issues with RTL display
                 text = text:gsub("%s", "\u{200A}")
             end
-            -- if generator request a merge of this item, add it directly,
-            -- i.e. no separator before and after the text then.
-            if merge then
-                local merge_pos = #info == 0 and 1 or #info
-                info[merge_pos] = (info[merge_pos] or "") .. text
-                prev_had_merge = true
-            elseif prev_had_merge then
-                info[#info] = info[#info] .. text
-                prev_had_merge = false
-            else
-                table.insert(info, BD.wrap(text))
+            table.insert(info, BD.wrap(text))
+            if not merge then
+                table.insert(info, separator)
             end
+            prev_had_merge = merge
+        elseif is_filler then
+            if filler1_idx then
+                filler2_idx = #info + 2
+            else
+                filler1_idx = #info + 1
+            end
+            prev_had_merge = merge -- true
         end
-        ::continue::
     end
-    return table.concat(info, BD.wrap(self:genSeparator())), skipped_idx ~= 1 and skipped_idx ~= count
+    if not prev_had_merge then
+        table.remove(info) -- separator added by the last generator
+    end
+    if filler1_idx and next(info) then
+        self:insertDynamicFillers(info, filler1_idx, filler2_idx)
+    end
+    return table.concat(info)
+end
+
+function ReaderFooter:insertDynamicFillers(info, filler1_idx, filler2_idx)
+    if filler2_idx and filler2_idx == filler1_idx + 1 then -- combine adjacent fillers
+        filler2_idx = nil
+    end
+
+    local filler_space = " "
+    self.filler_space_width = self.filler_space_width or self:getTextWidth(filler_space)
+    local margin = self.settings.disable_progress_bar and self.horizontal_margin
+        or Screen:scaleBySize(self.settings.progress_margin_width)
+    local max_width = math.floor(self._saved_screen_width - 2 * margin)
+    local text_width = self:getTextWidth(table.concat(info))
+
+    if text_width > max_width - 2 * self.filler_space_width then
+         -- long footer text, replace internal fillers with separators
+        local separator = BD.wrap(self:genSeparator())
+        local info_nb = #info + 1
+        if filler1_idx ~= 1 and filler1_idx ~= info_nb then
+            table.insert(info, filler1_idx, separator)
+        end
+        if filler2_idx and filler2_idx ~= info_nb then
+            table.insert(info, filler2_idx, separator)
+        end
+        return
+    end
+
+    if filler2_idx then
+        local left_text_width = self:getTextWidth(table.concat(info, "", 1, filler1_idx - 1))
+        local right_text_width = self:getTextWidth(table.concat(info, "", filler2_idx - 1))
+        local center_text_width = text_width - left_text_width - right_text_width
+        local half_max_width = (max_width - center_text_width) / 2
+        if left_text_width > half_max_width - self.filler_space_width then
+            -- left text doesn't fit, replace the 1st filler with separator
+            if filler1_idx ~= 1 and filler1_idx ~= #info + 1 then
+                local separator = BD.wrap(self:genSeparator())
+                table.insert(info, filler1_idx, separator)
+                text_width = text_width + self:getTextWidth(separator)
+            end
+            local filler_nb = math.floor((max_width - text_width) / self.filler_space_width)
+            table.insert(info, filler2_idx, filler_space:rep(filler_nb))
+        elseif right_text_width > half_max_width - self.filler_space_width then
+            -- right text doesn't fit, replace the 2nd filler with separator
+            if filler2_idx ~= #info + 1 then
+                local separator = BD.wrap(self:genSeparator())
+                table.insert(info, filler2_idx - 1, separator)
+                text_width = text_width + self:getTextWidth(separator)
+            end
+            local filler_nb = math.floor((max_width - text_width) / self.filler_space_width)
+            table.insert(info, filler1_idx, filler_space:rep(filler_nb))
+        else -- two fillers
+            local filler_nb = math.floor((half_max_width - left_text_width) / self.filler_space_width)
+            table.insert(info, filler1_idx, filler_space:rep(filler_nb))
+            filler_nb = math.floor((half_max_width - right_text_width) / self.filler_space_width)
+            table.insert(info, filler2_idx, filler_space:rep(filler_nb))
+        end
+    else -- one filler
+        local filler_nb = math.floor((max_width - text_width) / self.filler_space_width)
+        table.insert(info, filler1_idx, filler_space:rep(filler_nb))
+    end
+end
+
+function ReaderFooter:getTextWidth(text)
+    return TextWidget.getTextWidth(text, self.footer_text_face, self.settings.text_font_bold)
 end
 
 function ReaderFooter:setTocMarkers(reset)
@@ -2168,7 +2240,7 @@ function ReaderFooter:setTocMarkers(reset)
             if self.ui.toc then
                 self.progress_bar.ticks = self.ui.toc:getTocTicksFlattened()
             end
-            if self.view.view_mode == "page" then
+            if self.ui.paging or self.view.view_mode == "page" then
                 self.progress_bar.last = self.pages
             else
                 -- in scroll mode, convert pages to positions
@@ -2204,12 +2276,12 @@ function ReaderFooter:onUpdateFooter(force_repaint, full_repaint)
 end
 
 function ReaderFooter:updateFooterFont()
-    self.separator_width = nil
     self.filler_space_width = nil
     if not FontChooser.isFontRegistered(self.settings.text_font_face) then
         self.settings.text_font_face = self.default_settings.text_font_face
+        self.settings.text_font_face_index = self.default_settings.text_font_face_index
     end
-    self.footer_text_face = Font:getFace(self.settings.text_font_face, self.settings.text_font_size)
+    self.footer_text_face = Font:getFace(self.settings.text_font_face, self.settings.text_font_size, self.settings.text_font_face_index)
     self.footer_text:free()
     self.footer_text = TextWidget:new{
         text = self.footer_text.text,
@@ -2269,11 +2341,17 @@ function ReaderFooter:_updateFooterText(force_repaint, full_repaint)
             self.text_width = 0
             self.footer_text.height = 0
         else
-            -- Alongside a progress bar, it's the bar's width plus whatever's left.
-            local text_max_available_ratio = (100 - self.settings.progress_bar_min_width_pct) * (1/100)
-            self.footer_text:setMaxWidth(math.floor(text_max_available_ratio * self._saved_screen_width - margins_width - self.horizontal_margin))
-            -- Add some spacing between the text and the bar
-            self.text_width = self.footer_text:getSize().w + self.horizontal_margin
+            if self.settings.progress_bar_lock_width then -- Alongside text items, with fixed width setting.
+                local bar_width = (1/100 * self.settings.progress_bar_min_width_pct * self._saved_screen_width)
+                self.footer_text:setMaxWidth(math.floor(self._saved_screen_width - bar_width))
+                self.text_width = self._saved_screen_width - bar_width + self.horizontal_margin
+            else
+                -- Alongside text items (progress bar uses remaining space).
+                local text_max_available_ratio = (100 - self.settings.progress_bar_min_width_pct) * (1/100)
+                self.footer_text:setMaxWidth(math.floor(text_max_available_ratio * self._saved_screen_width - margins_width - self.horizontal_margin))
+                -- Add some spacing between the text and the bar
+                self.text_width = self.footer_text:getSize().w + self.horizontal_margin
+            end
             self.footer_text.height = self.footer_text:getSize().h
         end
         self.progress_bar.width = math.floor(self._saved_screen_width - margins_width - self.text_width)
@@ -2330,7 +2408,6 @@ end
 -- Note: no need for :onDocumentRerendered(), ReaderToc will catch "DocumentRerendered"
 -- and will then emit a "TocReset" after the new ToC is made.
 function ReaderFooter:onTocReset()
-    self.pages = self.ui.document:getPageCount()
     self:setTocMarkers(true)
     self:onUpdateFooter()
 end
@@ -2465,7 +2542,8 @@ function ReaderFooter:onToggleFooterMode()
         for i, m in ipairs(self.mode_index) do
             if self.mode == self.mode_list.off then break end
             if self.mode == i then
-                if self.settings[m] and self.mode ~= self.mode_list.dynamic_filler then
+                if self.settings[m] and self.mode ~= self.mode_list.dynamic_filler
+                                    and self.mode ~= self.mode_list.dynamic_filler2 then
                     break
                 else
                     self.mode = (self.mode + 1) % self.mode_nb
@@ -2600,6 +2678,20 @@ function ReaderFooter:refreshFooter(refresh, signal)
     end
 end
 
+-- Used by event handlers that can trip without direct UI interaction...
+function ReaderFooter:maybeUpdateFooter(modes)
+    if modes then
+        for _, mode in ipairs(modes) do
+            if self.settings[mode] then
+                self:onUpdateFooter(self:shouldBeRepainted())
+                break
+            end
+        end
+        return
+    end
+    self:onUpdateFooter(self:shouldBeRepainted())
+end
+
 function ReaderFooter:onResume()
     -- Reset the initial marker, if any
     if self.progress_bar and self.progress_bar.initial_pos_marker then
@@ -2633,32 +2725,23 @@ end
 ReaderFooter.onSuspend       = ReaderFooter.unscheduleFooterAutoRefresh
 ReaderFooter.onCloseDocument = ReaderFooter.unscheduleFooterAutoRefresh
 
--- Used by event handlers that can trip without direct UI interaction...
-function ReaderFooter:maybeUpdateFooter()
-    -- ...so we need to avoid stomping over unsuspecting widgets (usually, ScreenSaver).
-    self:onUpdateFooter(self:shouldBeRepainted())
+function ReaderFooter:onFrontlightStateChanged()
+    self:maybeUpdateFooter({ "frontlight", "frontlight_warmth", "custom_text" })
 end
 
-ReaderFooter.onFrontlightStateChanged = ReaderFooter.maybeUpdateFooter
-ReaderFooter.onCharging               = ReaderFooter.maybeUpdateFooter
-ReaderFooter.onNotCharging            = ReaderFooter.maybeUpdateFooter
-ReaderFooter.onUsePageLabelsUpdated   = ReaderFooter.maybeUpdateFooter
+function ReaderFooter:onCharging()
+    self:maybeUpdateFooter({ "battery", "custom_text" })
+end
+ReaderFooter.onNotCharging = ReaderFooter.onCharging
+
+function ReaderFooter:onUsePageLabelsUpdated()
+    self:maybeUpdateFooter({ "page_progress", "pages_left_book", "pages_left", "chapter_progress", "custom_text" })
+end
 
 function ReaderFooter:onNetworkConnected()
-    if self.settings.wifi_status then
-        self:maybeUpdateFooter()
-    end
+    self:maybeUpdateFooter({ "wifi_status", "custom_text" })
 end
 ReaderFooter.onNetworkDisconnected = ReaderFooter.onNetworkConnected
-
-function ReaderFooter:onSwapPageTurnButtons()
-    if self.settings.page_turning_inverted then
-        -- We may receive the event *before* DeviceListener, so delay this to make sure it had a chance to actually swap the settings.
-        -- Also delay it further to avoid screwing with TouchMenu highlights...
-        UIManager:scheduleIn(0.5, self.maybeUpdateFooter, self)
-    end
-end
-ReaderFooter.onToggleReadingOrder = ReaderFooter.onSwapPageTurnButtons
 
 function ReaderFooter:onSetDimensions()
     self:updateFooterContainer()
@@ -2674,19 +2757,19 @@ function ReaderFooter:onSetPageHorizMargins(h_margins)
 end
 
 function ReaderFooter:onTimeFormatChanged()
-    self:refreshFooter(true, true)
+    self:maybeUpdateFooter({ "time", "book_time_to_read", "chapter_time_to_read", "custom_text" })
 end
 
 function ReaderFooter:onBookMetadataChanged(prop_updated)
     if prop_updated and (prop_updated.metadata_key_updated == "title" or prop_updated.metadata_key_updated == "authors") then
-        self:maybeUpdateFooter()
+        self:maybeUpdateFooter({ "book_title", "book_author", "custom_text" })
     end
 end
 
 function ReaderFooter:onRefreshAdditionalContent()
     if #self.additional_footer_content > 0 then
         -- Can be sent an any time, so we need to be careful about the repaint/refresh
-        self:maybeUpdateFooter()
+        self:maybeUpdateFooter({ "additional_content" })
     end
 end
 

@@ -19,6 +19,7 @@ local function copyPageState(page_state)
         zoom = page_state.zoom,
         rotation = page_state.rotation,
         gamma = page_state.gamma,
+        saturation = page_state.saturation,
         offset = page_state.offset:copy(),
         visible_area = page_state.visible_area:copy(),
         page_area = page_state.page_area:copy(),
@@ -51,21 +52,29 @@ end
 function ReaderPaging:onGesture() end
 
 function ReaderPaging:registerKeyEvents()
-    local nextKey = BD.mirroredUILayout() and "Left" or "Right"
-    local prevKey = BD.mirroredUILayout() and "Right" or "Left"
+    local prev_key, next_key = "Left", "Right"
+    if BD.mirroredUILayout() then
+        next_key, prev_key = prev_key, next_key
+    end
     if Device:hasDPad() and Device:useDPadAsActionKeys() then
         if G_reader_settings:isTrue("left_right_keys_turn_pages") then
-            self.key_events.GotoNextPage = { { { "RPgFwd", "LPgFwd", nextKey, " " } }, event = "GotoViewRel", args = 1, }
-            self.key_events.GotoPrevPage = { { { "RPgBack", "LPgBack", prevKey } }, event = "GotoViewRel", args = -1, }
-        elseif G_reader_settings:nilOrFalse("left_right_keys_turn_pages") then
-            self.key_events.GotoNextChapter = { { nextKey }, event = "GotoNextChapter", args = 1, }
-            self.key_events.GotoPrevChapter = { { prevKey }, event = "GotoPrevChapter", args = -1, }
+            self.key_events.GotoNextPage = { { { "RPgFwd", "LPgFwd", next_key, " " } }, event = "GotoViewRel", args = 1, }
+            self.key_events.GotoPrevPage = { { { "RPgBack", "LPgBack", prev_key } }, event = "GotoViewRel", args = -1, }
+            -- clear chapter bindings in case we were called from onRegisterDPadEvents
+            self.key_events.GotoNextChapter = nil
+            self.key_events.GotoPrevChapter = nil
+        else
+            self.key_events.GotoNextChapter = { { next_key }, event = "GotoNextChapter", args = 1, }
+            self.key_events.GotoPrevChapter = { { prev_key }, event = "GotoPrevChapter", args = -1, }
             self.key_events.GotoNextPage = { { { "RPgFwd", "LPgFwd", " " } }, event = "GotoViewRel", args = 1, }
             self.key_events.GotoPrevPage = { { { "RPgBack", "LPgBack" } }, event = "GotoViewRel", args = -1, }
         end
+        -- clear up/down bindings in case we were called from onRegisterDPadEvents
+        self.key_events.GotoNextPos = nil
+        self.key_events.GotoPrevPos = nil
     elseif Device:hasKeys() then
-        self.key_events.GotoNextPage = { { { "RPgFwd", "LPgFwd", not Device:hasFewKeys() and nextKey } }, event = "GotoViewRel", args = 1, }
-        self.key_events.GotoPrevPage = { { { "RPgBack", "LPgBack", not Device:hasFewKeys() and prevKey } }, event = "GotoViewRel", args = -1, }
+        self.key_events.GotoNextPage = { { { "RPgFwd", "LPgFwd", not Device:hasFewKeys() and next_key } }, event = "GotoViewRel", args = 1, }
+        self.key_events.GotoPrevPage = { { { "RPgBack", "LPgBack", not Device:hasFewKeys() and prev_key } }, event = "GotoViewRel", args = -1, }
         self.key_events.GotoNextPos = { { "Down" }, event = "GotoPosRel", args = 1, }
         self.key_events.GotoPrevPos = { { "Up" }, event = "GotoPosRel", args = -1, }
     end
@@ -84,6 +93,7 @@ function ReaderPaging:registerKeyEvents()
 end
 
 ReaderPaging.onPhysicalKeyboardConnected = ReaderPaging.registerKeyEvents
+ReaderPaging.onRegisterDPadEvents = ReaderPaging.registerKeyEvents
 
 function ReaderPaging:onReaderReady()
     self:setupTouchZones()
@@ -716,6 +726,13 @@ function ReaderPaging:onUpdateScrollPageGamma(gamma)
     return true
 end
 
+function ReaderPaging:onUpdateScrollPageSaturation(saturation)
+    for _, state in ipairs(self.view.page_states) do
+        state.saturation = saturation
+    end
+    return true
+end
+
 function ReaderPaging:getNextPageState(blank_area, image_offset)
     local page_area = self.view:getPageArea(
         self.view.state.page,
@@ -736,6 +753,7 @@ function ReaderPaging:getNextPageState(blank_area, image_offset)
         zoom = self.view.state.zoom,
         rotation = self.view.state.rotation,
         gamma = self.view.state.gamma,
+        saturation = self.view.state.saturation,
         offset = page_offset,
         visible_area = visible_area,
         page_area = page_area,
@@ -763,6 +781,7 @@ function ReaderPaging:getPrevPageState(blank_area, image_offset)
         zoom = self.view.state.zoom,
         rotation = self.view.state.rotation,
         gamma = self.view.state.gamma,
+        saturation = self.view.state.saturation,
         offset = page_offset,
         visible_area = visible_area,
         page_area = page_area,
@@ -944,13 +963,13 @@ end
 
 function ReaderPaging:onGotoPageRel(diff, no_page_turn)
     logger.dbg("goto relative page:", diff)
-    local new_va = self.visible_area:copy()
+    local new_va = self.view.visible_area:copy()
     local x_pan_off, y_pan_off = 0, 0
     local right_to_left = self.ui.document.configurable.writing_direction and self.ui.document.configurable.writing_direction > 0
     local bottom_to_top = self.ui.zooming.zoom_bottom_to_top
     local h_progress = 1 - self.ui.zooming.zoom_overlap_h * (1/100)
     local v_progress = 1 - self.ui.zooming.zoom_overlap_v * (1/100)
-    local old_va = self.visible_area
+    local old_va = self.view.visible_area:copy()
     local old_page = self.current_page
     local x, y, w, h = "x", "y", "w", "h"
     local x_diff = diff
@@ -974,8 +993,8 @@ function ReaderPaging:onGotoPageRel(diff, no_page_turn)
     end
 
     if self.zoom_mode ~= "free" then
-        x_pan_off = Math.roundAwayFromZero(self.visible_area[w] * h_progress * x_diff)
-        y_pan_off = Math.roundAwayFromZero(self.visible_area[h] * v_progress * y_diff)
+        x_pan_off = Math.roundAwayFromZero(self.view.visible_area[w] * h_progress * x_diff)
+        y_pan_off = Math.roundAwayFromZero(self.view.visible_area[h] * v_progress * y_diff)
     end
 
     -- Auxiliary functions to (as much as possible) keep things clear
@@ -989,16 +1008,16 @@ function ReaderPaging:onGotoPageRel(diff, no_page_turn)
         else
             len, _diff = h, y_diff
         end
-        return old_va[axis] + old_va[len] + _diff > self.page_area[axis] + self.page_area[len]
-            or old_va[axis] + _diff < self.page_area[axis]
+        return old_va[axis] + old_va[len] + _diff > self.view.page_area[axis] + self.view.page_area[len]
+            or old_va[axis] + _diff < self.view.page_area[axis]
     end
     local function goto_end(axis, _diff)
         -- updates view area to the end of line (axis = x) or page (axis = y)
         local len = axis == x and w or h
         _diff = _diff or (axis == x and x_diff or y_diff)
         new_va[axis] = _diff > 0
-                    and old_va[axis] + self.page_area[len] - old_va[len]
-                    or self.page_area[axis]
+                    and old_va[axis] + self.view.page_area[len] - old_va[len]
+                    or self.view.page_area[axis]
     end
     local function goto_next_line()
         new_va[y] = old_va[y] + y_pan_off
@@ -1038,8 +1057,8 @@ function ReaderPaging:onGotoPageRel(diff, no_page_turn)
             -- This occurs when the current page has a y > 0 position (for example, a cropped page) and can fit the whole page height,
             -- while the next page needs scrolling in the height.
             self:_gotoPage(new_page)
-            new_va = self.visible_area:copy()
-            old_va = self.visible_area
+            new_va = self.view.visible_area:copy()
+            old_va = self.view.visible_area:copy()
             goto_end(y, -y_diff)
             goto_end(x, -x_diff)
         else
@@ -1055,12 +1074,12 @@ function ReaderPaging:onGotoPageRel(diff, no_page_turn)
 
     -- Handle cases when the view area gets out of page boundaries
     local would_turn_page
-    if not self.page_area:contains(new_va) then
+    if not self.view.page_area:contains(new_va) then
         if not at_end(x) then
             goto_end(x)
         else
             goto_next_line()
-            if not self.page_area:contains(new_va) then
+            if not self.view.page_area:contains(new_va) then
                 if not at_end(y) then
                     goto_end(y)
                 else
@@ -1086,18 +1105,18 @@ function ReaderPaging:onGotoPageRel(diff, no_page_turn)
         if self.current_page ~= old_page then
             self.view.dim_area:clear()
         else
-            -- We're post PanningUpdate, recompute via self.visible_area instead of new_va for accuracy, it'll have been updated via ViewRecalculate
-            panned_x, panned_y = math.floor(self.visible_area.x - old_va.x), math.floor(self.visible_area.y - old_va.y)
+            -- We're post PanningUpdate, recompute via self.view.visible_area instead of new_va for accuracy, it'll have been updated via ViewRecalculate
+            panned_x, panned_y = math.floor(self.view.visible_area.x - old_va.x), math.floor(self.view.visible_area.y - old_va.y)
 
-            self.view.dim_area.h = self.visible_area.h - math.abs(panned_y)
-            self.view.dim_area.w = self.visible_area.w - math.abs(panned_x)
+            self.view.dim_area.h = self.view.visible_area.h - math.abs(panned_y)
+            self.view.dim_area.w = self.view.visible_area.w - math.abs(panned_x)
             if panned_y < 0 then
-                self.view.dim_area.y = self.visible_area.h - self.view.dim_area.h
+                self.view.dim_area.y = self.view.visible_area.h - self.view.dim_area.h
             else
                 self.view.dim_area.y = 0
             end
             if panned_x < 0 then
-                self.view.dim_area.x = self.visible_area.w - self.view.dim_area.w
+                self.view.dim_area.x = self.view.visible_area.w - self.view.dim_area.w
             else
                 self.view.dim_area.x = 0
             end

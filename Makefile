@@ -1,4 +1,4 @@
-PHONY = all android-ndk android-sdk base clean distclean doc fetchthirdparty re static-check
+PHONY = all android-ndk android-sdk base clean distclean doc fetchthirdparty re static-check update update-%
 SOUND = $(INSTALL_DIR)/%
 
 # koreader-base directory
@@ -6,24 +6,13 @@ KOR_BASE ?= base
 
 include $(KOR_BASE)/Makefile.defs
 
-RELEASE_DATE := $(shell git show -s --format=format:"%cd" --date=short HEAD)
-# We want VERSION to carry the version of the KOReader main repo, not that of koreader-base
-VERSION := $(shell git describe HEAD)
-# Only append date if we're not on a whole version, like v2018.11
-ifneq (,$(findstring -,$(VERSION)))
-	VERSION := $(VERSION)_$(RELEASE_DATE)
+DESCRIBE := $(shell ./tools/describe.sh)
+VERSION := $(word 1,$(DESCRIBE))
+RELEASE_DATE := $(word 2,$(DESCRIBE))
+RELEASE_EPOCH := $(word 3,$(DESCRIBE))
+ifeq (,$(and $(VERSION),$(RELEASE_DATE),$(RELEASE_EPOCH)))
+  $(error failed to determine version)
 endif
-
-LINUX_ARCH?=native
-ifeq ($(LINUX_ARCH), native)
-	LINUX_ARCH_NAME:=$(shell uname -m)
-else ifeq ($(LINUX_ARCH), arm64)
-	LINUX_ARCH_NAME:=aarch64
-else ifeq ($(LINUX_ARCH), arm)
-	LINUX_ARCH_NAME:=armv7l
-endif
-LINUX_ARCH_NAME?=$(LINUX_ARCH)
-
 
 MACHINE=$(TARGET_MACHINE)
 ifdef KODEBUG
@@ -60,7 +49,6 @@ CR3GUI_DATADIR_FILES = $(filter-out $(CR3GUI_DATADIR_EXCLUDES),$(wildcard $(CR3G
 define DATADIR_FILES
 $(CR3GUI_DATADIR_FILES)
 $(OUTPUT_DIR_DATAFILES)
-$(THIRDPARTY_DIR)/kpvcrlib/cr3.css
 endef
 
 # files to link from main directory
@@ -130,7 +118,7 @@ release_excludes = $(strip $(UPDATE_PATH_EXCLUDES:%='-x!$1%') $(UPDATE_GLOBAL_EX
 define mkupdate
 cd $(INSTALL_DIR) &&
 '$(abspath tools/mkrelease.sh)'
---epoch="$$(git log -1 --format='%cs' "$$(git describe --tags | cut -d- -f1)")"
+--epoch=$(RELEASE_EPOCH)
 $(if $(PARALLEL_JOBS),--jobs $(PARALLEL_JOBS))
 --manifest=$(or $2,koreader)/ota/package.index
 $(foreach a,$1,'$(if $(filter --%,$a),$a,$(abspath $a))') $(or $2,koreader)
@@ -139,7 +127,7 @@ endef
 
 all: base mo
 	install -d $(INSTALL_DIR)/koreader
-	rm -f $(INSTALL_DIR)/koreader/git-rev; echo "$(VERSION)" > $(INSTALL_DIR)/koreader/git-rev
+	rm -f $(INSTALL_DIR)/koreader/git-rev; echo "$(VERSION)_$(DIST)" > $(INSTALL_DIR)/koreader/git-rev
 ifdef ANDROID
 	rm -f android-fdroid-version; echo -e "$(ANDROID_NAME)\n$(ANDROID_VERSION)" > koreader-android-fdroid-latest
 endif
@@ -149,6 +137,8 @@ ifneq (,$(EMULATE_READER))
 	@echo "[*] Install front spec only for the emulator"
 	$(SYMLINK) spec $(INSTALL_DIR)/koreader/spec/front
 	$(SYMLINK) test $(INSTALL_DIR)/koreader/spec/front/unit/data
+	@echo "[*] Install launcher for the emulator"
+	cp $(COMMON_DIR)/koreader.sh $(INSTALL_DIR)/koreader/
 endif
 	$(SYMLINK) $(INSTALL_FILES) $(INSTALL_DIR)/koreader/
 ifdef ANDROID
@@ -163,7 +153,7 @@ endif
 	@echo "[*] Install plugins"
 	$(SYMLINK) plugins $(INSTALL_DIR)/koreader/
 	@echo "[*] Install resources"
-	$(SYMLINK) resources/fonts/* $(INSTALL_DIR)/koreader/fonts/
+	$(SYMLINK) resources/fonts $(INSTALL_DIR)/koreader/fonts
 	install -d $(INSTALL_DIR)/koreader/{screenshots,fonts/host,ota}
 	# Note: the data dir is distinct from the one in base/build/…!
 	@echo "[*] Install data files"

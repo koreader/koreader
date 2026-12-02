@@ -1,18 +1,19 @@
-local DataStorage = require("datastorage")
 local Device = require("device")
+
+if not (Device:hasScreenKB() or Device:hasKeyboard() or Device:supportsExternalKeyboard()) then
+    return { disabled = true, }
+end
+
+local DataStorage = require("datastorage")
 local Dispatcher = require("dispatcher")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local Gamepad = require("device/sdl/gamepad")
 local LuaSettings = require("luasettings")
-local UIManager = require("ui/uimanager")
 local ffiUtil = require("ffi/util")
 local logger = require("logger")
 local util = require("util")
 local T = ffiUtil.template
 local _ = require("gettext")
-
-if not (Device:hasScreenKB() or Device:hasKeyboard()) then
-    return { disabled = true, }
-end
 
 local HotKeys = InputContainer:extend{
     name = "hotkeys",
@@ -22,44 +23,98 @@ local HotKeys = InputContainer:extend{
     updated = false,
 }
 local hotkeys_path = ffiUtil.joinPath(DataStorage:getSettingsDir(), "hotkeys.lua")
+local hotkeys_list, base_keys, key_emitter_actions
 
--- Define hotkeys_list
-local hotkeys_list = {}
-local base_keys = {
-    up = "Up", down = "Down", left = "Left", right = "Right",
-    left_page_back = "LPgBack", left_page_forward = "LPgFwd",
-    right_page_back = "RPgBack", right_page_forward = "RPgFwd",
-    back = "Back", home = "Home", press = "Press"
-}
--- modifier *here* refers to either screenkb or shift
-local modifier_one = Device:hasScreenKB() and "ScreenKB + " or "Shift + "
--- screenkb/shift + base_keys
-for key, label in pairs(base_keys) do
-    hotkeys_list["modifier_plus_" .. key] = _(modifier_one .. label)
-    -- modifier_plus_menu (screenkb+menu) is already used globally for screenshots (on k4), don't add it here.
+-- This function determines the appropriate "Home" key,
+-- as a 'Home' button on eink devices and a 'Home' key on a keyboard
+-- are treated differently in the codebase.
+local function getHomeKey()
+    local isSDL = Device:isSDL()
+    if isSDL and os.getenv("DISABLE_TOUCH") == "1" then
+        return "Home"
+    end
+    return isSDL and "KeyHome" or "Home"
 end
-if LuaSettings:open(hotkeys_path).data["press_key_does_hotkeys"] then
-    util.tableMerge(hotkeys_list, { press = _("Press") })
-end
-if Device:hasKeyboard() then
-    local hotkeys_list_haskeyboard = { modifier_plus_menu = _("Shift + Menu") }
-    -- now we can add the "menu" button to base_keys, so we can use it on haskeyboard devices
-    base_keys.menu = "Menu"
-    -- NOTE: we will use 'alt' for kindles and 'ctrl' for other devices with keyboards
-    --       but for simplicity we will use in code 'alt+keys' as the array's key for all.
-    local modifier_two = Device:hasSymKey() and "Alt + " or "Ctrl + "
-    -- Alt/Ctrl + base_keys
+
+local function buildHotkeysList(type_to_search)
+    -- Define hotkeys_list
+    hotkeys_list = {}
+    base_keys = {
+        up = "Up", down = "Down", left = "Left", right = "Right",
+        left_page_back = "LPgBack", left_page_forward = "LPgFwd",
+        right_page_back = "RPgBack", right_page_forward = "RPgFwd",
+        back = "Back", home = getHomeKey(), press = "Press"
+    }
+    key_emitter_actions = {
+        key_up = { key = "Up", title = T(_("Send key: %1"), _("Up")) },
+        key_down = { key = "Down", title = T(_("Send key: %1"), _("Down")) },
+        key_left = { key = "Left", title = T(_("Send key: %1"), _("Left")) },
+        key_right = { key = "Right", title = T(_("Send key: %1"), _("Right")) },
+        key_left_page_back = { key = "LPgBack", title = T(_("Send key: %1"), _("Left page back")) },
+        key_left_page_forward = { key = "LPgFwd", title = T(_("Send key: %1"), _("Left page forward")) },
+        key_right_page_back = { key = "RPgBack", title = T(_("Send key: %1"), _("Right page back")) },
+        key_right_page_forward = { key = "RPgFwd", title = T(_("Send key: %1"), _("Right page forward")) },
+        key_back = { key = "Back", title = T(_("Send key: %1"), _("Back")) },
+        key_home = { key = "Home", title = T(_("Send key: %1"), _("Home")) },
+        key_press = { key = "Press", title = T(_("Send key: %1"), _("Press")) },
+        key_menu = { key = "Menu", title = T(_("Send key: %1"), _("Menu")) },
+        key_context_menu = { key = "ContextMenu", title = T(_("Send key: %1"), _("Context menu")) },
+    }
+
+    -- modifier *here* refers to either screenkb or shift
+    local modifier_one = Device:hasScreenKB() and _("ScreenKB + %1") or _("Shift + %1")
+    -- screenkb/shift + base_keys
     for key, label in pairs(base_keys) do
-        hotkeys_list_haskeyboard["alt_plus_" .. key] = _(modifier_two .. label)
+        hotkeys_list["modifier_plus_" .. key] = T(modifier_one, label)
+        -- modifier_plus_menu (screenkb+menu) is already used globally for screenshots (on k4), don't add it here.
     end
-    -- Alt/Ctrl + alphabet keys
-    for dummy, char in ipairs(Device.input.group.Alphabet) do
-        hotkeys_list_haskeyboard["alt_plus_" .. char:lower()] = _(modifier_two .. char)
+    util.tableMerge(hotkeys_list, { press = _("Press") })
+
+    if Device:supportsGamepad() then
+        for i = 0, 15 do
+            local id = Gamepad.button_ids[i] or tostring(i)
+            local name = Gamepad.button_names[i] or T(_("Button %1"), i)
+            hotkeys_list["gamepad_button_" .. id] = T(_("Gamepad %1"), name)
+        end
+        for i = 0, 5 do
+            local id = Gamepad.axis_ids[i] or tostring(i)
+            local name = Gamepad.axis_names[i] or T(_("Axis %1"), i)
+            hotkeys_list["gamepad_axis_" .. id .. "_minus"] = T(_("Gamepad %1 –"), name)
+            hotkeys_list["gamepad_axis_" .. id .. "_plus"] = T(_("Gamepad %1 +"), name)
+        end
     end
-    util.tableMerge(hotkeys_list, hotkeys_list_haskeyboard)
+    if Device:hasKeyboard() then
+        local hotkeys_list_haskeyboard = { modifier_plus_menu = _("Shift + Menu") }
+        -- now we can add the "menu" button to base_keys, so we can use it on haskeyboard devices
+        base_keys.menu = "Menu"
+        -- NOTE: we will use 'alt' for NT kindles and 'ctrl' for other devices with keyboards
+        --       but for simplicity we will use in code 'alt+keys' as the array's key for all.
+        local modifier_two = Device:hasSymKey() and _("Alt + %1") or _("Ctrl + %1")
+        -- Alt/Ctrl + base_keys
+        for key, label in pairs(base_keys) do
+            hotkeys_list_haskeyboard["alt_plus_" .. key] = T(modifier_two, label)
+        end
+
+        if type_to_search == nil then
+            type_to_search = LuaSettings:open(hotkeys_path).data["type_to_search"]
+        end
+        -- Alt/Ctrl + alphabet keys and (no modifier) + alphabet keys
+        for dummy, char in ipairs(Device.input.group.Alphabet) do
+            hotkeys_list_haskeyboard["alt_plus_" .. char:lower()] = T(modifier_two, char)
+            if not type_to_search then
+                hotkeys_list_haskeyboard[char:lower()] = char
+                hotkeys_list_haskeyboard["shift_plus_" .. char:lower()] = T(_("Shift + %1"), char)
+            end
+        end
+        util.tableMerge(hotkeys_list, hotkeys_list_haskeyboard)
+    end
+end
+if Device:hasScreenKB() or Device:hasKeyboard() then
+    buildHotkeysList()
 end
 
 function HotKeys:init()
+    if not (Device:hasScreenKB() or Device:hasKeyboard()) then return end
     local defaults_path = ffiUtil.joinPath(self.path, "defaults.lua")
     self.is_docless = self.ui == nil or self.ui.document == nil
     self.hotkey_mode = self.is_docless and "hotkeys_fm" or "hotkeys_reader"
@@ -67,18 +122,40 @@ function HotKeys:init()
     if not self.settings_data then
         self.settings_data = LuaSettings:open(hotkeys_path)
         if not next(self.settings_data.data) then
-            logger.warn("No hotkeys file or invalid hotkeys file found, copying defaults")
+            logger.warn("No hotkeys file or invalid hotkeys file found, building defaults")
             self.settings_data:purge()
-            ffiUtil.copyFile(defaults_path, hotkeys_path)
+            local defaults_src = LuaSettings:open(defaults_path).data
+            for mode_name, mode_data in pairs(defaults_src) do
+                self.settings_data.data[mode_name] = {}
+                for k, v in pairs(mode_data) do
+                    self.settings_data.data[mode_name][k] = v
+                end
+            end
+            self.settings_data:flush()
             self.settings_data = LuaSettings:open(hotkeys_path)
         end
     end
     self.hotkeys = self.settings_data.data[self.hotkey_mode]
     self.type_to_search = self.settings_data.data["type_to_search"] or false
+    -- This is a visual only flag, it does not affect the actual triggering functionality.
+    self.show_alt_hotkeys = self.settings_data.data["show_alt_hotkeys"] or false
 
     self.ui.menu:registerToMainMenu(self)
     Dispatcher:init()
+    self:registerDispatcherActions()
     self:registerKeyEvents()
+end
+
+function HotKeys:registerDispatcherActions()
+    if not Device:supportsGamepad() then return end --- @todo Are we sure this should be gated? It seems generically useful.
+    for action_name, action in pairs(key_emitter_actions) do
+        Dispatcher:registerAction(action_name, {
+            category = "key",
+            arg = action.key,
+            title = action.title,
+            general = true,
+        })
+    end
 end
 
 --[[
@@ -87,6 +164,9 @@ end
     @return (boolean) Returns true if the hotkey action was successfully executed, otherwise returns nil.
 ]]
 function HotKeys:onHotkeyAction(hotkey)
+    -- Note: we could have started text selection and then trigger a reflow through hotkeys (e.g., increase
+    --       font-size) which will cause pandemonium to ensue (invalid coordinates).
+    if self.ui.keyselection then self.ui.keyselection:stopHighlightIndicator(true) end
     local hotkey_action_list = self.hotkeys[hotkey]
     local context = self.is_docless and "FileManager" or "Reader"
     if hotkey_action_list == nil then
@@ -100,6 +180,20 @@ function HotKeys:onHotkeyAction(hotkey)
         return true
     end
 end
+
+if Device:supportsGamepad() then
+    function HotKeys:onGamepadButtonDown(ev)
+        local button = ev.button
+        local id = Gamepad.button_ids[button] or tostring(button)
+        local hotkey = "gamepad_button_" .. id
+        return self:onHotkeyAction(hotkey)
+    end
+
+    function HotKeys:onGamepadAxisMotion(ev)
+        return self:onHotkeyAction(Gamepad:getAxisHotkeyName(ev.axis, ev.value))
+    end
+end
+
 --[[ The following snippet is an example of the hotkeys.lua file that is generated in the settings directory:
 ["modifier_plus_right_page_forward"] = {
     ["settings"] = {
@@ -117,10 +211,11 @@ end
 ]]
 function HotKeys:registerKeyEvents()
     self.key_events = {}
-    self:overrideConflictingKeyEvents()
+    self:hardcodedEvents()
     local cursor_keys = { "Up", "Down", "Left", "Right" }
     local page_turn_keys = { "LPgBack", "LPgFwd", "RPgBack", "RPgFwd" }
-    local function_keys = { "Back", "Home", "Press", "Menu" }
+    local home_key = getHomeKey()
+    local function_keys = { "Back", home_key, "Press", "Menu" }
     local key_name_mapping = {
         LPgBack = "left_page_back",    RPgBack = "right_page_back",
         LPgFwd  = "left_page_forward", RPgFwd  = "right_page_forward",
@@ -141,12 +236,10 @@ function HotKeys:registerKeyEvents()
     if not self.is_docless then
         addKeyEvents(modifier, page_turn_keys, "HotkeyAction", "modifier_plus_")
         addKeyEvent(modifier, "Press", "HotkeyAction", "modifier_plus_press")
-        if self.settings_data.data["press_key_does_hotkeys"] then
-            self.key_events.Press = { { "Press" }, event = "HotkeyAction", args = "press" }
-        end
+        self.key_events.Press = { { "Press" }, event = "HotkeyAction", args = "press" }
     end
     addKeyEvent(modifier, "Back", "HotkeyAction", "modifier_plus_back")
-    addKeyEvent(modifier, "Home", "HotkeyAction", "modifier_plus_home")
+    addKeyEvent(modifier, home_key, "HotkeyAction", "modifier_plus_home")
     -- remember, screenkb+menu is already used for screenshots (on k4), don't add it here.
 
     if Device:hasKeyboard() then
@@ -170,18 +263,49 @@ function HotKeys:registerKeyEvents()
             addKeyEvents(second_modifier, top_row_keys, "HotkeyAction", "alt_plus_")
         end
         addKeyEvents(second_modifier, remaining_keys, "HotkeyAction", "alt_plus_")
+
+        if not self.type_to_search then
+            for _, key in ipairs(Device.input.group.Alphabet) do
+                self.key_events[key] = { { key }, event = "HotkeyAction", args = key:lower() }
+                addKeyEvent("Shift", key, "HotkeyAction", "shift_plus_" .. key:lower())
+            end
+        end
     end -- if hasKeyboard()
 
     local key_event_count = util.tableSize(self.key_events)
     logger.dbg("Total number of hotkey events registered successfully: ", key_event_count)
 end -- registerKeyEvents()
 
-HotKeys.onPhysicalKeyboardConnected = HotKeys.registerKeyEvents
+function HotKeys:onPhysicalKeyboardConnected()
+    buildHotkeysList()
+    self:init()
+    logger.dbg("HotKeys plugin initialised successfully after external keyboard connection.")
+end
+
+function HotKeys:onPhysicalKeyboardDisconnected()
+    -- there might be multiple external keyboards connected
+    if not (Device:hasScreenKB() or Device:hasKeyboard()) then
+        self:disableHotkeys()
+        logger.dbg("HotKeys plugin shutting down after external keyboard disconnection.")
+    end
+end
+
+function HotKeys:disableHotkeys()
+    self.key_events = {}
+    self.hotkeys = nil
+    self.settings_data = nil
+    self.defaults = nil
+    self.hotkey_mode = nil
+    self.type_to_search = nil
+    self.is_docless = nil
+    hotkeys_list = nil
+    base_keys, key_emitter_actions = nil, nil
+end
 
 function HotKeys:shortcutTitleFunc(hotkey)
     local title = hotkeys_list[hotkey]
     local action_list = self.hotkeys[hotkey]
-    local action_text = action_list and Dispatcher:menuTextFunc(action_list) or _("No action")
+    local action_text = action_list and Dispatcher:menuTextFunc(action_list, true) or _("No action")
     return T(_("%1: (%2)"), title, action_text)
 end
 
@@ -224,13 +348,18 @@ function HotKeys:genMenu(hotkey)
         end,
         separator = true,
     })
+    local NUM_SUB_ITEMS = #sub_items
     Dispatcher:addSubMenu(self, sub_items, self.hotkeys, hotkey)
-    -- Since we are already handling potential conflicts via overrideConflictingKeyEvents(), both "No action" and "Nothing",
-    -- introduced through Dispatcher:addSubMenu(), are effectively the same (from a user point of view); thus, we can do away
-    -- with "Nothing".
-    -- We prioritize "No action" as it will allow the predefined underlaying actions to be executed for hotkeys in the 'reader_only'
-    -- array in the genSubItem() function.
-    table.remove(sub_items, 3) -- removes the 'Nothing' option as it is redundant.
+    -- Both "No action" and "Nothing", introduced through Dispatcher:addSubMenu(), are effectively
+    -- the same (from a user point of view); thus, we can do away with "Nothing".
+    -- We prioritize "No action" as it will allow the predefined underlaying actions to be executed
+    -- for hotkeys in the 'reader_only' array in the genSubItem() function.
+    for i = NUM_SUB_ITEMS + 1, #sub_items do
+        if sub_items[i].id == "nothing" then
+            table.remove(sub_items, i) -- removes the 'Nothing' option as it is redundant.
+            break
+        end
+    end
     sub_items.max_per_page = 9 -- push settings ('Arrange actions', 'Show as quick menu', 'keep quick menu open') to page 2
     return sub_items
 end
@@ -244,11 +373,8 @@ function HotKeys:genSubItem(hotkey, separator, hold_callback)
         modifier_plus_right_page_back = true,
         modifier_plus_right_page_forward = true,
         modifier_plus_press = true,
+        press = true,
     }
-    if self.settings_data.data["press_key_does_hotkeys"] then
-        local do_not_allow_press_key_do_shortcuts_in_fm = { press = true }
-        util.tableMerge(reader_only, do_not_allow_press_key_do_shortcuts_in_fm)
-    end
     local enabled_func
     if reader_only[hotkey] then
        enabled_func = function() return self.hotkey_mode == "hotkeys_reader" end
@@ -277,12 +403,28 @@ local function attachNewTableToExistingTable(original_table, second_table)
     end
 end
 
+-- Returns { prefix .. "a", prefix .. "b", ... } for every key in the device's alphabet group.
+local function genAlphabetHotkeyNames(prefix)
+    local names = {}
+    for _, char in ipairs(Device.input.group.Alphabet) do
+        table.insert(names, prefix .. char:lower())
+    end
+    return names
+end
+
 --[[
     This function configures and adds various hotkey shortcuts to the main menu based on the device's capabilities
     and user settings. It supports different sets of keys for devices with and without keyboards.
+    NOTE: show_alt_hotkeys is a visual-only flag (Alt/Ctrl entries); it does not affect the triggering of the hotkeys.
 --]]
 function HotKeys:addToMainMenu(menu_items)
-    -- 1. Defines sets of cursor keys, page-turn buttons, and function keys.
+    if not self.settings_data then
+        menu_items.hotkeys = nil
+        menu_items.a_type_to_search = nil
+        return
+    end
+    local has_keyboard = Device:hasKeyboard()
+    -- Defines sets of cursor keys, page-turn buttons, and function keys.
     local cursor_keys = {
         "modifier_plus_up",
         "modifier_plus_down",
@@ -296,230 +438,198 @@ function HotKeys:addToMainMenu(menu_items)
         "modifier_plus_right_page_forward",
     }
     local fn_keys = {
+        "press",
         "modifier_plus_back",
         "modifier_plus_home",
         "modifier_plus_press"
         -- modifier_plus_menu (screenkb+menu) is already used globally for screenshots (on k4), don't add it here.
     }
-    -- 2. Adds the "press" key to function keys if the corresponding setting is enabled.
-    if self.settings_data.data["press_key_does_hotkeys"] then
-        table.insert(fn_keys, 1, "press")
-    end
-    -- 3. If the device has a keyboard, additional sets of keys (cursor, page-turn, and function keys) are appended.
-    if Device:hasKeyboard() then
-        local cursor_keys_haskeyboard = {
+    -- Alt/Ctrl counterparts, only listed when show_alt_hotkeys is on.
+    local cursor_keys_alt, pg_turn_alt, fn_keys_alt = {}, {}, {}
+    if has_keyboard then
+        table.insert(fn_keys, "modifier_plus_menu")
+        cursor_keys_alt = {
             "alt_plus_up",
             "alt_plus_down",
             "alt_plus_left",
             "alt_plus_right",
         }
-        attachNewTableToExistingTable(cursor_keys, cursor_keys_haskeyboard)
-        local pg_turn_haskeyboard = {
+        pg_turn_alt = {
             "alt_plus_left_page_back",
             "alt_plus_left_page_forward",
             "alt_plus_right_page_back",
             "alt_plus_right_page_forward",
         }
-        attachNewTableToExistingTable(pg_turn, pg_turn_haskeyboard)
-        local fn_keys_haskeyboard = {
-            "modifier_plus_menu",
+        fn_keys_alt = {
             "alt_plus_back",
             "alt_plus_home",
             "alt_plus_press",
-            "alt_plus_menu"
+            "alt_plus_menu",
         }
-        attachNewTableToExistingTable(fn_keys, fn_keys_haskeyboard)
     end
-    -- 4a. Adds a menu item for enabling/disabling the type-to-search feature
-    if Device:hasKeyboard() and not self.is_docless then
+
+    local function genKeysFunc(shared_keys, alt_keys)
+        return function()
+            local keys = {}
+            attachNewTableToExistingTable(keys, shared_keys)
+            if self.show_alt_hotkeys then
+                attachNewTableToExistingTable(keys, alt_keys)
+            end
+            return self:genSubItemTable(keys)
+        end
+    end
+
+    -- Adds a menu item for enabling/disabling the type-to-search feature
+    if has_keyboard and not self.is_docless then
         menu_items.a_type_to_search = {
             sorting_hint = "physical_buttons_setup",
             text = _("Type to launch full text search"),
             checked_func = function()
                 return self.type_to_search
             end,
-            callback = function()
+            callback = function(touchmenu_instance)
                 self.type_to_search = not self.type_to_search
                 self.settings_data.data["type_to_search"] = self.type_to_search
                 self.updated = true
-                self:onFlushSettings()
-                UIManager:askForRestart()
+                buildHotkeysList(self.type_to_search)
+                self:registerKeyEvents()
+                touchmenu_instance:updateItems()
             end,
         }
     end
-    -- 4b. Adds a menu item for enabling/disabling the use of the press key for shortcuts.
-    if Device:hasScreenKB() or Device:hasSymKey() then
-        menu_items.button_press_does_hotkeys = {
-            sorting_hint = "physical_buttons_setup",
-            text = _("Use the press key for shortcuts"),
-            checked_func = function()
-                return self.settings_data.data["press_key_does_hotkeys"]
-            end,
-            callback = function()
-                self.settings_data.data["press_key_does_hotkeys"] = not self.settings_data.data["press_key_does_hotkeys"]
-                self.updated = true
-                self:onFlushSettings()
-                UIManager:askForRestart()
-            end,
-        }
-    end
-    --5. Adds a menu item for configuring keyboard shortcuts, including cursor keys, page-turn buttons, and function keys.
+    -- Adds a menu item for configuring keyboard shortcuts, including cursor keys, page-turn buttons, and function keys.
     menu_items.hotkeys = {
         sorting_hint = "physical_buttons_setup",
         text = _("Keyboard shortcuts"),
         sub_item_table = {
             {
                 text = _("Cursor keys"),
-                sub_item_table = self:genSubItemTable(cursor_keys),
+                sub_item_table_func = genKeysFunc(cursor_keys, cursor_keys_alt),
             },
             {
                 text = _("Page-turn buttons"),
                 enabled_func = function()
-                    return Device:hasKeyboard() and self.hotkey_mode == "hotkeys_fm" or self.hotkey_mode == "hotkeys_reader"
+                    return has_keyboard and self.hotkey_mode == "hotkeys_fm" or self.hotkey_mode == "hotkeys_reader"
                 end,
-                sub_item_table = self:genSubItemTable(pg_turn),
+                sub_item_table_func = genKeysFunc(pg_turn, pg_turn_alt),
             },
             {
                 text = _("Function keys"),
-                sub_item_table = self:genSubItemTable(fn_keys),
+                sub_item_table_func = genKeysFunc(fn_keys, fn_keys_alt),
             },
         },
     }
-    -- 6. If the device has a keyboard, adds a menu item for configuring hotkeys using alphabet keys.
-    if Device:hasKeyboard() then
+    -- If the device has a keyboard, adds the Alt/Ctrl visibility toggle and the alphabet key menus.
+    if has_keyboard then
+        table.insert(menu_items.hotkeys.sub_item_table, 1, {
+            text_func = function()
+                local second_modifier = Device:hasSymKey() and _("Alt") or _("Ctrl")
+                return T(_("Show %1 based shortcuts"), second_modifier)
+            end,
+            checked_func = function()
+                return self.show_alt_hotkeys
+            end,
+            check_callback_updates_menu = true,
+            callback = function(touchmenu_instance)
+                self.show_alt_hotkeys = not self.show_alt_hotkeys
+                self.settings_data.data["show_alt_hotkeys"] = self.show_alt_hotkeys
+                self.updated = true
+                touchmenu_instance:updateItems()
+            end,
+            separator = true,
+        })
         table.insert(menu_items.hotkeys.sub_item_table, {
             text = _("Alphabet keys"),
-            sub_item_table = self:genSubItemTable({
-                "alt_plus_a", "alt_plus_b", "alt_plus_c", "alt_plus_d", "alt_plus_e", "alt_plus_f", "alt_plus_g", "alt_plus_h", "alt_plus_i",
-                "alt_plus_j", "alt_plus_k", "alt_plus_l", "alt_plus_m", "alt_plus_n", "alt_plus_o", "alt_plus_p", "alt_plus_q", "alt_plus_r",
-                "alt_plus_s", "alt_plus_t", "alt_plus_u", "alt_plus_v", "alt_plus_w", "alt_plus_x", "alt_plus_y", "alt_plus_z",
-            }),
+            -- Nothing to list when type-to-search owns Shift + letter and the Alt/Ctrl entries are hidden.
+            enabled_func = function()
+                return not self.type_to_search or self.show_alt_hotkeys
+            end,
+            sub_item_table_func = function()
+                local keys = {}
+                -- type-to-search claims these keys when on.
+                if not self.type_to_search then
+                    attachNewTableToExistingTable(keys, genAlphabetHotkeyNames("shift_plus_"))
+                end
+                if self.show_alt_hotkeys then
+                    attachNewTableToExistingTable(keys, genAlphabetHotkeyNames("alt_plus_"))
+                end
+                return self:genSubItemTable(keys)
+            end,
+        })
+        table.insert(menu_items.hotkeys.sub_item_table, {
+            text = _("Alphabet keys (single key)"),
+            enabled_func = function()
+                return not self.type_to_search and self.hotkey_mode == "hotkeys_reader"
+            end,
+            sub_item_table_func = function()
+                return self:genSubItemTable(genAlphabetHotkeyNames(""))
+            end,
+            separator = true,
+        })
+    end
+    if Device:supportsGamepad() then
+        local gamepad_keys = {}
+        for i = 0, 15 do
+            local id = Gamepad.button_ids[i] or tostring(i)
+            table.insert(gamepad_keys, "gamepad_button_" .. id)
+        end
+        for i = 0, 5 do
+            local id = Gamepad.axis_ids[i] or tostring(i)
+            table.insert(gamepad_keys, "gamepad_axis_" .. id .. "_minus")
+            table.insert(gamepad_keys, "gamepad_axis_" .. id .. "_plus")
+        end
+        table.insert(menu_items.hotkeys.sub_item_table, {
+            text = _("Gamepad"),
+            sub_item_table = self:genSubItemTable(gamepad_keys),
         })
     end
 end
 
 --[[
     Description:
-    This function resets existing key_event tables in various modules to resolve conflicts and customize key event handling
-    Details:
-    - Resets and overrides key events for the following modules:
-        - ReaderBookmark
-        - ReaderConfig
-        - ReaderLink
-        - ReaderSearch; also adds a type to search feature.
-        - ReaderToc
-        - ReaderThumbnail
-        - ReaderUI
-        - ReaderDictionary
-        - ReaderWikipedia
-        - FileSearcher
-        - FileManagerMenu (if in docless mode)
-    - Logs debug messages indicating which key events have been overridden.
+    This function hardcodes specific key events.
 ]]
-function HotKeys:overrideConflictingKeyEvents()
+function HotKeys:hardcodedEvents()
+    if not Device:hasKeyboard() then return end
     if not self.is_docless then
-        self.ui.bookmark.key_events = {} -- reset it.
-        logger.dbg("Hotkey ReaderBookmark:registerKeyEvents() overridden.")
-
-        if self.ui.font then -- readerfont is not available for pdf/djvu files.
-            self.ui.font.key_events = {} -- reset it.
-            logger.dbg("Hotkey ReaderFont:registerKeyEvents() overridden.")
-        end
-
-        if Device:hasScreenKB() or Device:hasSymKey() then
-            local readerconfig = self.ui.config
-            readerconfig.key_events = {} -- reset it, then add our own
-            if self.settings_data.data["press_key_does_hotkeys"] then
-                readerconfig.key_events.ShowConfigMenu = { { "AA" }, event = "ShowConfigMenu" }
-            else
-                readerconfig.key_events.ShowConfigMenu = { { { "Press", "AA" } }, event = "ShowConfigMenu" }
-            end
-            logger.dbg("Hotkey ReaderConfig:registerKeyEvents() overridden.")
-        end
-
-        local readerlink = self.ui.link
-        readerlink.key_events = {} -- reset it.
-        if Device:hasScreenKB() or Device:hasSymKey() then
-            readerlink.key_events.GotoSelectedPageLink = { { "Press" }, event = "GotoSelectedPageLink" }
-        elseif Device:hasKeyboard() then
-            readerlink.key_events = {
-                SelectNextPageLink = {
-                    { "Tab" },
-                    event = "SelectNextPageLink",
-                },
-                SelectPrevPageLink = {
-                    { "Shift", "Tab" },
-                    event = "SelectPrevPageLink",
-                },
-                GotoSelectedPageLink = {
-                    { "Press" },
-                    event = "GotoSelectedPageLink",
-                },
-            }
-        end
-        logger.dbg("Hotkey ReaderLink:registerKeyEvents() overridden.")
-
-        if Device:hasKeyboard() then
-            local readersearch = self.ui.search
-            readersearch.key_events = {} -- reset it.
-            readersearch.key_events.ShowFulltextSearchInputBlank = {
-                { "Alt", "Shift", "S" }, { "Ctrl", "Shift", "S" },
+        local readersearch = self.ui.search
+        readersearch.key_events.ShowFulltextSearchInputBlank = {
+            { "Alt", "Shift", "S" }, { "Ctrl", "Shift", "S" },
+            event = "ShowFulltextSearchInput",
+            args = ""
+        }
+        -- Reset to avoid conflicts with hardcoded shortcuts as
+        -- self.type_to_search may have changed.
+        readersearch.key_events.Alphabet = nil
+        if self.type_to_search then
+            readersearch.key_events.Alphabet = {
+                { Device.input.group.Alphabet }, { "Shift", Device.input.group.Alphabet },
                 event = "ShowFulltextSearchInput",
                 args = ""
             }
-            if self.type_to_search then
-                self.ui.highlight.key_events.StartHighlightIndicator = nil -- remove 'H' shortcut used for highlight indicator
-                readersearch.key_events.Alphabet = {
-                    { Device.input.group.Alphabet }, { "Shift", Device.input.group.Alphabet },
-                    event = "ShowFulltextSearchInput",
-                    args = ""
-                }
-            end
-            logger.dbg("Hotkey ReaderSearch:registerKeyEvents() overridden.")
         end
-
-        self.ui.toc.key_events = {} -- reset it.
-        logger.dbg("Hotkey ReaderToc:registerKeyEvents() overridden.")
-
-        self.ui.thumbnail.key_events = {} -- reset it.
-        logger.dbg("Hotkey ReaderThumbnail:registerKeyEvents() overridden.")
-
-        local readerui = self.ui
-        readerui.key_events = {} -- reset it, then add our own
-        readerui.key_events.Home = { { "Home" } }
-        readerui.key_events.Back = { { Device.input.group.Back } }
-        if Device:hasDPad() and Device:useDPadAsActionKeys() then
-            readerui.key_events.KeyContentSelection = { { { "Up", "Down" } }, event = "StartHighlightIndicator" }
-        elseif Device:hasKeyboard() then
-            readerui.key_events.Reload = { { "F5" } }
+        -- These are some sneaky emulator events that ensure shortcuts
+        -- won't drift which mod key (Ctrl or Alt) is needed during testing.
+        if Device:isSDL() and os.getenv("DISABLE_TOUCH") == "1" then
+            readersearch.key_events.ShowFulltextSearchInput = {
+                { "Ctrl", "S" }, { "Super", "S" },
+                event = "ShowFulltextSearchInput"
+            }
+            local readerdictionary = self.ui.dictionary
+            readerdictionary.key_events.ShowDictionaryInput = {
+                { "Ctrl", "D" }, { "Super", "D" },
+                event = "ShowDictionaryLookup",
+                args = ""
+            }
         end
-        logger.dbg("Hotkey ReaderUI:registerKeyEvents() overridden.")
     end
-
-    if Device:hasKeyboard() then
-        self.ui.dictionary.key_events = {} -- reset it.
-        logger.dbg("Hotkey ReaderDictionary:registerKeyEvents() overridden.")
-
-        self.ui.wikipedia.key_events = {} -- reset it.
-        logger.dbg("Hotkey ReaderWikipedia:registerKeyEvents() overridden.")
-
-        local filesearcher = self.ui.filesearcher
-        filesearcher.key_events = {} -- reset it.
-        filesearcher.key_events.ShowFileSearchBlank = {
-            { "Alt", "Shift", "F" }, { "Ctrl", "Shift", "F" },
-            event = "ShowFileSearch",
-            args = ""
-        }
-        logger.dbg("Hotkey FileSearcher:registerKeyEvents() overridden.")
-    end
-
-    if self.is_docless then
-        local filemanagermenu = self.ui.menu
-        filemanagermenu.key_events = {} -- reset it.
-        filemanagermenu.key_events.KeyPressShowMenu = { { "Menu" } }
-        logger.dbg("Hotkey FileManagerMenu:registerKeyEvents() overridden.")
-    end
-end -- overrideConflictingKeyEvents()
+    local filesearcher = self.ui.filesearcher
+    filesearcher.key_events.ShowFileSearchBlank = {
+        { "Alt", "Shift", "F" }, { "Ctrl", "Shift", "F" },
+        event = "ShowFileSearch",
+        args = ""
+    }
+end -- hardcodedEvents()
 
 --[[
     This function checks if the `settings_data` exists and if it has been marked as updated.
@@ -532,9 +642,11 @@ function HotKeys:onFlushSettings()
     end
 end
 
-function HotKeys:onDispatcherActionNameChanged(action)
+local function applyActionNameChange(data, action)
+    local changed = false
     for _, section in ipairs({ "hotkeys_fm", "hotkeys_reader" }) do
-        local hotkeys = self.settings_data.data[section]
+        local hotkeys = data[section]
+        if not hotkeys then return end
         for shortcut_name, shortcut in pairs(hotkeys) do
             if shortcut[action.old_name] ~= nil then
                 if shortcut.settings and shortcut.settings.order then
@@ -560,18 +672,21 @@ function HotKeys:onDispatcherActionNameChanged(action)
                     shortcut[action.new_name] = true
                 else
                     if next(shortcut) == nil then
-                        self.settings_data.data[section][shortcut_name] = nil
+                        data[section][shortcut_name] = nil
                     end
                 end
-                self.updated = true
+                changed = true
             end
         end
     end
+    return changed
 end
 
-function HotKeys:onDispatcherActionValueChanged(action)
+local function applyActionValueChange(data, action)
+    local changed = false
     for _, section in ipairs({ "hotkeys_fm", "hotkeys_reader" }) do
-        local hotkeys = self.settings_data.data[section]
+        local hotkeys = data[section]
+        if not hotkeys then return end
         for shortcut_name, shortcut in pairs(hotkeys) do
             if shortcut[action.name] == action.old_value then
                 shortcut[action.name] = action.new_value
@@ -591,13 +706,39 @@ function HotKeys:onDispatcherActionValueChanged(action)
                         end
                     end
                     if next(shortcut) == nil then
-                        self.settings_data.data[section][shortcut_name] = nil
+                        data[section][shortcut_name] = nil
                     end
                 end
-                self.updated = true
+                changed = true
             end
         end
     end
+    return changed
+end
+
+function HotKeys:withHotkeysSettings(apply_fn, action)
+    if self.settings_data then
+        if apply_fn(self.settings_data.data, action) then
+            self.updated = true
+        end
+        return
+    end
+
+    -- No live instance right now (no keyboard connected) — patch the
+    -- on-disk file directly so the change is already applied whenever
+    -- the plugin next initialises.
+    local settings = LuaSettings:open(hotkeys_path)
+    if apply_fn(settings.data, action) then
+        settings:flush()
+    end
+end
+
+function HotKeys:onDispatcherActionNameChanged(action)
+    self:withHotkeysSettings(applyActionNameChange, action)
+end
+
+function HotKeys:onDispatcherActionValueChanged(action)
+    self:withHotkeysSettings(applyActionValueChange, action)
 end
 
 return HotKeys

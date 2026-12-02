@@ -8,7 +8,7 @@ plugins/timesync.koplugin
 tools
 endef
 
-update: all
+update-7z: all
 	mkdir -p $(INSTALL_DIR)/bundle/Contents/{MacOS,Resources}
 	cp -pv $(MACOS_DIR)/koreader.icns $(INSTALL_DIR)/bundle/Contents/Resources/icon.icns
 	cd $(INSTALL_DIR)/koreader && '$(abspath tools/mkrelease.sh)' ../bundle/Contents/koreader/ . $(release_excludes)
@@ -17,4 +17,4 @@ update: all
 	rm -vf $(INSTALL_DIR)/bundle/Contents/MainMenu.xib
 	$(CURDIR)/platform/mac/do_mac_bundle.sh $(INSTALL_DIR)
 
-PHONY += update
+update: update-7z

@@ -22,7 +22,6 @@ local TextWidget = require("ui/widget/textwidget")
 local TitleBar = require("ui/widget/titlebar")
 local UIManager = require("ui/uimanager")
 local UnderlineContainer = require("ui/widget/container/underlinecontainer")
-local Utf8Proc = require("ffi/utf8proc")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
@@ -88,6 +87,7 @@ Widget that displays an item for menu
 local MenuItem = InputContainer:extend{
     font = "smallinfofont",
     infont = "infont",
+    text_bgcolor = nil,
     linesize = Size.line.medium,
     single_line = false,
     multilines_forced = false, -- set to true to always use TextBoxWidget
@@ -200,6 +200,8 @@ function MenuItem:init()
     local mandatory_w = mandatory_widget:getWidth()
 
     local available_width = self.content_width - state_width - text_mandatory_padding - mandatory_w
+    local text_fgcolor = self.dim and Blitbuffer.COLOR_DARK_GRAY or nil
+    local text_bgcolor = self.text_bgcolor
     local item_name
 
     -- Whether we show text on a single or multiple lines, we don't want it shortened
@@ -230,7 +232,7 @@ function MenuItem:init()
                 face = self.post_text_face,
                 max_width = math.floor(available_width / 2), -- keep some space for the other stuff
                 bold = self.bold,
-                fgcolor = self.dim and Blitbuffer.COLOR_DARK_GRAY or nil,
+                fgcolor = text_fgcolor,
             }
             available_width = available_width - post_text_widget:getWidth() - post_text_left_padding - post_text_right_padding
         end
@@ -240,7 +242,7 @@ function MenuItem:init()
             face = self.face,
             bold = self.bold,
             truncate_left = self.truncate_left,
-            fgcolor = self.dim and Blitbuffer.COLOR_DARK_GRAY or nil,
+            fgcolor = text_fgcolor,
         }
         local w = item_name:getWidth()
         if w > available_width then
@@ -307,6 +309,15 @@ function MenuItem:init()
                 post_text_widget.forced_baseline = mdtr_baseline
             end
         end
+        if text_bgcolor then
+            item_name = FrameContainer:new{
+                width = math.max(item_name:getWidth(), available_width), -- if the ellipsis doesn't fit
+                background = text_bgcolor,
+                bordersize = 0,
+                padding = 0,
+                item_name,
+            }
+        end
 
     elseif self.multilines_show_more_text then
         -- Multi-lines, with font size decrease if needed to show more of the text.
@@ -319,13 +330,14 @@ function MenuItem:init()
                 item_name:free()
             end
             logger.dbg("multilines_show_more_text trying font size", font_size)
-            item_name = TextBoxWidget:new {
+            item_name = TextBoxWidget:new{
                 text = text,
                 face = Font:getFace(self.font, font_size),
                 width = available_width,
                 alignment = "left",
                 bold = self.bold,
-                fgcolor = self.dim and Blitbuffer.COLOR_DARK_GRAY or nil,
+                fgcolor = text_fgcolor,
+                bgcolor = text_bgcolor,
             }
             -- return true if we fit
             return item_name:getSize().h <= max_item_height
@@ -372,7 +384,7 @@ function MenuItem:init()
 
     else
         -- Multi-lines, with fixed user provided font size
-        item_name = TextBoxWidget:new {
+        item_name = TextBoxWidget:new{
             text = text,
             face = self.face,
             width = available_width,
@@ -381,7 +393,8 @@ function MenuItem:init()
             height_overflow_show_ellipsis = true,
             alignment = "left",
             bold = self.bold,
-            fgcolor = self.dim and Blitbuffer.COLOR_DARK_GRAY or nil,
+            fgcolor = text_fgcolor,
+            bgcolor = text_bgcolor,
         }
     end
 
@@ -412,6 +425,11 @@ function MenuItem:init()
     self._underline_container = UnderlineContainer:new{
         color = self.line_color,
         linesize = self.linesize,
+        focus_linesize = Size.line.focus_row,
+        -- With text_bgcolor the row has a coloured frame behind its text only, so no
+        -- single colour erases the focus bar over the whole width; without background
+        -- set, such a row falls back to the stock full repaint.
+        background = not self.text_bgcolor and Blitbuffer.COLOR_WHITE or nil,
         vertical_align = "center",
         padding = 0,
         dimen = Geom:new{
@@ -453,12 +471,7 @@ function MenuItem:getDotsText(face)
     if not _dots_cached_info or _dots_cached_info.screen_width ~= screen_w
                     or _dots_cached_info.face ~= face then
         local unit = "."
-        local tmp = TextWidget:new{
-            text = unit,
-            face = face,
-        }
-        local unit_w = tmp:getSize().w
-        tmp:free()
+        local unit_w = TextWidget.getTextWidth(unit, face)
         -- (We assume/expect no kerning will happen between consecutive units)
         local nb_units = math.ceil(screen_w / unit_w)
         local min_width = unit_w * 3 -- have it not shown if smaller than this
@@ -473,19 +486,23 @@ function MenuItem:getDotsText(face)
     return _dots_cached_info.text, _dots_cached_info.min_width
 end
 
+function MenuItem:getFocusIndicatorRegion()
+    return self._underline_container and self._underline_container:getFocusIndicatorRegion()
+end
+
+function MenuItem:repaintFocusIndicator(bb)
+    return self._underline_container and self._underline_container:repaintFocusIndicator(bb)
+end
+
 function MenuItem:onFocus()
     self._underline_container.color = Blitbuffer.COLOR_BLACK
-    -- NOTE: Medium is really, really, really thin; so we'd ideally swap to something thicker...
-    --       Unfortunately, this affects vertical text positioning,
-    --       leading to an unsightly refresh of the item :/.
-    --self._underline_container.linesize = Size.line.thick
+    self._underline_container.focused = true
     return true
 end
 
 function MenuItem:onUnfocus()
     self._underline_container.color = self.line_color
-    -- See above for reasoning.
-    --self._underline_container.linesize = self.linesize
+    self._underline_container.focused = false
     return true
 end
 
@@ -787,6 +804,7 @@ function Menu:init()
                 callback = function()
                     local search_string = self.page_info_text.input_dialog:getInputText()
                     if search_string ~= "" then
+                        self.search_index = nil
                         self:goToMenuItemMatching(search_string, true)
                         self.page_info_text:closeInputDialog()
                     end
@@ -798,6 +816,7 @@ function Menu:init()
                 text = _("Cancel"),
                 id = "close",
                 callback = function()
+                    self.search_index = nil
                     self.page_info_text:closeInputDialog()
                 end,
             },
@@ -806,6 +825,7 @@ function Menu:init()
                 callback = function()
                     local page = tonumber(self.page_info_text.input_dialog:getInputText())
                     if page and page >= 1 and page <= self.page_num then
+                        self.search_index = nil
                         self:onGotoPage(page)
                         self.page_info_text:closeInputDialog()
                     end
@@ -820,6 +840,9 @@ function Menu:init()
         call_hold_input_on_tap = true,
         hold_input = {
             title = _("Enter text, letter or page number"),
+            input_func = function()
+                return self.search_index and self.search_string
+            end,
             hint_func = function()
                 -- @translators First group is the standard range for alphabetic searches, second group is a page number range
                 return T(_("(a - z) or (1 - %1)"), self.page_num)
@@ -943,26 +966,31 @@ function Menu:init()
     }
     self.ges_events.Close = self.on_close_ges
 
-    if Device:hasKeys() then
-        -- set up keyboard events
-        self.key_events.Close = { { Input.group.Back } }
-        self.key_events.LeftButtonTap = { { "Menu" } }
-        if Device:hasFewKeys() then
-            self.key_events.Close = { { "Left" } }
-        end
-        self.key_events.NextPage = { { Input.group.PgFwd } }
-        self.key_events.PrevPage = { { Input.group.PgBack } }
-        if Device:hasKeyboard() then
-            self.key_events.FirstPage = { { "Shift", { "LPgBack", "RPgBack" } } }
-            self.key_events.LastPage = { { "Shift", { "LPgFwd", "RPgFwd" } } }
-            self.key_events.ShowGotoDialog = { { "Shift", "Down" } }
-        elseif Device:hasScreenKB() then
-            self.key_events.FirstPage = { { "ScreenKB", { "LPgBack", "RPgBack" } } }
-            self.key_events.LastPage = { { "ScreenKB", { "LPgFwd", "RPgFwd" } } }
-            self.key_events.ShowGotoDialog = { { "ScreenKB", "Down" } }
-        end
-    end
+    self:registerKeyEvents()
 
+    if self.item_table.current then
+        self.page = self:getPageNumber(self.item_table.current)
+    end
+    if not self.path_items then -- not FileChooser
+        self:updateItems(1, true)
+    end
+end
+
+function Menu:registerKeyEvents()
+    if not Device:hasKeys() then return end
+    self.key_events.Close = { { Input.group.Back } }
+    self.key_events.LeftButtonTap = { { "Menu" } }
+    if Device:hasFewKeys() then
+        self.key_events.Close = { { "Left" } }
+    end
+    self.key_events.NextPage = { { Input.group.PgFwd } }
+    self.key_events.PrevPage = { { Input.group.PgBack } }
+    if Device:hasKeyboard() or Device:hasScreenKB() then
+        local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
+        self.key_events.FirstPage = { { modifier, { "LPgBack", "RPgBack" } } }
+        self.key_events.LastPage = { { modifier, { "LPgFwd", "RPgFwd" } } }
+        self.key_events.ShowGotoDialog = { { modifier, "Down" } }
+    end
     if Device:hasDPad() then
         if Device:hasFewKeys() then
             -- we won't catch presses to "Right", leave that to MenuItem.
@@ -975,13 +1003,18 @@ function Menu:init()
             self.key_events.SelectByShortCut = { { self.item_shortcuts } }
         end
     end
+end
 
-    if self.item_table.current then
-        self.page = self:getPageNumber(self.item_table.current)
-    end
-    if not self.path_items then -- not FileChooser
-        self:updateItems(1, true)
-    end
+function Menu:onPhysicalKeyboardConnected()
+    FocusManager.onPhysicalKeyboardConnected(self)
+    self:registerKeyEvents()
+end
+
+function Menu:onPhysicalKeyboardDisconnected()
+    -- Drop the whole set: what the keys we no longer have were bound to cannot linger.
+    self.key_events = {}
+    FocusManager.onPhysicalKeyboardDisconnected(self)
+    self:registerKeyEvents()
 end
 
 function Menu:updatePageInfo(select_number)
@@ -1081,6 +1114,7 @@ function Menu:updateItems(select_number, no_recalculate_dimen)
             show_parent = self.show_parent,
             state_w = self.state_w,
             text = Menu.getMenuText(item),
+            text_bgcolor = item.text_bgcolor,
             bidi_wrap_func = item.bidi_wrap_func,
             post_text = item.post_text,
             mandatory = item.mandatory,
@@ -1161,6 +1195,7 @@ function Menu:switchItemTable(new_title, new_item_table, itemnumber, itemmatch, 
     local no_recalculate_dimen = true
 
     if new_item_table then
+        self.search_index = nil
         self.item_table = new_item_table
         no_recalculate_dimen = false
     end
@@ -1230,11 +1265,7 @@ function Menu:setupItemHeights()
     }:getSize().h
     local infont_size = self.items_mandatory_font_size or (self.font_size - 4)
     local infont_face = Font:getFace("infont", infont_size)
-    local infont_char_width = TextWidget:new{
-        text = "0",
-        face = infont_face,
-        bold = true,
-    }:getSize().w
+    local infont_char_width = TextWidget.getTextWidth("0", infont_face, true) -- bold
     local available_width = self.inner_dimen.w
     if self.is_enable_shortcut then
         available_width = available_width - line_height - Size.span.horizontal_default
@@ -1248,13 +1279,9 @@ function Menu:setupItemHeights()
         -- exact item height can be calculated by building the TextBoxWidget for item text,
         -- but it is slow, so estimate the number of lines by building the TextWidget
         -- empirical 8% is added to consider unjustified unhyphenated multilines text layout
-        local item_text_width = TextWidget:new{
-            text = item.text,
-            face = face,
-            bold = item.bold,
-        }:getSize().w * 1.08
+        local item_text_w = TextWidget.getTextWidth(item.text, face, item.bold) * 1.08
         local item_available_width = available_width - infont_char_width * (item.mandatory and #tostring(item.mandatory) or 0)
-        local lines_nb = math.min(math.ceil(item_text_width / item_available_width), self.items_max_lines)
+        local lines_nb = math.min(math.ceil(item_text_w / item_available_width), self.items_max_lines)
         item.height = lines_nb * line_height + 2 * Size.span.vertical_default + self.linesize
         item.shortcut_icon_width = line_height -- letter shortcuts of fixed size (1 line)
 
@@ -1307,12 +1334,21 @@ function Menu:onSelectByShortCut(_, keyevent)
 end
 
 function Menu:goToMenuItemMatching(search_string, goto_letter)
-    search_string = Utf8Proc.lowercase(util.fixUtf8(search_string, "?"))
-    for i, item in ipairs(self.item_table) do
+    search_string = util.stringLower(search_string)
+    local start_index = 1
+    if self.search_index and self.search_string == search_string then
+        start_index = self.search_index + 1
+    end
+    for i = start_index, #self.item_table do
+        local item = self.item_table[i]
         if not item.is_go_up then
-            local item_text = Utf8Proc.lowercase(util.fixUtf8(item.text, "?"))
-            local idx = item_text:find(search_string)
+            local item_text = util.stringLower(item.text)
+            local idx = item_text:find(search_string, 1, true)
             if idx and (idx == 1 or not goto_letter) then
+                if not goto_letter then
+                    self.search_string = search_string
+                    self.search_index = i
+                end
                 self.itemnumber = i -- draw focus
                 self:onGotoPage(self:getPageNumber(i))
                 break
@@ -1406,6 +1442,19 @@ function Menu:onShowingReader()
     self.dithered = nil
 end
 Menu.onSetupShowReader = Menu.onShowingReader
+
+-- Although Menu inherits this method from InputContainer and it is pretty
+-- much identical to that one, we need to override it here due to the
+-- complexity of the module (multiple FocusManagers and InputContainers).
+function Menu:onHome()
+    UIManager:setSuspendRepaints(true)
+    self:onClose()
+    local Event = require("ui/event")
+    UIManager:nextTick(function()
+        UIManager:sendEvent(Event:new("Home"))
+    end)
+    return true
+end
 
 function Menu:onCloseWidget()
     --- @fixme
@@ -1552,24 +1601,13 @@ function Menu.getMenuText(item)
     else
         text = item.text
     end
+    if item.text_star_func and item.text_star_func() then
+        text = text .. "   ★"
+    end
     if item.sub_item_table ~= nil or item.sub_item_table_func then
         text = string.format(sub_item_format, text)
     end
     return text
-end
-
-function Menu.itemTableFromTouchMenu(t)
-    local item_t = {}
-    for k, v in ffiUtil.orderedPairs(t) do
-        local item = { text = k }
-        if v.callback then
-            item.callback = v.callback
-        else
-            item.sub_item_table = v
-        end
-        table.insert(item_t, item)
-    end
-    return item_t
 end
 
 return Menu

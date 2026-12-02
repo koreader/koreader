@@ -17,6 +17,9 @@ function DeviceListener:onToggleNightMode()
     -- Make sure CRe will bypass the call cache
     if self.ui and self.ui.document and self.ui.document.provider == "crengine" then
         self.ui.document:resetCallCache()
+        if self.ui.highlight then
+            self.ui.highlight:setSelectionColor()
+        end
     end
     UIManager:setDirty("all", "full")
     UIManager:ToggleNightMode(not night_mode)
@@ -143,7 +146,7 @@ if Device:hasFrontlight() then
         -- do the computations in the native scale, to ensure we always actually *change* something,
         -- in case both the old and new value would round to the same native step,
         -- despite being different in the API scale, which is stupidly fixed at [0, 100]...
-        local warmth = powerd:fromNativeWarmth(powerd:toNativeWarmth(powerd:frontlightWarmth()) + delta)
+        local warmth = powerd:toNativeWarmth(powerd:frontlightWarmth()) + delta
 
         self:onSetFlWarmth(warmth)
         self:onShowWarmth()
@@ -157,7 +160,7 @@ if Device:hasFrontlight() then
         elseif warmth < 0 then
             warmth = 0
         end
-        powerd:setWarmth(warmth)
+        powerd:setWarmth(powerd:fromNativeWarmth(warmth))
         return true
     end
 
@@ -338,6 +341,10 @@ function DeviceListener:onToggleFlashOnPagesWithImages()
     G_reader_settings:flipNilOrTrue("refresh_on_pages_with_images")
 end
 
+function DeviceListener:onSetEndOfBookAction(action)
+    G_reader_settings:saveSetting("end_document_action", action)
+end
+
 function DeviceListener:onSwapPageTurnButtons(side)
     local new_text
     if side == "left" then
@@ -389,6 +396,9 @@ function DeviceListener:onSwapPageTurnButtons(side)
         end
     end
     Notification:notify(new_text)
+    if self.view then
+        self.view.footer:maybeUpdateFooter({ "page_turning_inverted" })
+    end
     return true
 end
 
@@ -461,8 +471,8 @@ function DeviceListener:onRequestPowerOff()
 end
 
 function DeviceListener:onFullRefresh()
-    if self.ui and self.ui.view then
-        self.ui:handleEvent(Event:new("UpdateFooter", self.ui.view.footer_visible))
+    if self.view then
+        self.view.footer:maybeUpdateFooter()
     end
     UIManager:setDirty(nil, "full")
 end
@@ -471,6 +481,25 @@ end
 -- It's also helpful when the IgnoreTouchInput event is emitted by Dispatcher through other means than Gestures.
 function DeviceListener:onResume()
     UIManager:setIgnoreTouchInput(false)
+end
+
+if Device:isEmulator() then
+    local InfoMessage = require("ui/widget/infomessage")
+    --- @todo This method is for debugging purposes only and should be kept in sync with externalkeyboard.koplugin
+    function DeviceListener:onDebugToggleKeyboard()
+        local connected = not Device:hasKeyboard()
+        Device.hasKeyboard = function() return connected end
+        Device.hasKeys = function() return connected end
+        Device.hasDPad = function() return connected end
+        local message = connected and _("Keyboard connected") or _("Keyboard disconnected")
+        UIManager:show(InfoMessage:new{
+            text = message,
+            timeout = 1,
+        })
+        UIManager:scheduleIn(0.5, function()
+            UIManager:broadcastEvent(Event:new(connected and "PhysicalKeyboardConnected" or "PhysicalKeyboardDisconnected"))
+        end)
+    end
 end
 
 return DeviceListener

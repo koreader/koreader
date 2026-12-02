@@ -1,3 +1,4 @@
+local BookList = require("ui/widget/booklist")
 local DataStorage = require("datastorage")
 local DocumentRegistry = require("document/documentregistry")
 local LuaSettings = require("luasettings")
@@ -11,6 +12,7 @@ local collection_file = DataStorage:getSettingsDir() .. "/collection.lua"
 local ReadCollection = {
     coll = nil, -- hash table
     coll_settings = nil, -- hash table
+    coll_default = nil, -- string or nil
     last_read_time = 0,
     default_collection_name = "favorites",
 }
@@ -56,6 +58,9 @@ function ReadCollection:_read()
         end
         self.coll[coll_name] = coll
         self.coll_settings[coll_name] = collection.settings or { order = 1 } -- favorites, first run
+        if self.coll_settings[coll_name].default then
+            self.coll_default = coll_name
+        end
         if self:updateCollectionFromFolder(coll_name) > 0 then
             updated_collections[coll_name] = true
         end
@@ -186,7 +191,7 @@ function ReadCollection:removeItem(file, collection_name, no_write) -- FM: delet
         if self.coll[collection_name][file] then
             self.coll[collection_name][file] = nil
             if not no_write then
-                self:write({ collection_name = true })
+                self:write({ [collection_name] = true })
             end
             return true
         end
@@ -219,13 +224,26 @@ function ReadCollection:removeItems(files) -- FM: delete files
     end
 end
 
-function ReadCollection:removeItemsByPath(path) -- FM: delete folder
+function ReadCollection:removeItemsByPath(old_path) -- FM: delete folder
+    local old_path1 = old_path .. "/"
+    local len1 = #old_path1
     local do_write
     for coll_name, coll in pairs(self.coll) do
         for file_name in pairs(coll) do
-            if util.stringStartsWith(file_name, path) then
+            if file_name:sub(1, len1) == old_path1 then
                 coll[file_name] = nil
                 do_write = true
+            end
+        end
+        -- connected folders
+        local folders = self.coll_settings[coll_name].folders
+        if folders then
+            for folder in pairs(folders) do
+                local folder_subpath = folder:sub(1, len1)
+                if folder_subpath == old_path or folder_subpath == old_path1 then
+                    util.tableRemoveValue(self.coll_settings[coll_name], "folders", folder)
+                    do_write = true
+                end
             end
         end
     end
@@ -241,6 +259,7 @@ function ReadCollection:_updateItem(coll_name, file_name, new_filepath, new_path
     local item = buildEntry(new_filepath, item_old.order, item_old.attr) -- no lfs call
     coll[item.file] = item
     coll[file_name] = nil
+    return item.file
 end
 
 function ReadCollection:updateItem(file, new_filepath) -- FM: rename file, move file
@@ -273,13 +292,38 @@ function ReadCollection:updateItems(files, new_path) -- FM: move files
     end
 end
 
-function ReadCollection:updateItemsByPath(path, new_path) -- FM: rename folder, move folder
-    local len = #path
+function ReadCollection:updateItemsByPath(old_path, new_path) -- FM: rename folder, move folder
+    local old_path1 = old_path .. "/"
+    local len1 = #old_path1
     local do_write
     for coll_name, coll in pairs(self.coll) do
+        local changed_files = {}
         for file_name in pairs(coll) do
-            if file_name:sub(1, len) == path then
-                self:_updateItem(coll_name, file_name, new_path .. file_name:sub(len + 1))
+            if file_name:sub(1, len1) == old_path1 then
+                table.insert(changed_files, { file_name, new_path .. file_name:sub(len1) })
+            end
+        end
+        if next(changed_files) then
+            for _, v in ipairs(changed_files) do
+                self:_updateItem(coll_name, v[1], v[2])
+            end
+            do_write = true
+        end
+        -- connected folders
+        local folders = self.coll_settings[coll_name].folders
+        if folders then
+            local changed_folders = {}
+            for folder in pairs(folders) do
+                local folder_subpath = folder:sub(1, len1)
+                if folder_subpath == old_path or folder_subpath == old_path1 then
+                    table.insert(changed_folders, { folder, new_path .. folder:sub(len1) })
+                end
+            end
+            if next(changed_folders) then
+                for _, v in ipairs(changed_folders) do
+                    folders[v[2]] = folders[v[1]]
+                    folders[v[1]] = nil
+                end
                 do_write = true
             end
         end
@@ -295,7 +339,8 @@ function ReadCollection:updateCollectionFromFolder(collection_name, folders, is_
     if folders then
         local coll = self.coll[collection_name]
         local filetypes
-        local str = util.tableGetValue(self.coll_settings[collection_name], "filter", "add", "filetype")
+        local filter = util.tableGetValue(self.coll_settings[collection_name], "filter", "add")
+        local str = filter and filter.filetype
         if str then -- string of comma separated file types
             filetypes = {}
             for filetype in util.gsplit(str, ",") do
@@ -305,15 +350,20 @@ function ReadCollection:updateCollectionFromFolder(collection_name, folders, is_
         local function add_item_callback(file, f, attr)
             file = ffiUtil.realpath(file)
             local does_match = coll[file] == nil and not util.stringStartsWith(f, "._")
-                and (filetypes or DocumentRegistry:hasProvider(file))
+                and (filetypes or DocumentRegistry:hasProvider(f))
             if does_match then
                 if filetypes then
-                    local _, fileext = require("apps/filemanager/filemanagerutil").splitFileNameType(file)
+                    local _, fileext = require("apps/filemanager/filemanagerutil").splitFileNameType(f)
                     does_match = filetypes[fileext]
                 end
                 if does_match then
-                    self:addItem(file, collection_name, attr)
-                    count = count + 1
+                    if filter and filter.status then
+                        does_match = filter.status[BookList.getBookStatus(file)]
+                    end
+                    if does_match then
+                        self:addItem(file, collection_name, attr)
+                        count = count + 1
+                    end
                 end
             end
         end
@@ -361,11 +411,17 @@ function ReadCollection:renameCollection(coll_name, new_name)
     self.coll[new_name] = self.coll[coll_name]
     self.coll_settings[coll_name] = nil
     self.coll[coll_name] = nil
+    if self.coll_default == coll_name then
+        self.coll_default = new_name
+    end
 end
 
 function ReadCollection:removeCollection(coll_name)
     self.coll_settings[coll_name] = nil
     self.coll[coll_name] = nil
+    if self.coll_default == coll_name then
+        self.coll_default = nil
+    end
 end
 
 function ReadCollection:updateCollectionListOrder(ordered_coll)

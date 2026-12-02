@@ -35,7 +35,12 @@ function ReaderConfig:onGesture() end
 
 function ReaderConfig:registerKeyEvents()
     if Device:hasKeys() then
-        self.key_events.ShowConfigMenu = { { { "Press", "AA" } } }
+        local key = Device:hasScreenKB() and "ScreenKBPress" or "AA"
+        self.key_events.ShowConfigMenu = { { key } }
+        -- Hotkeys adds by default "Press" as another ShowConfigMenu shortcut
+        if Device:hasFewKeys() then
+            self.key_events.ShowConfigMenu = { { "Press" } }
+        end
     end
 end
 
@@ -135,6 +140,7 @@ function ReaderConfig:onShowConfigMenu()
         covers_footer = true,
         close_callback = function() self:onCloseCallback() end,
     }
+    self.ui.keyselection:stopHighlightIndicator(true) -- stop any text selection in progress, if applicable
     self.ui:handleEvent(Event:new("DisableHinting"))
     -- show last used panel when opening config dialog
     self.config_dialog:onShowConfigPanel(self.last_panel_index)

@@ -13,7 +13,7 @@ local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local InfoMessage = require("ui/widget/infomessage")
-local InputContainer = require("ui/widget/container/inputcontainer")
+local FocusManager = require("ui/widget/focusmanager")
 local MovableContainer = require("ui/widget/container/movablecontainer")
 local Notification = require("ui/widget/notification")
 local Size = require("ui/size")
@@ -31,7 +31,7 @@ local Screen = Device.screen
 local T = require("ffi/util").template
 
 -- Simple widget for showing tweak info
-local TweakInfoWidget = InputContainer:extend{
+local TweakInfoWidget = FocusManager:extend{
     tweak = nil,
     is_global_default = nil,
     toggle_global_default_callback = function() end,
@@ -95,6 +95,9 @@ function TweakInfoWidget:init()
     self.css_frame = FrameContainer:new{
         bordersize = Size.border.thin,
         padding = Size.padding.large,
+        focusable = true,
+        focus_border_size = Size.border.thick,
+        focus_inner_border = true,
         TextBoxWidget:new{
             text = self.css_text,
             face = Font:getFace("infont", 16),
@@ -158,6 +161,22 @@ function TweakInfoWidget:init()
         show_parent = self,
     }
 
+    -- Note: for devices with DPad but no clipboard, button_table is a FocusManager
+    --       so the widget should work correctly nonetheless.
+    if Device:hasDPad() and Device:hasClipboard() then
+        self.css_frame.onPress = function()
+            local item = self:getFocusItem()
+            if item == self.css_frame then
+                self:copyTextToClipboard(self.css_text)
+                return true
+            end
+        end
+        self.layout = {}
+        table.insert(self.layout, 1, { self.css_frame })
+        self:mergeLayoutInVertical(button_table)
+        self:refocusWidget()
+    end
+
     self.movable = MovableContainer:new{
         FrameContainer:new{
             background = Blitbuffer.COLOR_WHITE,
@@ -206,11 +225,7 @@ function TweakInfoWidget:onTap(arg, ges)
     if ges.pos:intersectWith(self.css_frame.dimen) and Device:hasClipboard() then
         -- Tap inside CSS text copies it into clipboard (so it
         -- can be pasted into the book-specific tweak editor)
-        -- (Add \n on both sides for easier pasting)
-        Device.input.setClipboardText("\n"..self.css_text.."\n")
-        UIManager:show(Notification:new{
-            text = _("CSS text copied to clipboard"),
-        })
+        self:copyTextToClipboard(self.css_text)
         return true
     elseif ges.pos:notIntersectWith(self.movable.dimen) then
         -- Tap outside closes widget
@@ -218,6 +233,15 @@ function TweakInfoWidget:onTap(arg, ges)
         return true
     end
     return false
+end
+
+function TweakInfoWidget:copyTextToClipboard(text)
+    -- (Add \n on both sides for easier pasting)
+    Device.input.setClipboardText("\n"..text.."\n")
+    UIManager:show(Notification:new{
+        text = _("CSS text copied to clipboard"),
+    })
+    return true
 end
 
 function TweakInfoWidget:onSelect()
@@ -523,13 +547,13 @@ You can enable individual tweaks on this book with a tap, or view more details a
                 checked_func = function() return self:isTweakEnabled(item.id) end,
                 text_func = function()
                     local title = item.title or "### undefined tweak title ###"
-                    if self.global_tweaks[item.id] then
-                        title = title .. "   ★"
-                    end
                     if self.tweaks_in_dispatcher[item.id] then
                         title = title .. "   \u{F144}"
                     end
                     return title
+                end,
+                text_star_func = function()
+                    return self.global_tweaks[item.id]
                 end,
                 hold_callback = function(touchmenu_instance)
                     UIManager:show(TweakInfoWidget:new{
@@ -682,17 +706,10 @@ You can enable individual tweaks on this book with a tap, or view more details a
         enabled_func = function() return self.enabled end,
         checked_func = function() return self.book_style_tweak_enabled end,
         callback = function(touchmenu_instance)
-            if self.book_style_tweak then
-                -- There is a tweak: toggle it on tap, like other tweaks
-                self.book_style_tweak_enabled = not self.book_style_tweak_enabled
-                self:updateCssText(true) -- apply it immediately
-            else
-                -- No tweak defined: launch editor
-                self:editBookTweak(touchmenu_instance)
-            end
+            self:onToggleBookTweak(touchmenu_instance, true)
         end,
         hold_callback = function(touchmenu_instance)
-            self:editBookTweak(touchmenu_instance)
+            self:onEditBookTweak(touchmenu_instance)
         end,
     }
     table.insert(self.tweaks_table, book_tweak_item)
@@ -713,6 +730,12 @@ function ReaderStyleTweak:addToMainMenu(menu_items)
         end,
         sub_item_table = self.tweaks_table,
     }
+end
+
+function ReaderStyleTweak:onDispatcherRegisterActions()
+    for tweak_id, tweak_title in pairs(self.tweaks_in_dispatcher) do
+        dispatcherRegisterStyleTweak(tweak_id, tweak_title)
+    end
 end
 
 function ReaderStyleTweak:onToggleStyleTweak(tweak_id, item, no_notification)
@@ -753,17 +776,40 @@ function ReaderStyleTweak:onToggleStyleTweak(tweak_id, item, no_notification)
     end
     self:updateCssText(true) -- apply it immediately
     if not no_notification then
-        UIManager:show(Notification:new{
-            text = text,
-        })
+        Notification:notify(text)
     end
     return true
 end
 
-function ReaderStyleTweak:onDispatcherRegisterActions()
-    for tweak_id, tweak_title in pairs(self.tweaks_in_dispatcher) do
-        dispatcherRegisterStyleTweak(tweak_id, tweak_title)
+function ReaderStyleTweak:onToggleStyleTweaks(no_notification)
+    self.enabled = not self.enabled
+    self:updateCssText(true) -- apply it immediately
+    if not no_notification then
+        Notification:notify(self.enabled and _("Enabled style tweaks.") or _("Disabled style tweaks."))
     end
+    return true
+end
+
+function ReaderStyleTweak:onToggleBookTweak(touchmenu_instance, no_notification)
+    if self.book_style_tweak then
+        -- There is a tweak: toggle it on tap, like other tweaks
+        self.book_style_tweak_enabled = not self.book_style_tweak_enabled
+        self:updateCssText(true) -- apply it immediately
+        if not no_notification then
+            -- Same format as for individual tweaks
+            local text = _("Book-specific tweak")
+            if self.book_style_tweak_enabled then
+                text = T(C_("Style tweak", "On: %1"), text)
+            else
+                text = T(C_("Style tweak", "Off: %1"), text)
+            end
+            Notification:notify(text)
+        end
+    else
+        -- No tweak defined: launch editor
+        self:onEditBookTweak(touchmenu_instance)
+    end
+    return true
 end
 
 local BOOK_TWEAK_SAMPLE_CSS = [[
@@ -867,7 +913,7 @@ You can then paste it here with long-press in the text box.]]), true},
     }},
 
     { _("Common classic properties"), {
-        { "font-size: 1rem !important;", _("1rem will enforce your main font size.")},
+        { "font-size: 1urem !important;", _("1rem will enforce your main font size.")},
         { "font-weight: normal !important;", _("Remove bold. Use 'bold' to get bold.")},
         { "hyphens: none !important;", _("Disables hyphenation inside the targeted elements.")},
         { "text-indent: 1.2em !important;", _("1.2em is our default text indentation.")},
@@ -912,7 +958,7 @@ If used as-is, they will act on ALL elements!]]), true},
     }},
 }
 
-function ReaderStyleTweak:editBookTweak(touchmenu_instance)
+function ReaderStyleTweak:onEditBookTweak(touchmenu_instance)
     local InputDialog = require("ui/widget/inputdialog")
     local editor -- our InputDialog instance
     local tweak_button_id = "editBookTweakButton"
@@ -1171,12 +1217,16 @@ function ReaderStyleTweak:editBookTweak(touchmenu_instance)
             if should_apply then
                 -- Let menu be closed and previous page be refreshed,
                 -- so one can see how the text is changed by the tweak.
-                touchmenu_instance:closeMenu()
+                if touchmenu_instance then
+                    touchmenu_instance:closeMenu()
+                end
                 UIManager:scheduleIn(0.2, function()
                     self:updateCssText(true) -- have it applied
                 end)
             else
-                touchmenu_instance:updateItems()
+                if touchmenu_instance then
+                    touchmenu_instance:updateItems()
+                end
             end
             editor.save_callback_called = true
             return true, msg
