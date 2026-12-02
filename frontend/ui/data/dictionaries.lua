@@ -404,7 +404,7 @@ local dictionaries = {
         url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_german_english-2.4.2.tar.gz"
     },
     {
-        name = "German-English dictionary (jDictionary, ss for ß, gender in headword)",
+        name = "German-English dictionary (jDictionary)",
         lang_in = "deu",
         lang_out = "eng",
         entries = 96743,
