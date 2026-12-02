@@ -139,15 +139,23 @@ local TextBoxWidget = InputContainer:extend{
 }
 
 function TextBoxWidget:getLanguageSupportCallbacks()
+    local function get_text_in_range(pos0, pos1)
+        if self._xtext then
+            return self._xtext:getText(pos0, pos1)
+        else
+            return table.concat(self.charlist, "", pos0, pos1)
+        end
+    end
     return {
         get_prev_char_pos = function(pos) return pos > 1 and pos - 1 or nil end,
         get_next_char_pos = function(pos) return pos < #self.charlist and pos + 1 or nil end,
-        get_text_in_range = function(p0, p1)
-            if self._xtext then
-                return self._xtext:getText(p0, p1)
-            else
-                return table.concat(self.charlist, "", p0, p1)
-            end
+        get_text_in_range = get_text_in_range,
+        get_selection = function(pos0, pos1)
+            return {
+                text = get_text_in_range(pos0, pos1),
+                pos0 = pos0,
+                pos1 = pos1,
+            }
         end,
     }
 end

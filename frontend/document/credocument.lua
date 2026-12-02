@@ -82,7 +82,16 @@ function CreDocument:getLanguageSupportCallbacks()
         get_prev_char_pos = function(pos) return self:getPrevVisibleChar(pos) end,
         get_next_char_pos = function(pos) return self:getNextVisibleChar(pos) end,
         get_text_in_range = function(pos0, pos1) return self:getTextFromXPointers(pos0, pos1) end,
-        get_selection_sboxes = function(pos0, pos1) return self:getScreenBoxesFromPositions(pos0, pos1, true) end,
+        get_selection = function(pos0, pos1)
+            local text = self:getTextFromXPointers(pos0, pos1)
+            if not text then return end
+            return {
+                text = text,
+                pos0 = pos0,
+                pos1 = pos1,
+                sboxes = self:getScreenBoxesFromPositions(pos0, pos1, true),
+            }
+        end,
     }
 end
 

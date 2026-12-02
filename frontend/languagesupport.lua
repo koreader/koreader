@@ -189,23 +189,14 @@ function LanguageSupport:improveWordSelection(selection, object, language_code)
     logger.dbg("language support: updating selection\nfrom",
         selection.pos0, ":", selection.pos1, "\nto", new_pos0, ":", new_pos1)
 
-    local new_text = callbacks.get_text_in_range(new_pos0, new_pos1)
-    if not new_text then
+    local new_selection = callbacks.get_selection(new_pos0, new_pos1)
+    if not new_selection or not new_selection.text then
         logger.warn("language support: no text found in selection", new_pos0, ":", new_pos1)
         return
     end
 
-    local sboxes
-    if callbacks.get_selection_sboxes then
-        sboxes = callbacks.get_selection_sboxes(new_pos0, new_pos1)
-    end
-
-    return {
-        text = util.cleanupSelectedText(new_text),
-        pos0 = new_pos0,
-        pos1 = new_pos1,
-        sboxes = sboxes,
-    }
+    new_selection.text = util.cleanupSelectedText(new_selection.text)
+    return new_selection
 end
 
 --- Called from ReaderHighlight:startSdcv after the selected has text has been
