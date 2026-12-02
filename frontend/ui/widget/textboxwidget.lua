@@ -151,6 +151,19 @@ function TextBoxWidget:getLanguageSupportCallbacks()
         get_next_char_pos = function(pos) return pos < #self.charlist and pos + 1 or nil end,
         get_text_in_range = get_text_in_range,
         get_selection = function(pos0, pos1)
+            self.highlight_start_idx = pos0
+            self.highlight_end_idx = pos1
+            self.highlight_rects = nil
+            if self.highlight_text_selection then
+                local start_line = self.virtual_line_num
+                local end_line = math.min(start_line + self.lines_per_page - 1, #self.vertical_string_list)
+                if self.use_xtext then
+                    self.highlight_rects = self:getXtextHighlightRects(pos0, pos1, start_line, end_line)
+                else
+                    self.highlight_rects = self:getNonXtextHighlightRects(pos0, pos1, start_line, end_line)
+                end
+                self:redrawHighlight()
+            end
             return {
                 text = get_text_in_range(pos0, pos1),
                 pos0 = pos0,

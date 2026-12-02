@@ -301,11 +301,6 @@ function DictQuickLookup:init()
                             }, textbox, lang)
 
                             if result then
-                                textbox.highlight_start_idx = result.pos0
-                                textbox.highlight_end_idx = result.pos1
-                                textbox:updateHighlight()
-                                textbox:redrawHighlight()
-
                                 text = result.text
                             end
                         end

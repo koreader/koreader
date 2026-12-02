@@ -23,6 +23,24 @@ describe("LanguageSupport selection callbacks", function()
         }
     end)
 
+    it("asks crengine to draw the selection when creating it", function()
+        local CreDocument = require("document/credocument")
+        local screen_boxes = { { x = 10, y = 20, w = 30, h = 40 } }
+        local document = {
+            getTextFromXPointers = function(_, pos0, pos1, draw_selection)
+                assert.equal("start", pos0)
+                assert.equal("end", pos1)
+                assert.is_true(draw_selection)
+                return "辞書"
+            end,
+            getScreenBoxesFromPositions = function() return screen_boxes end,
+        }
+
+        local selection = CreDocument.getLanguageSupportCallbacks(document).get_selection("start", "end")
+
+        assert.same({ text = "辞書", pos0 = "start", pos1 = "end", sboxes = screen_boxes }, selection)
+    end)
+
     it("returns the complete selection supplied by the callback", function()
         local selection = {
             text = "辞書",
