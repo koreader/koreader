@@ -59,4 +59,11 @@ describe("Readerdictionary module", function()
         end
         readerui.languagesupport.extraDictionaryFormCandidates:revert()
     end)
+    it("should not have duplicate dictionary names", function()
+        local names = {}
+        for _, dict in ipairs(require("ui/data/dictionaries")) do
+            assert.is_nil(names[dict.name], "Duplicate dictionary name: " .. dict.name)
+            names[dict.name] = true
+        end
+    end)
 end)
