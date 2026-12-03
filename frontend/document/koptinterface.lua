@@ -21,6 +21,11 @@ local ffi = require("ffi")
 
 require "ffi/posix_h"
 
+-- see KoptInterface:getPanelDetectionContext()
+local PANEL_DETECTION_PIXELS = 1000000
+-- see KoptInterface:getPanelProfile(): the pages measured, as shares of the document
+local PANEL_PROFILE_PAGES = { 0.25, 0.33, 0.47, 0.62, 0.79 }
+
 local KoptInterface = {
     ocrengine = "ocrengine",
     -- If `$TESSDATA_PREFIX` is set, don't override it: let libk2pdfopt honor it
@@ -794,21 +799,161 @@ function KoptInterface:getReflowedTextBoxesFromScratch(doc, pageno)
     end
 end
 
-function KoptInterface:getPanelFromPage(doc, pageno, ges)
+--[[--
+Render a page for panel detection.
+
+The whole page is rendered at a size of about PANEL_DETECTION_PIXELS pixels, whatever its size in
+the document: the images of comic book archives come at any resolution, and their size in the
+document depends on the one they declare (96 dpi if none).
+
+@param doc document object
+@param pageno page number
+@treturn KOPTContext context with the page rendered in its src bitmap, to be freed
+@treturn number the zoom the page was rendered at: native page coordinates times zoom are pixels
+--]]
+function KoptInterface:getPanelDetectionContext(doc, pageno)
     local page_size = Document.getNativePageDimensions(doc, pageno)
     local bbox = {
         x0 = 0, y0 = 0,
         x1 = page_size.w,
         y1 = page_size.h,
     }
+    local zoom = math.sqrt(PANEL_DETECTION_PIXELS / (page_size.w * page_size.h))
     local kc = self:createContext(doc, pageno, bbox)
-    kc:setZoom(1.0)
+    kc:setZoom(zoom)
     local page = doc._document:openPage(pageno)
     page:getPagePix(kc, doc.render_mode, doc.configurable.background_cleanup)
-    local panel = kc:getPanelFromPage(ges)
     page:close()
+    return kc, zoom
+end
+
+-- A panel in rendered pixels to native page coordinates
+local function panelToNative(panel, zoom)
+    return {
+        x = panel.x / zoom,
+        y = panel.y / zoom,
+        w = panel.w / zoom,
+        h = panel.h / zoom,
+    }
+end
+
+--[[--
+Get the profile of a document for panel detection: what is known of the book that its pages are
+from, see KOPTContext:getAllPanelsFromPage(). It is measured once, and kept in doc.panel_profile
+(ReaderPanelNav keeps it in the document settings).
+
+Its page_aspect is the usual width / height of the pages of the document: the median of that of five
+pages, at 25, 33, 47, 62 and 79% of the document, away from the covers and the end pages, the least
+typical. Only their sizes are read: no page is rendered.
+
+@param doc document object
+@treturn table the profile
+--]]
+function KoptInterface:getPanelProfile(doc)
+    if not doc.panel_profile then
+        local count, aspects = doc:getPageCount(), {}
+        for _, share in ipairs(count > 0 and PANEL_PROFILE_PAGES or {}) do
+            local pageno = math.min(count, math.max(1, math.floor(share * count + 0.5)))
+            local page_size = Document.getNativePageDimensions(doc, pageno)
+            if page_size.w > 0 and page_size.h > 0 then
+                table.insert(aspects, page_size.w / page_size.h)
+            end
+        end
+        table.sort(aspects)
+        doc.panel_profile = { page_aspect = aspects[math.ceil(#aspects / 2)] }
+    end
+    return doc.panel_profile
+end
+
+-- The profile of panel detection as a short text, for the cache keys of what depends on it
+local function panelProfileKey(profile)
+    return profile.page_aspect and string.format("%.3f", profile.page_aspect) or ""
+end
+
+function KoptInterface:getPanelFromPage(doc, pageno, ges)
+    local kc, zoom = self:getPanelDetectionContext(doc, pageno)
+    local panel = kc:getPanelFromPage({ x = ges.x * zoom, y = ges.y * zoom }, self:getPanelProfile(doc))
     kc:free()
-    return panel
+    return panel and panelToNative(panel, zoom)
+end
+
+--[[--
+Get the key that the panels of a page are cached with, see getAllPanelsFromPage(): the page, and all
+that their detection depends on, the file, how it is rendered (as for the page tiles, see
+Document:getFullPageHash()) and the profile of the document.
+
+@param doc document object
+@param pageno page number
+@treturn string
+--]]
+function KoptInterface:getPanelsHash(doc, pageno)
+    return "allpanels|"..doc.file.."|"..doc.mod_time.."|"..pageno.."|"
+        ..(doc.configurable.background_cleanup or 0).."|"..doc.render_mode..(doc.render_color and "|color" or "|bw")
+        ..(doc.reflowable_font_size and "|"..doc.reflowable_font_size or "")
+        .."|"..panelProfileKey(self:getPanelProfile(doc))
+end
+
+--[[--
+Get the panels of a page if they are known, without detecting them: if getAllPanelsFromPage() or
+cachePanels() has cached them, and the document cache still has them.
+
+@string hash the key of the panels of the page, see getPanelsHash()
+@treturn bool true if they are known
+@treturn table the panels, as getAllPanelsFromPage() gives them: nil if the page has none
+--]]
+function KoptInterface:getCachedPanels(hash)
+    local cached = DocCache:check(hash)
+    if cached then
+        return true, cached.panels or nil
+    end
+    return false
+end
+
+--[[--
+Cache the panels of a page, as getAllPanelsFromPage() does with those it detects: for panels detected
+elsewhere, in a subprocess, on a copy of the document.
+
+@string hash the key of the panels of the page when they were detected, see getPanelsHash()
+@param panels array of panel rectangles {x, y, w, h} in native page coordinates, or nil if the page has
+none (it is cached too)
+--]]
+function KoptInterface:cachePanels(hash, panels)
+    if panels then
+        -- estimation: each {x, y, w, h} table takes 160 bytes, like the bboxes above, plus its array slot
+        DocCache:insert(hash, CacheItem:new{ panels = panels, size = #panels * (160 + 8) })
+    else
+        DocCache:insert(hash, CacheItem:new{ panels = false })
+    end
+end
+
+--[[--
+Get the bounding boxes of all the panels detected on a page, given the profile of the document, see
+getPanelProfile().
+
+They are cached (a page without panels too), see getCachedPanels().
+
+@param doc document object
+@param pageno page number
+@treturn table unsorted array of panel rectangles {x, y, w, h} in native page coordinates, or nil
+if the page has no panels to show one at a time (it is shown whole)
+--]]
+function KoptInterface:getAllPanelsFromPage(doc, pageno)
+    local hash = self:getPanelsHash(doc, pageno)
+    local known, panels = self:getCachedPanels(hash)
+    if known then
+        return panels
+    end
+
+    local kc, zoom = self:getPanelDetectionContext(doc, pageno)
+    panels = kc:getAllPanelsFromPage(nil, self:getPanelProfile(doc))
+    kc:free()
+    if panels then
+        for i, panel in ipairs(panels) do
+            panels[i] = panelToNative(panel, zoom)
+        end
+    end
+    self:cachePanels(hash, panels)
+    return panels
 end
 
 --[[--

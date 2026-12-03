@@ -208,6 +208,22 @@ function DjvuDocument:getPanelFromPage(pageno, pos)
     return self.koptinterface:getPanelFromPage(self, pageno, pos)
 end
 
+function DjvuDocument:getAllPanelsFromPage(pageno)
+    return self.koptinterface:getAllPanelsFromPage(self, pageno)
+end
+
+function DjvuDocument:getPanelsHash(pageno)
+    return self.koptinterface:getPanelsHash(self, pageno)
+end
+
+function DjvuDocument:getCachedPanels(hash)
+    return self.koptinterface:getCachedPanels(hash)
+end
+
+function DjvuDocument:cachePanels(hash, panels)
+    return self.koptinterface:cachePanels(hash, panels)
+end
+
 function DjvuDocument:getWordFromPosition(spos)
     return self.koptinterface:getWordFromPosition(self, spos)
 end
