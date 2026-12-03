@@ -12,7 +12,7 @@ function ReaderHinting:init()
     self.hinting_states = {}
 end
 
-function ReaderHinting:onHintPage(_, opportunistic)
+function ReaderHinting:onHintPage()
     if not self.view.hinting then return true end
     if self._hint_retry_fn then
         UIManager:unschedule(self._hint_retry_fn)
@@ -20,7 +20,7 @@ function ReaderHinting:onHintPage(_, opportunistic)
     end
     local dir = (self.ui.paging and self.ui.paging.last_view_rel_diff) or 1
     if self.document:shouldDeferHint(self.view.state.page, dir, self.view.state) then
-        self:_scheduleHintRetry(opportunistic)
+        self:_scheduleHintRetry()
         return true
     end
 
@@ -53,7 +53,7 @@ function ReaderHinting:onHintPage(_, opportunistic)
                 }
             end
         end
-        self:_dispatchHintSlots(slots, opportunistic)
+        self:_dispatchHintSlots(slots)
         return true
     end
 
@@ -70,13 +70,13 @@ function ReaderHinting:onHintPage(_, opportunistic)
             }
         end
     end
-    self:_dispatchHintSlots(slots, opportunistic)
+    self:_dispatchHintSlots(slots)
     return true
 end
 
 --- Dispatch evaluated hint slots; slots >= 2 use `dispatch_only` so they park
 -- instead of aborting slot 1 via a synchronous fallback.
-function ReaderHinting:_dispatchHintSlots(slots, opportunistic)
+function ReaderHinting:_dispatchHintSlots(slots)
     for i, slot in ipairs(slots) do
         self.document:hintPage(
             slot.pageno,
@@ -85,13 +85,13 @@ function ReaderHinting:_dispatchHintSlots(slots, opportunistic)
             self.view.state.gamma,
             self.view.state.saturation,
             slot.rect,
-            (i > 1 or opportunistic) and true or nil,
+            i > 1 or nil,
             slot.use_bbox)
     end
 end
 
 --- Poll until the worker settles, then re-run `onHintPage`.
-function ReaderHinting:_scheduleHintRetry(opportunistic, attempt)
+function ReaderHinting:_scheduleHintRetry(attempt)
     attempt = (attempt or 0) + 1
     if attempt > 250 then
         return
@@ -105,10 +105,10 @@ function ReaderHinting:_scheduleHintRetry(opportunistic, attempt)
             return
         end
         if self.document:hasPendingBackgroundRender() then
-            self:_scheduleHintRetry(opportunistic, attempt)
+            self:_scheduleHintRetry(attempt)
             return
         end
-        self:onHintPage(nil, opportunistic)
+        self:onHintPage()
     end
     UIManager:scheduleIn(0.02, self._hint_retry_fn)
 end
