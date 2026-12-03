@@ -32,6 +32,7 @@ local KeyboardLayoutDialog = FocusManager:extend{
 }
 
 function KeyboardLayoutDialog:init()
+    self.parent.keyboard.keyboard_layout_dialog = self
     self.layout = {}
     self.width = self.width or math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.8)
     self.title_bar = TitleBar:new{
@@ -184,6 +185,9 @@ function KeyboardLayoutDialog:onShow()
 end
 
 function KeyboardLayoutDialog:onCloseWidget()
+    if self.parent.keyboard.keyboard_layout_dialog == self then
+        self.parent.keyboard.keyboard_layout_dialog = nil
+    end
     UIManager:setDirty(nil, function()
         return "ui", self.movable.dimen
     end)
