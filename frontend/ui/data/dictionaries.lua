@@ -348,22 +348,6 @@ local dictionaries = {
         url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_est-rus-2.4.2.tar.gz"
     },
     {
-        name = "Finnish-English dictionary",
-        lang_in = "fin",
-        lang_out = "eng",
-        entries = 2063,
-        license = "GNU Public License",
-        url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_finnish-english-2.4.2.tar.gz"
-    },
-    {
-        name = "Finnish-English dictionary (2)",
-        lang_in = "fin",
-        lang_out = "eng",
-        entries = 29180,
-        license = "GNU Public License",
-        url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_fin_eng-2.4.2.tar.gz"
-    },
-    {
         name = "French-English dictionary",
         lang_in = "fra",
         lang_out = "eng",
