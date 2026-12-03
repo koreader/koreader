@@ -959,7 +959,7 @@ function ReaderToc:onShowToc()
         end
     end
 
-    function toc_menu:onMenuHold(item, pos, text_truncated)
+    function toc_menu:onMenuHold(item)
         if not Device:isTouchDevice() and (item.state and item.state.callback) then
             -- non touch to expand toc
             item.state.callback(item.index)
@@ -1017,20 +1017,14 @@ function ReaderToc:onShowToc()
                 }
                 UIManager:show(toc_hide_dialog)
             else
-                if item.state and item.state.callback then
-                    -- Expandable/collapsible item: toggle
-                    item.state.callback(item.index)
-                end
-                if text_truncated then
-                    -- Match the items' width
-                    UIManager:show(InfoMessage:new{
-                        width = screen_size.w - (Size.padding.fullscreen * (can_collapse and 4 or 3)),
-                        alignment = "center",
-                        show_icon = false,
-                        text = item.text,
-                        face = Font:getFace("infofont", self.items_font_size),
-                    })
-                end
+                -- Match the items' width
+                UIManager:show(InfoMessage:new{
+                    width = screen_size.w - (Size.padding.fullscreen * (can_collapse and 4 or 3)),
+                    alignment = "center",
+                    show_icon = false,
+                    text = item.text,
+                    face = Font:getFace("infofont", self.items_font_size),
+                })
             end
         end
         return true

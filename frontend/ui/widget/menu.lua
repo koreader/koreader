@@ -253,7 +253,6 @@ function MenuItem:init()
                 text_max_width_if_ellipsis = text_max_width_if_ellipsis + text_mandatory_padding - text_ellipsis_mandatory_padding
             end
             item_name:setMaxWidth(text_max_width_if_ellipsis)
-            self.text_truncated = item_name:isTruncated()
         else
             if self.with_dots then
                 local dots_width = available_width + text_mandatory_padding - w - dots_left_padding - dots_right_padding
@@ -554,7 +553,7 @@ function MenuItem:onHoldSelect(arg, ges)
 
     local pos = self:getGesPosition(ges)
     if G_reader_settings:isFalse("flash_ui") then
-        self.menu:onMenuHold(self.entry, pos, self.text_truncated)
+        self.menu:onMenuHold(self.entry, pos)
     else
         -- c.f., ui/widget/iconbutton for the canonical documentation about the flash_ui code flow
 
@@ -575,7 +574,7 @@ function MenuItem:onHoldSelect(arg, ges)
 
         -- Callback
         --
-        self.menu:onMenuHold(self.entry, pos, self.text_truncated)
+        self.menu:onMenuHold(self.entry, pos)
 
         UIManager:forceRePaint()
     end
