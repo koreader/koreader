@@ -530,6 +530,9 @@ function VirtualKeyPopup:onClose()
 end
 
 function VirtualKeyPopup:onCloseWidget()
+    if self.parent_key.keyboard.virtualkey_popup == self then
+        self.parent_key.keyboard.virtualkey_popup = nil
+    end
     self:free()
     UIManager:setDirty(nil, function()
         return "ui", self.dimen
@@ -538,6 +541,9 @@ end
 
 function VirtualKeyPopup:init()
     local parent_key = self.parent_key
+    if parent_key.keyboard then
+        parent_key.keyboard.virtualkey_popup = self
+    end
     local key_chars = parent_key.key_chars
     local key_char_orig = key_chars[1]
     local key_char_orig_func = parent_key.callback
@@ -804,6 +810,8 @@ local VirtualKeyboard = FocusManager:extend{
     symbolmode = false,
     umlautmode = false,
     layout = nil, -- array
+    virtualkey_popup = nil,
+    keyboard_layout_dialog = nil,
 
     height = nil,
     default_label_size = DEFAULT_LABEL_SIZE,
@@ -935,6 +943,12 @@ function VirtualKeyboard:setKeyboardLayout(layout)
 end
 
 function VirtualKeyboard:onClose()
+    if self.virtualkey_popup then
+        UIManager:close(self.virtualkey_popup)
+    end
+    if self.keyboard_layout_dialog then
+        UIManager:close(self.keyboard_layout_dialog)
+    end
     UIManager:close(self)
     return true
 end
