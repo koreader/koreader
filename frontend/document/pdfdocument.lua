@@ -62,6 +62,7 @@ function PdfDocument:layoutDocument(font_size)
     if font_size then
         self.reflowable_font_size = font_size
     end
+    self:_purgeDisplayListCache()
     self._document:layoutDocument(
         CanvasContext:getWidth(),
         CanvasContext:getHeight(),
@@ -320,23 +321,16 @@ function PdfDocument:writeDocument()
 end
 
 function PdfDocument:close()
-    self._pending_hint = nil
-    self:_clearPollTimer()
-    if self._in_flight_job or (pdf and pdf.workerStatus() == pdf.WORKER_RUNNING) then
-        pdf.workerAbort()
-        pdf.workerWait()
-        self._in_flight_job = nil
-        CanvasContext:enableCPUCores(1)
-    end
-    if self._display_list_slots then
-        self:_purgeDisplayListCache()
-    end
-
     -- NOTE: We can't just rely on Document:close's return code for that, as we need self._document
     --       in :writeDocument, and it would have been destroyed.
     local DocumentRegistry = require("document/documentregistry")
     if DocumentRegistry:getReferenceCount(self.file) == 1 then
         -- We're the final reference to this Document instance.
+        self._pending_hint = nil
+        self:_abortInFlightJob()
+        if self._display_list_slots then
+            self:_purgeDisplayListCache()
+        end
         if self.is_edited then
             self:writeDocument()
         end
@@ -442,6 +436,11 @@ end
 
 local POLL_INTERVAL_S = 0.02  -- UIManager polling cadence for job completion
 
+function PdfDocument:_recordActiveView(pageno, rect, zoom, rotation, gamma, saturation)
+    Document._recordActiveView(self, pageno, rect, zoom, rotation, gamma, saturation)
+    self._pending_hint = nil
+end
+
 function PdfDocument:_clearPollTimer()
     if self._in_flight_poll then
         UIManager:unschedule(self._in_flight_poll)
@@ -456,12 +455,7 @@ function PdfDocument:_ensureWorker()
         return false
     end
     if not self._worker_initialized then
-        local ok, ret = pcall(pdf.workerInit)
-        if not ok then
-            logger.warn("PdfDocument: cannot initialize background worker:", ret)
-            self._worker_broken = true
-            return false
-        end
+        local ret = pdf.workerInit()
         if ret ~= 0 then
             logger.warn("PdfDocument: background worker init failed with code", ret)
             self._worker_broken = true
@@ -484,17 +478,16 @@ end
 -- @tparam int pageno
 -- @treturn[opt] cdata dlist
 -- @treturn[opt] table cache entry
--- @treturn[opt] bool true if freshly built
 function PdfDocument:_getDisplayList(pageno)
     local slots = self._display_list_slots
     local entry = slots[1]
     if entry.pageno == pageno then
-        return entry.dlist, entry, false
+        return entry.dlist, entry
     end
     entry = slots[2]
     if entry.pageno == pageno then
         slots[2], slots[1] = slots[1], slots[2]
-        return slots[1].dlist, slots[1], false
+        return slots[1].dlist, slots[1]
     end
 
     local lru = slots[2]
@@ -511,7 +504,6 @@ function PdfDocument:_getDisplayList(pageno)
         logger.warn("PdfDocument: display list creation failed:", tostring(dlist))
         return nil
     end
-    local page_w, page_h = page:getSize(self.dc_null)
     local has_transparency_mask = pdf.pageHasTransparencyMask(page.ctx, page.page) ~= 0
     page:close()
 
@@ -519,10 +511,9 @@ function PdfDocument:_getDisplayList(pageno)
     slots[1] = {
         pageno = pageno,
         dlist = dlist,
-        page_bbox = { w = page_w, h = page_h },
         has_transparency_mask = has_transparency_mask,
     }
-    return dlist, slots[1], true
+    return dlist, slots[1]
 end
 
 function PdfDocument:_purgeDisplayListCache()
@@ -601,7 +592,7 @@ function PdfDocument:hintPageAsync(pageno, rect, zoom, rotation, gamma, saturati
     if not self:_ensureWorker() then
         return false
     end
-    self:_drainFinishedWorker(true)
+    self:drainBackgroundRender(true)
 
     -- Skip work if a valid tile is already in DocCache.
     local full_hash = self:getFullPageHash(pageno, zoom, rotation, gamma, saturation)
@@ -642,6 +633,7 @@ function PdfDocument:hintPageAsync(pageno, rect, zoom, rotation, gamma, saturati
     -- Anchor bb on _in_flight_job so LuaJIT GC cannot collect it mid-render.
     local bb = Blitbuffer.new(size.w, size.h, self.render_color and self.color_bb_type or nil)
     if bb.stride ~= size.w * (self.render_color and 4 or 1) then
+        bb:free()
         logger.warn("PdfDocument: unexpected blitbuffer stride, hint stays synchronous")
         return false
     end
@@ -658,6 +650,7 @@ function PdfDocument:hintPageAsync(pageno, rect, zoom, rotation, gamma, saturati
         transparency_mask and 1 or 0,
         gamma, saturation)
     if res ~= 0 then
+        bb:free()
         logger.warn("PdfDocument: worker submit failed, hint stays synchronous")
         return false
     end
@@ -700,7 +693,7 @@ end
 
 --- Commit or clean up a worker job that settled between poll ticks.
 -- @tparam[opt] bool suppress_dispatch keep the worker idle instead of launching `_pending_hint`
-function PdfDocument:_drainFinishedWorker(suppress_dispatch)
+function PdfDocument:drainBackgroundRender(suppress_dispatch)
     if not self._in_flight_job then
         return
     end
@@ -752,7 +745,7 @@ function PdfDocument:abortBackgroundRender()
 end
 
 function PdfDocument:shouldDeferHint(cur_page, dir, view_state)
-    self:_drainFinishedWorker(true)
+    self:drainBackgroundRender(true)
     if not self:hasPendingBackgroundRender() then
         return false
     end
@@ -772,7 +765,7 @@ end
 
 --- Abort the in-flight worker job and block until the worker thread is idle.
 function PdfDocument:_abortInFlightJob()
-    self:_drainFinishedWorker(true)
+    self:drainBackgroundRender(true)
     local job = self._in_flight_job
     if not job then
         return
@@ -788,20 +781,13 @@ end
 -- or abort an obsolete job so the caller can render synchronously.
 -- @treturn[opt] string `"committed"`, `"covered"`, or nil
 function PdfDocument:resolveInFlightHint(pageno, rect, zoom, rotation, gamma, saturation, hinting)
-    self:_drainFinishedWorker(true)
+    self:drainBackgroundRender(true)
     local job = self._in_flight_job
     if not job then
         return nil
     end
 
-    local same_target = job.pageno == pageno
-        and job.zoom == zoom
-        and job.rotation == rotation
-        and job.gamma == gamma
-        and job.saturation == saturation
-        and (job.rect == nil or (rect ~= nil and tostring(job.rect) == tostring(rect)))
-
-    if same_target then
+    if _jobMatchesTarget(job, pageno, rect, zoom, rotation, gamma, saturation) then
         if pdf.workerStatus() == pdf.WORKER_DONE then
             self:_commitInFlightJob(true)
             return "committed"

@@ -409,14 +409,28 @@ function Document:getPagePartHash(pageno, zoom, rotation, gamma, saturation, rec
                     .."|"..saturation
 end
 
+local function is_valid_tile(doc, tile)
+    if not tile then
+        return false
+    end
+    if doc.tile_cache_validity_ts then
+        if tile.created_ts and tile.created_ts >= doc.tile_cache_validity_ts then
+            return true
+        end
+        logger.dbg("discarding stale cached tile")
+        return false
+    end
+    return true
+end
+
 function Document:renderPage(pageno, rect, zoom, rotation, gamma, saturation, hinting)
     -- If rect contains a nested scaled_rect object, our caller handled scaling itself (e.g., drawPagePart)
     local is_prescaled = rect and rect.scaled_rect ~= nil or false
 
-    -- Commit any finished background worker job before checking DocCache,
-    -- suppressing _pending_hint dispatch until cache resolution completes.
-    if not is_prescaled and self._drainFinishedWorker then
-        self:_drainFinishedWorker(true)
+    -- Commit any finished background render before checking DocCache,
+    -- suppressing parked-hint dispatch until cache resolution completes.
+    if not is_prescaled then
+        self:drainBackgroundRender(true)
     end
 
     local hash, hash_excerpt, tile
@@ -435,19 +449,12 @@ function Document:renderPage(pageno, rect, zoom, rotation, gamma, saturation, hi
             tile = DocCache:check(hash_excerpt)
         end
     end
-    if tile then
-        if self.tile_cache_validity_ts then
-            if tile.created_ts and tile.created_ts >= self.tile_cache_validity_ts then
-                return tile
-            end
-            logger.dbg("discarding stale cached tile")
-        else
-            return tile
-        end
+    if is_valid_tile(self, tile) then
+        return tile
     end
 
     -- On a cache miss, coalesce with a matching in-flight hint or abort an obsolete one.
-    if not is_prescaled and self.resolveInFlightHint then
+    if not is_prescaled then
         local resolved = self:resolveInFlightHint(pageno, rect, zoom, rotation, gamma, saturation, hinting)
         if resolved == "covered" then
             return
@@ -457,16 +464,9 @@ function Document:renderPage(pageno, rect, zoom, rotation, gamma, saturation, hi
             if not tile and hash_excerpt then
                 tile = DocCache:check(hash_excerpt)
             end
-        end
-    end
-    if tile then
-        if self.tile_cache_validity_ts then
-            if tile.created_ts and tile.created_ts >= self.tile_cache_validity_ts then
+            if is_valid_tile(self, tile) then
                 return tile
             end
-            logger.dbg("discarding stale cached tile")
-        else
-            return tile
         end
     end
 
@@ -610,17 +610,20 @@ function Document:hintPage(pageno, zoom, rotation, gamma, saturation, hint_rect,
         end
     end
 
-    if self.hintPageAsync and self:hintPageAsync(pageno, rect, zoom, rotation, gamma, saturation, dispatch_only) then
+    if self:hintPageAsync(pageno, rect, zoom, rotation, gamma, saturation, dispatch_only) then
         return
     end
 
-    if dispatch_only then
+    if dispatch_only and self:hasPendingBackgroundRender() then
         return
     end
 
     self:renderPage(pageno, rect, zoom, rotation, gamma, saturation, true)
 end
 
+function Document:drainBackgroundRender() end
+function Document:resolveInFlightHint() return nil end
+function Document:hintPageAsync() return false end
 function Document:hasPendingBackgroundRender() return false end
 function Document:abortBackgroundRender() end
 function Document:shouldDeferHint() return false end
@@ -630,9 +633,6 @@ function Document:_recordActiveView(pageno, rect, zoom, rotation, gamma, saturat
         pageno = pageno, rect = rect, zoom = zoom,
         rotation = rotation, gamma = gamma, saturation = saturation,
     }
-    if self._pending_hint then
-        self._pending_hint = nil
-    end
 end
 
 --[[
