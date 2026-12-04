@@ -1666,6 +1666,7 @@ function ReaderRolling:handlePartialRerendering()
     self.nb_partial_rerenderings = nb_partial_rerenderings
 
     self.ui.document:resetCallCache() -- trash invalid cached info
+    self.view:resetHighlightBoxesCache() -- done before any repositioning below
 
     -- crengine should have handled repositionning to the initial page xpointer,
     -- and redraw the page if needed.
