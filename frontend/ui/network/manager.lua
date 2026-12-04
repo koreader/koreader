@@ -6,6 +6,7 @@ local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local LuaSettings = require("luasettings")
 local MultiConfirmBox = require("ui/widget/multiconfirmbox")
+local Notification = require("ui/widget/notification")
 local UIManager = require("ui/uimanager")
 local ffi = require("ffi")
 local ffiutil = require("ffi/util")
@@ -34,6 +35,9 @@ local NetworkMgr = {
     -- SSID for which the current DHCP lease was obtained.
     -- Used by hasLeaseForCurrentNetwork() to detect stale leases after a network switch (#14790).
     lease_ssid = nil,
+
+    -- Current Wi-Fi status notification, so a new one replaces it instead of stacking.
+    _wifi_message = nil,
 }
 
 function NetworkMgr:readNWSettings()
@@ -77,6 +81,22 @@ function NetworkMgr:requestToTurnOnWifi(wifi_cb, interactive)
     return self:turnOnWifi(wifi_cb, interactive)
 end
 
+--- Show a transient Wi-Fi status message.
+-- Uses the standard Notification widget, so the page stays readable.
+-- Only one Wi-Fi notice is shown at a time: a new one closes the previous one.
+-- @string text message text
+-- @number[opt] timeout seconds before it clears itself; nil keeps it open
+-- @treturn Widget the message widget, so callers can close it early
+function NetworkMgr:showWifiMessage(text, timeout)
+    if self._wifi_message then
+        UIManager:close(self._wifi_message)
+        self._wifi_message = nil
+    end
+    local notification = Notification:new{ text = text, timeout = timeout or false }
+    self._wifi_message = notification
+    return notification
+end
+
 -- Used after restoreWifiAsync() and the turn_on beforeWifiAction to make sure we eventually send a NetworkConnected event,
 -- as quite a few things rely on it (KOSync, c.f. #5109; the network activity check, c.f., #6424).
 function NetworkMgr:connectivityCheck(iter, callback, widget)
@@ -88,7 +108,7 @@ function NetworkMgr:connectivityCheck(iter, callback, widget)
         -- Handle the UI warning if it's from a beforeWifiAction...
         if widget then
             UIManager:close(widget)
-            UIManager:show(InfoMessage:new{ text = _("Error connecting to the network") })
+            UIManager:show(self:showWifiMessage(_("Error connecting to the network")))
         end
         return
     end
@@ -118,10 +138,8 @@ function NetworkMgr:connectivityCheck(iter, callback, widget)
             -- If this trickled down from a turn_onbeforeWifiAction and there is no callback,
             -- mention that the action needs to be retried manually.
             if widget then
-                UIManager:show(InfoMessage:new{
-                    text = _("You can now retry the action that required network access"),
-                    timeout = 3,
-                })
+                UIManager:show(self:showWifiMessage(
+                    _("You can now retry the action that required network access"), 3))
             end
         end
         self.pending_connectivity_check = false
@@ -390,10 +408,8 @@ function NetworkMgr:enableWifi(wifi_cb, interactive)
         end
         -- Make it more obvious to the user when interactive...
         if interactive then
-            UIManager:show(InfoMessage:new{
-                text = _("A previous connection attempt is still ongoing, this one will be ignored!"),
-                timeout = 3,
-            })
+            UIManager:show(self:showWifiMessage(
+                _("A previous connection attempt is still ongoing, this one will be ignored!"), 3))
         end
         return
     end
@@ -431,9 +447,7 @@ function NetworkMgr:disableWifi(cb, interactive)
 end
 
 function NetworkMgr:toggleWifiOn(complete_callback, long_press, interactive)
-    local toggle_im = InfoMessage:new{
-        text = _("Turning on Wi-Fi…"),
-    }
+    local toggle_im = self:showWifiMessage(_("Turning on Wi-Fi…"))
     UIManager:show(toggle_im)
     UIManager:forceRePaint()
 
@@ -445,9 +459,7 @@ function NetworkMgr:toggleWifiOn(complete_callback, long_press, interactive)
 end
 
 function NetworkMgr:toggleWifiOff(complete_callback, interactive)
-    local toggle_im = InfoMessage:new{
-        text = _("Turning off Wi-Fi…"),
-    }
+    local toggle_im = self:showWifiMessage(_("Turning off Wi-Fi…"))
     UIManager:show(toggle_im)
     UIManager:forceRePaint()
 
@@ -536,7 +548,7 @@ function NetworkMgr:turnOnWifiAndWaitForConnection(callback)
         -- fall through — no return
     end
 
-    local info = InfoMessage:new{ text = _("Connecting to Wi-Fi…") }
+    local info = self:showWifiMessage(_("Connecting to Wi-Fi…"))
     UIManager:show(info)
     UIManager:forceRePaint()
 
@@ -807,7 +819,7 @@ function NetworkMgr:goOnlineToRun(callback)
             if info then
                 UIManager:close(info)
             end
-            info = InfoMessage:new{ text = _("Waiting for network connectivity…") }
+            info = self:showWifiMessage(_("Waiting for network connectivity…"))
             UIManager:show(info)
             UIManager:forceRePaint()
         end
@@ -875,7 +887,7 @@ function NetworkMgr:goOnlineToRun(callback)
         -- We're not connected :(
         logger.info("Failed to connect to Wi-Fi after", iter * 0.25, "seconds, giving up!")
         self:_abortWifiConnection()
-        UIManager:show(InfoMessage:new{ text = _("Error connecting to the network") })
+        UIManager:show(self:showWifiMessage(_("Error connecting to the network")))
     end
     -- We're done, reset the pending connection flag, as we don't have any scheduled connectivity check to do it for us.
     self.pending_connection = false
@@ -1113,14 +1125,14 @@ function NetworkMgr:getMenuTable(common_settings)
 end
 
 function NetworkMgr:reconnectOrShowNetworkMenu(complete_callback, interactive)
-    local info = InfoMessage:new{text = _("Scanning for networks…")}
+    local info = self:showWifiMessage(_("Scanning for networks…"))
     UIManager:show(info)
     UIManager:forceRePaint()
 
     local network_list, err = self:getNetworkList()
     UIManager:close(info)
     if network_list == nil then
-        UIManager:show(InfoMessage:new{text = err})
+        UIManager:show(self:showWifiMessage(err))
         return false
     end
     -- NOTE: Fairly hackish workaround for #4387,
@@ -1130,7 +1142,7 @@ function NetworkMgr:reconnectOrShowNetworkMenu(complete_callback, interactive)
         logger.warn("Initial Wi-Fi scan yielded no results, rescanning")
         network_list, err = self:getNetworkList()
         if network_list == nil then
-            UIManager:show(InfoMessage:new{text = err})
+            UIManager:show(self:showWifiMessage(err))
             return false
         end
     end
@@ -1226,17 +1238,13 @@ function NetworkMgr:reconnectOrShowNetworkMenu(complete_callback, interactive)
         --       and authenticateNetwork is async,
         --       so we don't *actually* have a full connection yet,
         --       we've just *started* connecting to the requested network...
-        UIManager:show(InfoMessage:new{
-            tag = "NetworkMgr", -- for crazy KOSync purposes
-            text = T(_(Device:isKindle() and "Connecting to network %1…" or "Connected to network %1"), BD.wrap(util.fixUtf8(ssid, "�"))),
-            timeout = 3,
-        })
+        local info = self:showWifiMessage(
+            T(_(Device:isKindle() and "Connecting to network %1…" or "Connected to network %1"), BD.wrap(util.fixUtf8(ssid, "�"))), 3)
+        info.tag = "NetworkMgr" -- for crazy KOSync purposes
+        UIManager:show(info)
         logger.dbg("NetworkMgr: Connected to network", util.fixUtf8(ssid, "�"))
     else
-        UIManager:show(InfoMessage:new{
-            text = err_msg,
-            timeout = 3,
-        })
+        UIManager:show(self:showWifiMessage(err_msg, 3))
         logger.dbg("NetworkMgr: Failed to connect:", err_msg, "; last attempt on ssid:", ssid and util.fixUtf8(ssid, "�") or "<none>")
     end
 
