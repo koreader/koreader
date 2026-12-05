@@ -441,11 +441,25 @@ function InputContainer:closeInputDialog()
 end
 
 function InputContainer:onPhysicalKeyboardDisconnected()
-    -- Clear the key bindings if Device no longer has keys
     -- NOTE: hasKeys is the lowest common denominator of key-related Device caps,
     --       hasDPad/hasFewKeys/hasKeyboard all imply hasKeys ;).
-    if not Device:hasKeys() then
+    local has_keys = Device:hasKeys()
+    -- Without keys, everything goes. With keys, only rebuild if the widget can recreate its own bindings,
+    -- otherwise we'd permanently lose whatever it set up outside of registerKeyEvents.
+    local wiped = not has_keys or self.registerKeyEvents ~= nil
+    if wiped then
         self.key_events = {}
+        if has_keys then
+            -- Base binding from _init, which registerKeyEvents knows nothing about.
+            self.key_events.Home = { { "Home" } }
+        end
+    end
+    -- Let subclasses (re)install their defaults *before* the widget's own bindings, so the latter win.
+    if self._refreshDefaultKeyEvents then
+        self:_refreshDefaultKeyEvents(wiped)
+    end
+    if has_keys and self.registerKeyEvents then
+        self:registerKeyEvents()
     end
     -- It is possible that input touch is disabled and the disconnection occurs
     -- during a widget's lifetime, where UIManager would have temporarily enabled
