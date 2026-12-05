@@ -627,7 +627,7 @@ function ReaderView:drawXPointerSavedHighlight(bb, x, y)
                 -- first check if this item is on current page
                 local start_pos = self.document:getPosFromXPointer(item.pos0)
                 if start_pos > cur_view_bottom then break end -- this and all next highlights are after the current page
-                local end_pos = self.document:getPosFromXPointer(item.pos1)
+                local end_pos = select(3, self.document:getPosFromXPointer(item.pos1)) -- use xp rect bottom
                 if end_pos >= cur_view_top then
                     local boxes = self.document:getScreenBoxesFromPositions(item.pos0, item.pos1, true) -- get_segments=true
                     if boxes then
