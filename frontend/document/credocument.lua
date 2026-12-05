@@ -783,6 +783,8 @@ function CreDocument:getLanguageSupportCallbacks()
         get_next_char_pos = function(pos) return self:getNextVisibleChar(pos) end,
         get_text_in_range = function(pos0, pos1) return self:getTextFromXPointers(pos0, pos1) end,
         get_selection = function(pos0, pos1)
+            -- Screen-coordinate round trips lose ruby text and cannot select off-screen ranges.
+            -- Select with XPointers and build the selection boxes from that range.
             local text = self:getTextFromXPointers(pos0, pos1, true)
             if not text then return end
             return {

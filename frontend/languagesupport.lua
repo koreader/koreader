@@ -182,8 +182,10 @@ function LanguageSupport:improveWordSelection(selection, object, language_code)
         { text = selection.text, pos0 = selection.pos0, pos1 = selection.pos1, callbacks = callbacks }
     ) or {})
 
+    -- Skip creating a new selection when the plugin found no better range.
     if not new_pos0 or not new_pos1 or
         (new_pos0 == selection.pos0 and new_pos1 == selection.pos1) then
+        logger.dbg("language support: no plugin could improve the selection")
         return
     end
     logger.dbg("language support: updating selection\nfrom",
@@ -191,6 +193,7 @@ function LanguageSupport:improveWordSelection(selection, object, language_code)
 
     local new_selection = callbacks.get_selection(new_pos0, new_pos1)
     if not new_selection or not new_selection.text then
+        -- This should not happen when the original selection had text.
         logger.warn("language support: no text found in selection", new_pos0, ":", new_pos1)
         return
     end
