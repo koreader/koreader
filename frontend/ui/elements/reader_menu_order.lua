@@ -129,6 +129,7 @@ local order = {
         "network_proxy",
         "network_powersave",
         "network_restore",
+        "network_message_position",
         "network_info",
         "network_before_wifi_action",
         "network_after_wifi_action",
