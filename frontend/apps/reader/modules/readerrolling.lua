@@ -1211,7 +1211,8 @@ function ReaderRolling:_gotoXPointer(xpointer)
     if self.view.view_mode == "page" then
         self:_gotoPage(self.ui.document:getPageFromXPointer(xpointer))
     else
-        self:_gotoPos(self.ui.document:getPosFromXPointer(xpointer))
+        local y = self.ui.document:getPosFromXPointer(xpointer) -- (returns 3 values, only pass the first to _gotoPos())
+        self:_gotoPos(y)
     end
 end
 
