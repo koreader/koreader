@@ -252,7 +252,7 @@ function RenderText:renderUtf8Text(dest_bb, x, baseline, face, text, kerning, bo
             -- chars as 'text', that we sequenced again above: we may not get the
             -- same number of chars as we did previously to make char_pads.
             -- We'd rather not crash (and have binary stuff displayed, even if
-            -- badly). The mess in char_pads is negligeable when that happens.
+            -- badly). The mess in char_pads is negligible when that happens.
         end
     end
 
