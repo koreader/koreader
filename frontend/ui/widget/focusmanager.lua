@@ -131,7 +131,9 @@ function FocusManager:_init()
     end
 
     -- Ditto, as each widget may choose their own custom key bindings
-    self.key_events = util.tableDeepCopy(KEY_EVENTS)
+    if next(KEY_EVENTS) then
+        self.key_events = util.tableDeepCopy(KEY_EVENTS)
+    end
     -- We should be fine with a simple ref for those, though
     self.builtin_key_events = BUILTIN_KEY_EVENTS
     self.extra_key_events = EXTRA_KEY_EVENTS
