@@ -201,8 +201,7 @@ function TweakInfoWidget:registerKeyEvents()
         self.key_events.Close = { { Device.input.group.Back } }
     end
 end
-
-TweakInfoWidget.onPhysicalKeyboardConnected = TweakInfoWidget.registerKeyEvents
+-- TweakInfoWidget.onPhysicalKeyboardConnected handled by FocusManager
 
 function TweakInfoWidget:onShow()
     UIManager:setDirty(self, function()

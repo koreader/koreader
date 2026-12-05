@@ -484,9 +484,7 @@ function InputDialog:init(reinit)
             },
         }
     end
-    if Device:hasKeys() then
-        self.key_events.CloseDialog = { { Device.input.group.Back } }
-    end
+    self:registerKeyEvents()
     if self._added_widgets then
         for _, widget in ipairs(self._added_widgets) do
             self:addWidget(widget, true)
@@ -522,6 +520,73 @@ function InputDialog:reinit()
     end
     -- Our position on screen has probably changed, so have the full screen refreshed
     UIManager:setDirty("all", "flashui")
+end
+
+function InputDialog:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.CloseDialog = { { Device.input.group.Back } }
+    end
+end
+
+-- Hot-plug: we own the keyboard's visibility (and the layout around it), so we're the ones reacting.
+-- The FocusManager part (key bindings) is still handled by FocusManager.
+function InputDialog:onPhysicalKeyboardConnected() -- focusmanager_hotplug_check: ignore
+    FocusManager.onPhysicalKeyboardConnected(self)
+    -- OpenWithDialog replaces the input field with radio buttons but retains
+    -- the original _input_widget and inherits these handlers.
+    if self.readonly or not self:getFocusableWidgetXY(self._input_widget) then return end
+    -- Get the on-screen keyboard out of the way, unless the user explicitly wants it.
+    if self:isKeyboardVisible() and G_reader_settings:nilOrFalse("virtual_keyboard_enabled") then
+        if self:shouldDelegateToggleKeyboard() then
+            self:toggleKeyboard(false)
+        else
+            self:onCloseKeyboard()
+            self:onKeyboardHeightChanged() -- relayout, so we use the space the keyboard left
+        end
+    end
+    self:_refocusInput()
+end
+
+function InputDialog:onPhysicalKeyboardDisconnected() -- focusmanager_hotplug_check: ignore
+    FocusManager.onPhysicalKeyboardDisconnected(self)
+    -- OpenWithDialog replaces the input field with radio buttons but retains
+    -- the original _input_widget and inherits these handlers.
+    if self.readonly or not self:getFocusableWidgetXY(self._input_widget) then return end
+    local above = UIManager:getWidgetAbove(self) -- e.g., a ConfirmBox: the keyboard must not cover it
+    -- Bring the on-screen keyboard back, unless another keyboard is still around.
+    if not self:isKeyboardVisible() and not Device:hasKeyboard() then
+        self.skip_first_show_keyboard = nil
+        if self:shouldDelegateToggleKeyboard() then
+            self:toggleKeyboard(true)
+        else
+            self:onShowKeyboard()
+            self:onKeyboardHeightChanged() -- relayout, so the keyboard doesn't cover us
+        end
+        -- The keyboard is modal and was just shown: it would sit above whatever was already on top of us,
+        -- and, being the topmost widget, would steal that widget's input.
+        if above and self._input_widget.keyboard then
+            UIManager:moveBelow(self._input_widget.keyboard, above)
+        end
+    end
+    self:_refocusInput()
+end
+
+-- Whatever the hot-plug (and the rebuilds it triggers elsewhere) did to the focus,
+-- give it back to the input field, the same way a tap on it would.
+function InputDialog:_refocusInput()
+    UIManager:nextTick(function()
+        local input = self._input_widget
+        if not input or not UIManager:isWidgetShown(self) then return end
+        local x, y = self:getFocusableWidgetXY(input)
+        if x and y then
+            if x ~= self.selected.x or y ~= self.selected.y then
+                self:unfocusAll(input)
+            end
+            self.selected.x = x
+            self.selected.y = y
+        end
+        input:focus()
+    end)
 end
 
 function InputDialog:addWidget(widget, re_init, skip_focus_layout)
