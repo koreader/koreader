@@ -90,14 +90,18 @@ function ScrollableContainer:getScrollbarWidth(scroll_bar_width)
     return 3 * scroll_bar_width
 end
 
-function ScrollableContainer:init()
-    -- Unflatten self.ignore_events to table keys for cleaner code below
+local function buildIgnoreMap(ignore_events)
     local ignore = {}
-    if self.ignore_events then
-        for _, evname in pairs(self.ignore_events) do
+    if ignore_events then
+        for _, evname in pairs(ignore_events) do
             ignore[evname] = true
         end
     end
+    return ignore
+end
+
+function ScrollableContainer:init()
+    local ignore = buildIgnoreMap(self.ignore_events)
     if Device:isTouchDevice() then
         local range = Geom:new{
             x = 0, y = 0,
@@ -120,13 +124,17 @@ function ScrollableContainer:init()
             ScrollablePanRelease  = not ignore.pan_release  and { GestureRange:new{ ges = "pan_release", range = range } } or nil,
         }
     end
+    self:registerKeyEvents(ignore)
+end
+
+function ScrollableContainer:registerKeyEvents(ignore)
     if Device:hasKeys() then
-        self.key_events = {
-            ScrollPageUp   = not ignore.key_pg_back and { { Input.group.PgBack } } or nil,
-            ScrollPageDown = not ignore.key_pg_fwd  and { { Input.group.PgFwd } } or nil,
-        }
+        local ignore_map = type(ignore) == "table" and ignore or buildIgnoreMap(self.ignore_events)
+        self.key_events.ScrollPageUp   = not ignore_map.key_pg_back and { { Input.group.PgBack } } or nil
+        self.key_events.ScrollPageDown = not ignore_map.key_pg_fwd  and { { Input.group.PgFwd } } or nil
     end
 end
+ScrollableContainer.onPhysicalKeyboardConnected = ScrollableContainer.registerKeyEvents
 
 function ScrollableContainer:initState()
     local content_size = self[1]:getSize()

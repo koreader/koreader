@@ -516,20 +516,47 @@ end
 
 function ReaderMenu:onRebuildMenu()
     local was_open = self.menu_container ~= nil
-    local state
+    local state, old_dimen
     if was_open and self.menu_container[1] then
-        state = self.menu_container[1]:getState()
+        local menu = self.menu_container[1]
+        state = menu:getState()
+        old_dimen = menu.dimen:copy()
+    end
+    -- Whatever was opened on top of the menu (e.g., an InputDialog) has to stay on top.
+    local above = was_open and UIManager:getWidgetAbove(self.menu_container)
+    -- Only resume what we suspended ourselves (suspensions aren't reentrant).
+    local own_suspend = was_open and not UIManager:getSuspendRepaints()
+    if own_suspend then
+        UIManager:setSuspendRepaints(true)
     end
     self:teardownMenu()
 
     if was_open then
         UIManager:nextTick(function()
             self:onShowMenu(nil, true)
-            local menu = self.menu_container[1]
-            if state and menu.restoreState then
-                menu:restoreState(state.path_stack, state.page)
+            local new_menu = self.menu_container and self.menu_container[1]
+            if state and new_menu and new_menu.restoreState then
+                new_menu:restoreState(state.path_stack, state.page)
             end
-            UIManager:show(self.menu_container)
+            -- updateItems' setDirty was a NOP, so is_fresh was never cleared.
+            new_menu.is_fresh = false
+            UIManager:showBelow(self.menu_container, above)
+            if own_suspend then
+                UIManager:setSuspendRepaints(false)
+            end
+            -- Dirty flags were dropped while suspended. If the new menu is at least as tall as the old one,
+            -- nothing underneath is exposed, so flagging it is enough (anything above it gets repainted too);
+            -- otherwise repaint the whole stack. Same logic as TouchMenu:updateItems' keep_bg.
+            local keep_bg = old_dimen and new_menu and new_menu.dimen.h >= old_dimen.h
+            -- Refresh the union of the old and new menu regions in a single pass. The function form
+            -- is evaluated after painting, when the new dimen is fully known.
+            UIManager:setDirty(keep_bg and self.menu_container or "all", function()
+                local region = new_menu and new_menu.dimen
+                if old_dimen then
+                    region = region and old_dimen:combine(region) or old_dimen
+                end
+                return "ui", region
+            end)
         end)
     end
 end

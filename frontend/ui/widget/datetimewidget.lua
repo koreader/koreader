@@ -172,6 +172,7 @@ function DateTimeWidget:registerKeyEvents()
         end -- if self.nb_pickers
     end -- if Device:hasDPad() and Device:useDPadAsActionKeys()
 end
+-- DateTimeWidget.onPhysicalKeyboardConnected handled by FocusManager
 
 function DateTimeWidget:createLayout()
     -- Empty table w/ the methods we use NOP'ed

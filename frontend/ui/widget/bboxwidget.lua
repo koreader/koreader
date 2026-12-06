@@ -49,18 +49,26 @@ function BBoxWidget:init()
                 }
             }
         }
-    else
-        self._confirm_stage = 1 -- 1 for left-top, 2 for right-bottom
+    end
+    self:registerKeyEvents()
+end
+
+function BBoxWidget:registerKeyEvents()
+    if Device:hasDPad() then
+        if not self._confirm_stage then
+            self._confirm_stage = 1 -- 1 for left-top, 2 for right-bottom
+        end
         self.key_events.MoveIndicatorUp    = { { "Up" },    event="MoveIndicator", args = { 0, -1 } }
         self.key_events.MoveIndicatorDown  = { { "Down" },  event="MoveIndicator", args = { 0, 1 } }
         self.key_events.MoveIndicatorLeft  = { { "Left" },  event="MoveIndicator", args = { -1, 0 } }
         self.key_events.MoveIndicatorRight = { { "Right" }, event="MoveIndicator", args = { 1, 0 } }
+        self.key_events.Select = { { "Press" } }
     end
     if Device:hasKeys() then
         self.key_events.Close = { { Device.input.group.Back } }
-        self.key_events.Select = { { "Press" } }
     end
 end
+BBoxWidget.onPhysicalKeyboardConnected = BBoxWidget.registerKeyEvents
 
 function BBoxWidget:getSize()
     return self.view.dimen
