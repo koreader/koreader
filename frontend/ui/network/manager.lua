@@ -467,23 +467,31 @@ function NetworkMgr:promptWifiOn(complete_callback)
         return
     end
 
-    UIManager:show(ConfirmBox:new{
+    local confirm_box
+    confirm_box = ConfirmBox:new{
         text = _("Do you want to turn on Wi-Fi?"),
         ok_text = _("Turn on"),
+        keep_dialog_open = true,
         ok_callback = function()
+            UIManager:close(confirm_box)
             self:toggleWifiOn(complete_callback)
         end,
-    })
+    }
+    UIManager:show(confirm_box)
 end
 
 function NetworkMgr:promptWifiOff(complete_callback)
-    UIManager:show(ConfirmBox:new{
+    local confirm_box
+    confirm_box = ConfirmBox:new{
         text = _("Do you want to turn off Wi-Fi?"),
         ok_text = _("Turn off"),
+        keep_dialog_open = true,
         ok_callback = function()
+            UIManager:close(confirm_box)
             self:toggleWifiOff(complete_callback)
         end,
-    })
+    }
+    UIManager:show(confirm_box)
 end
 
 -- NOTE: Currently only has a single caller, the Menu entry, so it's always flagged as interactive
