@@ -61,8 +61,8 @@ describe("TextBoxWidget module", function()
                 dimen = { x = 0, y = 0 },
                 face = Font:getFace("cfont", 25),
                 text = "これは辞書です",
-                width = 400,
-                height = 100,
+                width = 400, -- unscaled_size_check: ignore
+                height = 100, -- unscaled_size_check: ignore
                 use_xtext = use_xtext,
                 highlight_text_selection = true,
             }
