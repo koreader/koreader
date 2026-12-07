@@ -233,12 +233,14 @@ if [ "${STOP_FRAMEWORK}" = "yes" ]; then
 fi
 
 # Normalize a version string for easy numeric comparisons (e.g., 5.16.2.1.1 -> 5016002)
-# NOTE: No awk here: on a KindleBasic5 with firmware 5.20.2, awk segfaults,
-#       which made every version check fail and sent us down the old-firmware path.
-#       It only relies on shell builtins (read and arithmetic), not on any external tool.
+# NOTE: No awk here: on a KindleBasic5 with firmware 5.20.2, awk segfaults.
 version() {
     echo "$@" | {
         IFS=. read -r major minor patch _
+        # Strip leading zeros, so that e.g. 08 isn't read as an (invalid) octal number
+        major="${major#"${major%%[!0]*}"}"
+        minor="${minor#"${minor%%[!0]*}"}"
+        patch="${patch#"${patch%%[!0]*}"}"
         echo $((${major:-0} * 1000000 + ${minor:-0} * 1000 + ${patch:-0}))
     }
 }
