@@ -177,7 +177,7 @@ function ReaderFont:onReadSettings(config)
     self.ui.document:setInterlineSpacePercent(self.configurable.line_spacing)
     self.ui.document:setGammaIndex(self.configurable.font_gamma)
 
-    -- We can get subpixel fractional positionning when with kerning
+    -- We can get subpixel fractional positioning when with kerning
     -- mode "best" (which is using Harfbuzz).
     -- This setting accepts a strength from 0 to 3, with 0 disabling
     -- the feature. Strength 1, 2 and 3 bound the positioning error

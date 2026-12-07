@@ -886,7 +886,7 @@ function DictQuickLookup:_getButtonPool()
                                 end,
                             },
                         }
-                        -- Show them in reverse, so first/prefered ones are at the bottom near the button where the user tap'ed
+                        -- Show them in reverse, so first/preferred ones are at the bottom near the button where the user tap'ed
                         table.insert(lang_buttons, 1, row)
                     end
                     local search_btn = self.button_table:getButtonById("search")
@@ -1102,7 +1102,7 @@ function DictQuickLookup:buildButtonLayout()
 
     -- Make shrinkable paired buttons smaller when they share a 4-button row.
     if has_shrinkable_buttons then
-        -- 15% * 2 = 30%, thus we allow 70% for the remaing two buttons
+        -- 15% * 2 = 30%, thus we allow 70% for the remaining two buttons
         -- so 35% each, which is roughly the size of buttons in a 3-button row.
         local fifteen_percent = math.floor(buttons_width * 0.15)
 
