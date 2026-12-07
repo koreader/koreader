@@ -486,7 +486,7 @@ local dispatcher_menu_order = {
     "translate_page",
     ----
     "set_inverse_reading_order",
-    "set_invert_ui_layout",,
+    "set_invert_ui_layout",
     "toggle_page_change_animation",
     "toggle_handmade_toc",
     "toggle_handmade_flows",
