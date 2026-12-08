@@ -396,6 +396,9 @@ function DeviceListener:onSwapPageTurnButtons(side)
         end
     end
     Notification:notify(new_text)
+    if self.view then
+        self.view.footer:maybeUpdateFooter({ "page_turning_inverted" })
+    end
     return true
 end
 
@@ -468,8 +471,8 @@ function DeviceListener:onRequestPowerOff()
 end
 
 function DeviceListener:onFullRefresh()
-    if self.ui and self.ui.view then
-        self.ui:handleEvent(Event:new("UpdateFooter", self.ui.view.footer_visible))
+    if self.view then
+        self.view.footer:maybeUpdateFooter()
     end
     UIManager:setDirty(nil, "full")
 end
@@ -478,6 +481,25 @@ end
 -- It's also helpful when the IgnoreTouchInput event is emitted by Dispatcher through other means than Gestures.
 function DeviceListener:onResume()
     UIManager:setIgnoreTouchInput(false)
+end
+
+if Device:isEmulator() then
+    local InfoMessage = require("ui/widget/infomessage")
+    --- @todo This method is for debugging purposes only and should be kept in sync with externalkeyboard.koplugin
+    function DeviceListener:onDebugToggleKeyboard()
+        local connected = not Device:hasKeyboard()
+        Device.hasKeyboard = function() return connected end
+        Device.hasKeys = function() return connected end
+        Device.hasDPad = function() return connected end
+        local message = connected and _("Keyboard connected") or _("Keyboard disconnected")
+        UIManager:show(InfoMessage:new{
+            text = message,
+            timeout = 1,
+        })
+        UIManager:scheduleIn(0.5, function()
+            UIManager:broadcastEvent(Event:new(connected and "PhysicalKeyboardConnected" or "PhysicalKeyboardDisconnected"))
+        end)
+    end
 end
 
 return DeviceListener

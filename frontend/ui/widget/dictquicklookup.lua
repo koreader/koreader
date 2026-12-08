@@ -285,7 +285,27 @@ function DictQuickLookup:init()
                     range = range,
                 },
                 -- callback function when HoldReleaseText is handled as args
-                args = function(text, hold_duration)
+                args = function(text, hold_duration, pos0, pos1)
+                    if self.ui and self.ui.languagesupport and self.ui.languagesupport:hasActiveLanguagePlugins() and pos0 and pos1 then
+                        local lang = self.lang
+                        local textbox = nil
+                        if self.stw_widget then
+                            textbox = self.stw_widget.text_widget
+                        end
+
+                        if textbox and textbox.charlist then
+                            local result = self.ui.languagesupport:improveWordSelection({
+                                text = text,
+                                pos0 = pos0,
+                                pos1 = pos1,
+                            }, textbox, lang)
+
+                            if result then
+                                text = result.text
+                            end
+                        end
+                    end
+
                     -- short hold: same domain; long hold (>=3s): switch domain
                     self:lookupDictionaryOrWikipedia(text, hold_duration >= time.s(3))
                 end
@@ -886,7 +906,7 @@ function DictQuickLookup:_getButtonPool()
                                 end,
                             },
                         }
-                        -- Show them in reverse, so first/prefered ones are at the bottom near the button where the user tap'ed
+                        -- Show them in reverse, so first/preferred ones are at the bottom near the button where the user tap'ed
                         table.insert(lang_buttons, 1, row)
                     end
                     local search_btn = self.button_table:getButtonById("search")
@@ -1102,7 +1122,7 @@ function DictQuickLookup:buildButtonLayout()
 
     -- Make shrinkable paired buttons smaller when they share a 4-button row.
     if has_shrinkable_buttons then
-        -- 15% * 2 = 30%, thus we allow 70% for the remaing two buttons
+        -- 15% * 2 = 30%, thus we allow 70% for the remaining two buttons
         -- so 35% each, which is roughly the size of buttons in a 3-button row.
         local fifteen_percent = math.floor(buttons_width * 0.15)
 

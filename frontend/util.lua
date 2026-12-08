@@ -1435,7 +1435,7 @@ end
 
 --- Encode URL also known as percent-encoding see https://en.wikipedia.org/wiki/Percent-encoding
 --- @string text the string to encode
---- @string preserve_chars a string containing all the charactes to preserve unencoded - e.g. "/"
+--- @string preserve_chars a string containing all the characters to preserve unencoded - e.g. "/"
 --- @treturn encode string
 --- Originally taken from https://gist.github.com/liukun/f9ce7d6d14fa45fe9b924a3eed5c3d99
 --- Modified to comply with RFC 3986's unreserved characters definition:

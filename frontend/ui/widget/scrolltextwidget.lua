@@ -122,13 +122,16 @@ function ScrollTextWidget:init()
             }
         end
     end
+    self:registerKeyEvents()
+end
+
+function ScrollTextWidget:registerKeyEvents()
     if Device:hasKeys() then
-        self.key_events = {
-            ScrollDown = { { Input.group.PgFwd } },
-            ScrollUp = { { Input.group.PgBack } },
-        }
+        self.key_events.ScrollDown = { { Input.group.PgFwd } }
+        self.key_events.ScrollUp = { { Input.group.PgBack } }
     end
 end
+ScrollTextWidget.onPhysicalKeyboardConnected = ScrollTextWidget.registerKeyEvents
 
 function ScrollTextWidget:unfocus()
     self.text_widget:unfocus()

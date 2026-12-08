@@ -55,6 +55,7 @@ local ReaderView = OverlapGroup:extend{
     emitHintPageEvent = nil,
 
     -- visible area within current viewing page
+    -- NOTE: changes to this and page_area must publish ViewRecalculate.
     visible_area = nil,
     -- dimen for current viewing page
     page_area = nil,
@@ -626,7 +627,7 @@ function ReaderView:drawXPointerSavedHighlight(bb, x, y)
                 -- first check if this item is on current page
                 local start_pos = self.document:getPosFromXPointer(item.pos0)
                 if start_pos > cur_view_bottom then break end -- this and all next highlights are after the current page
-                local end_pos = self.document:getPosFromXPointer(item.pos1)
+                local end_pos = select(3, self.document:getPosFromXPointer(item.pos1)) -- use xp rect bottom
                 if end_pos >= cur_view_top then
                     local boxes = self.document:getScreenBoxesFromPositions(item.pos0, item.pos1, true) -- get_segments=true
                     if boxes then
@@ -892,6 +893,7 @@ function ReaderView:restoreViewContext(ctx)
             self.state = ctx[1]
             self.visible_area = ctx[2]
             self.page_area = ctx[3]
+            self.ui:handleEvent(Event:new("ViewRecalculate", self.visible_area, self.page_area))
             return true
         end
     end
@@ -1073,6 +1075,9 @@ function ReaderView:onReaderFooterVisibilityChange()
             self.ui:handleEvent(Event:new("SetDimensions", Screen:getSize()))
             self.visible_area.x = x
             self.visible_area.y = y
+            if not self.page_scroll then
+                self.ui:handleEvent(Event:new("ViewRecalculate", self.visible_area, self.page_area))
+            end
 
             -- Now, for scroll mode, ReaderView:recalculate does *not* affect any of the actual page_states,
             -- so we'll fudge the bottom page's visible area ourselves,
@@ -1359,6 +1364,7 @@ function ReaderView:onToggleReadingOrder(toggle)
         local is_rtl = self.inverse_reading_order ~= BD.mirroredUILayout() -- mirrored reading
         Notification:notify(is_rtl and _("RTL page turning.") or _("LTR page turning."))
     end
+    self.footer:maybeUpdateFooter({ "page_turning_inverted" })
     return true
 end
 

@@ -55,6 +55,32 @@ describe("TextBoxWidget module", function()
         ]]--
     end)
 
+    for _, use_xtext in ipairs{ true, false } do
+        it("should apply a language-plugin highlight after hold release with use_xtext=" .. tostring(use_xtext), function()
+            local tw = TextBoxWidget:new{
+                dimen = { x = 0, y = 0 },
+                face = Font:getFace("cfont", 25),
+                text = "これは辞書です",
+                width = 400, -- unscaled_size_check: ignore
+                height = 100, -- unscaled_size_check: ignore
+                use_xtext = use_xtext,
+                highlight_text_selection = true,
+            }
+
+            local selection = tw:getLanguageSupportCallbacks().get_selection(4, 5)
+
+            assert.same({ text = "辞書", pos0 = 4, pos1 = 5 }, selection)
+            assert.is_nil(tw.hold_start_pos)
+            assert.equal(4, tw.highlight_start_idx)
+            assert.equal(5, tw.highlight_end_idx)
+            assert.is_not_nil(tw.highlight_rects)
+            assert.is_true(#tw.highlight_rects > 0)
+            assert.is_true(tw:clearHighlight())
+            assert.is_nil(tw.highlight_rects)
+            tw:free()
+        end)
+    end
+
     it("should build text cache correctly", function()
         local tw = TextBoxWidget:new{
             dimen = {x = 0, y = 0},

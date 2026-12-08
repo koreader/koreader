@@ -78,7 +78,7 @@ function ReaderAnnotation:buildAnnotation(bm, highlights, init)
         page             = bm.page,     -- highlight location, xPointer or number (pdf)
         pos0             = bm.pos0,     -- highlight start position, xPointer (== page) or table (pdf)
         pos1             = bm.pos1,     -- highlight end position, xPointer or table (pdf)
-        epubcfi          = bm.epubcfi,  -- epubcfi, based on pos0/pos1 xPointers, not used by pdf
+        epubcfi          = nil,         -- epubcfi, based on pos0/pos1 xPointers, not used by pdf
         pboxes           = hl.pboxes,   -- pdf pboxes, used only and changeable by addMarkupAnnotation
         ext              = hl.ext,      -- pdf multi-page highlight
     }
@@ -402,22 +402,22 @@ function ReaderAnnotation:isItemInPositionOrderRolling(a, b)
     end
     local a_page = self.document:getPageFromXPointer(a.page)
     local b_page = self.document:getPageFromXPointer(b.page)
-    if a_page ~= b_page then
-        return a_page < b_page
-    end
-    -- same page
-    if (not a.drawer) ~= (not b.drawer) then -- comparing a page bookmark and a highlight
-        return not a.drawer -- sort page bookmark before highlights
-    end
-    local compare_xp = self.document:compareXPointers(a.page, b.page)
-    if a.drawer and compare_xp == 0 then -- both highlights with the same start, compare ends
-        order = self:getInvalidXPointersOrder(a, b, "pos1")
-        if order ~= nil then
-            return order
+    if a_page == b_page then -- both items in the same page
+        if (a.drawer and b.drawer) -- both items are highlights, compare positions
+                or (not a.drawer and not b.drawer and a.datetime and b.datetime) then -- both are page bookmarks
+            local compare_xp = self.document:compareXPointers(a.page, b.page)
+            if compare_xp == 0 then -- both highlights with the same start, compare ends
+                order = self:getInvalidXPointersOrder(a, b, "pos1")
+                if order ~= nil then
+                    return order
+                end
+                return self.document:compareXPointers(a.pos1, b.pos1) > 0
+            end
+            return compare_xp > 0
         end
-        return self.document:compareXPointers(a.pos1, b.pos1) > 0
+        return not a.drawer -- have page bookmarks before highlights
     end
-    return compare_xp > 0
+    return a_page < b_page
 end
 
 function ReaderAnnotation:isItemInPositionOrderPaging(a, b)
@@ -559,10 +559,10 @@ function ReaderAnnotation:getNumberOfAnnotations()
     return #self.annotations
 end
 
-function ReaderAnnotation:getNumberOfHighlightsAndNotes() -- for Statistics plugin
+function ReaderAnnotation:getNumberOfHighlightsAndNotes(annotations)
     local highlights = 0
     local notes = 0
-    for _, item in ipairs(self.annotations) do
+    for _, item in ipairs(annotations or self.annotations) do
         if item.drawer then
             if item.note then
                 notes = notes + 1

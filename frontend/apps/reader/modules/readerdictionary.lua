@@ -661,7 +661,7 @@ function ReaderDictionary:_genCustomizeButtonsMenu()
         })
     end
 
-    -- This rebuillds the row menu based on changes in the layout.
+    -- This rebuilds the row menu based on changes in the layout.
     local row_menu_start_idx = #customize_buttons_menu + 1
     function rebuildRowMenu()
         while #customize_buttons_menu >= row_menu_start_idx do
