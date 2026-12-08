@@ -1215,6 +1215,9 @@ function Menu:switchItemTable(new_title, new_item_table, itemnumber, itemmatch, 
         self.page = 1
     elseif itemnumber >= 0 then
         itemnumber = math.min(itemnumber, #self.item_table)
+        if new_item_table and self.items_max_lines then
+            self:setupItemHeights()
+        end
         self.page = self:getPageNumber(itemnumber)
         -- Draw the focus in FileChooser when it has focused_path (i.e. itemmatch), except ".." item
         if self.path ~= nil and type(itemmatch) == "table" and not self.item_table[itemnumber].is_go_up then
