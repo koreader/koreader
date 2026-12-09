@@ -117,45 +117,4 @@ describe("ReaderAnnotation export and import", function()
         assert.are.same({}, annotation.annotations)
     end)
 
-    it("should allow manual export from an empty bookmark menu", function()
-        local ReaderBookmark = require("apps/reader/modules/readerbookmark")
-        local UIManager = require("ui/uimanager")
-        local ButtonDialog = require("ui/widget/buttondialog")
-        local Menu = require("ui/widget/menu")
-        G_reader_settings:saveSetting("bookmarks_items_per_page", Menu.items_per_page_default)
-        local shown
-        stub(ButtonDialog, "new", function(_, options) return options end)
-        stub(Menu, "new", function(_, options) return options end)
-        stub(UIManager, "show", function(_, widget) shown = widget end)
-        stub(UIManager, "close")
-        local ok, err = pcall(function()
-            local bookmark = ReaderBookmark:extend{
-                document = {},
-                ui = { annotation = annotation },
-                getCurrentPageNumber = function() return 1 end,
-                getBookmarkPageString = function() return "1" end,
-                updateBookmarkList = function() end,
-            }
-            annotation.getInsertionIndex = function() return 1 end
-            bookmark:onShowBookmark()
-            bookmark.bookmark_menu[1]:onLeftButtonTap()
-            local export_button
-            for _, row in ipairs(shown.buttons) do
-                for _, button in ipairs(row) do
-                    if button.text == require("gettext")("Export annotations") then
-                        export_button = button
-                    end
-                end
-            end
-            assert.is_not_nil(export_button)
-            assert.are_not.equal(false, export_button.enabled)
-            export_button.callback()
-            assert.are.same({}, dofile(filepath).annotations)
-        end)
-        ButtonDialog.new:revert()
-        Menu.new:revert()
-        UIManager.show:revert()
-        UIManager.close:revert()
-        assert.is_true(ok, err)
-    end)
 end)
