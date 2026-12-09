@@ -1326,6 +1326,33 @@ local MCP_TOOLS = {
         description = "Return the current screen as a PNG image.",
         inputSchema = { type = "object" },
     },
+    {
+        name = "key",
+        description = "Press and release a key, e.g. Up, Down, Left, Right, Press, Back, Menu, RPgFwd, RPgBack.",
+        inputSchema = {
+            type = "object",
+            properties = { key = { type = "string" } },
+            required = { "key" },
+        },
+    },
+    {
+        name = "tap",
+        description = "Tap the screen at the given screenshot pixel coordinates.",
+        inputSchema = {
+            type = "object",
+            properties = { x = { type = "number" }, y = { type = "number" } },
+            required = { "x", "y" },
+        },
+    },
+    {
+        name = "type",
+        description = "Type text into the focused input field.",
+        inputSchema = {
+            type = "object",
+            properties = { text = { type = "string" } },
+            required = { "text" },
+        },
+    },
 }
 
 function HttpInspector:callMcpTool(name, args)
@@ -1351,7 +1378,22 @@ function HttpInspector:callMcpTool(name, args)
             table.insert(out, ok and json or tostring(res[i]))
         end
         return { type = "text", text = table.concat(out, "\n") }
+    elseif name == "key" then
+        local key = require("device/key"):new(tostring(args.key), {})
+        UIManager:sendEvent(Event:new("KeyPress", key))
+        UIManager:sendEvent(Event:new("KeyRelease", key))
+    elseif name == "tap" then
+        UIManager:sendEvent(Event:new("Gesture", {
+            ges = "tap",
+            pos = require("ui/geometry"):new{ x = args.x, y = args.y, w = 0, h = 0 },
+            time = require("ui/time").now(),
+        }))
+    elseif name == "type" then
+        UIManager:sendEvent(Event:new("TextInput", tostring(args.text)))
+    else
+        return
     end
+    return { type = "text", text = "OK" }
 end
 
 -- Minimal MCP server (Streamable HTTP transport, JSON responses only)
@@ -1377,7 +1419,11 @@ function HttpInspector:handleMcp(body, reqinfo)
     elseif req.method == "tools/list" then
         result = { tools = MCP_TOOLS }
     elseif req.method == "tools/call" then
-        local content, is_error = self:callMcpTool(params.name, params.arguments or {})
+        local content, is_error
+        ok, content, is_error = pcall(self.callMcpTool, self, params.name, params.arguments or {})
+        if not ok then
+            content, is_error = { type = "text", text = tostring(content) }, true
+        end
         if content then
             result = { content = { content }, isError = is_error or false }
         else
