@@ -8,7 +8,6 @@ local SpinWidget = require("ui/widget/spinwidget")
 local UIManager = require("ui/uimanager")
 local filemanagerutil = require("apps/filemanager/filemanagerutil")
 local _ = require("gettext")
-local Screen = Device.screen
 local T = require("ffi/util").template
 
 local ReaderBookmark = InputContainer:extend{
