@@ -32,6 +32,8 @@ local ReaderPaging = InputContainer:extend{
     current_page = 0,
     number_of_pages = 0,
     overlap = Screen:scaleBySize(G_defaults:readSetting("DOVERLAPPIXELS")),
+    -- Continuous view: how far left the pages are moved, when free zoom makes them wider than the view
+    page_scroll_x = 0,
 
     page_flipping_mode = false,
     bookmark_flipping_mode = false,
@@ -312,6 +314,7 @@ function ReaderPaging:enterSkimMode()
             text_wrap    = self.view.document.configurable.text_wrap,
             page_scroll  = self.view.page_scroll,
             zoom_mode    = self.view.zoom_mode,
+            free_zoom    = self.ui.zooming:getFreeZoom(),
             current_page = self.current_page,
             location     = self:getBookLocation(),
         }
@@ -326,7 +329,11 @@ function ReaderPaging:exitSkimMode()
     if self.skim_backup then
         self.view.document.configurable.text_wrap = self.skim_backup.text_wrap
         self.view.page_scroll = self.skim_backup.page_scroll
-        self.ui.zooming:onSetZoomMode(self.skim_backup.zoom_mode)
+        if self.skim_backup.free_zoom then
+            self.ui.zooming:setFreeZoom(self.skim_backup.free_zoom)
+        else
+            self.ui.zooming:onSetZoomMode(self.skim_backup.zoom_mode)
+        end
         self.ui.zooming:onReZoom()
         if self.current_page == self.skim_backup.current_page then
             -- if SkimToWidget is closed on the start page, restore exact location
@@ -374,6 +381,11 @@ function ReaderPaging:onSwipe(_, ges)
         UIManager.currently_scrolling = false
         self._pan_page_states_to_restore = nil
     end
+    if self.view.panning_visible_area and not self.page_flipping_mode then
+        -- A drag of the zoomed page (see onPan) that ended fast: not meant to turn the page
+        self.view:PanningStop()
+        return true
+    end
     local direction = BD.flipDirectionIfMirroredUILayout(ges.direction)
     if self.bookmark_flipping_mode then
         self:bookmarkFlipping(self.current_page, ges)
@@ -411,7 +423,11 @@ function ReaderPaging:onPan(_, ges)
         else
             self.view:PanningStart(-ges.relative.x, -ges.relative.y)
         end
-    elseif ges.direction == "north" or ges.direction == "south" or self._pan_started then
+    elseif self.zoom_mode == "free" and not self.view.page_scroll and not ges.mousewheel_direction then
+        -- Zoomed with pinch and spread: drag the page
+        self.view:PanningStart(-ges.relative.x, -ges.relative.y)
+    elseif ges.direction == "north" or ges.direction == "south" or self._pan_started
+            or (self.zoom_mode == "free" and self.view.page_scroll and not ges.mousewheel_direction) then
         if ges.mousewheel_direction and not self.view.page_scroll then
             -- Mouse wheel generates a Pan event: in page mode, move one
             -- page per event. Scroll mode is handled in the 'else' branch
@@ -423,6 +439,8 @@ function ReaderPaging:onPan(_, ges)
                 -- Re-init state variables
                 self._pan_has_scrolled = false
                 self._pan_prev_relative_y = 0
+                self._pan_prev_relative_x = 0
+                self._pan_scroll_x_to_restore = self.page_scroll_x
                 self._pan_to_scroll_later = 0
                 self._pan_real_last_time = 0
                 if ges.mousewheel_direction then
@@ -492,6 +510,16 @@ function ReaderPaging:onPan(_, ges)
             else
                 self._pan_to_scroll_later = self._pan_to_scroll_later + scroll_dist
             end
+            -- Pages wider than the view (free zoom, see ReaderZooming:pinchZoom): follow the finger across too,
+            -- once the activation delay is over
+            if self.zoom_mode == "free" and not self._pan_activation_time then
+                local dist_x = self._pan_prev_relative_x - ges.relative.x
+                self._pan_prev_relative_x = ges.relative.x
+                if self:scrollPagesX(dist_x) then
+                    self._pan_has_scrolled = true
+                    UIManager.currently_scrolling = true
+                end
+            end
         end
     end
     return true
@@ -504,6 +532,9 @@ function ReaderPaging:onPanRelease(_, ges)
         else
             self.view:PanningStop()
         end
+    elseif self.view.panning_visible_area then
+        -- End of a drag of the zoomed page (see onPan)
+        self.view:PanningStop()
     else
         if self._pan_has_scrolled and self._pan_to_scroll_later ~= 0 then
             self:onPanningRel(self._pan_to_scroll_later)
@@ -529,6 +560,7 @@ function ReaderPaging:onHandledAsSwipe()
         -- top or bottom menus
         if self._pan_has_scrolled then
             self.view.page_states = self._pan_page_states_to_restore
+            self.page_scroll_x = self._pan_scroll_x_to_restore
             self:_gotoPage(self.view.page_states[#self.view.page_states].page, "scrolling")
             UIManager:setDirty(self.view.dialog, "ui")
         end
@@ -537,11 +569,18 @@ function ReaderPaging:onHandledAsSwipe()
         self._pan_has_scrolled = false
         UIManager.currently_scrolling = false
     end
+    if self.view.panning_visible_area and not self.page_flipping_mode then
+        -- Same for a drag of the zoomed page (see onPan): put the page back where it was
+        self.view:PanningStart(0, 0)
+        self.view:PanningStop()
+    end
     return true
 end
 function ReaderPaging:onZoomModeUpdate(new_mode)
     -- we need to remember zoom mode to handle page turn event
     self.zoom_mode = new_mode
+    -- Only free zoom moves the pages of continuous view across: start the next one from their left edge
+    self.page_scroll_x = 0
 end
 
 function ReaderPaging:onPageUpdate(new_page_no, orig_mode)
@@ -723,6 +762,11 @@ function ReaderPaging:onUpdateScrollPageSaturation(saturation)
     return true
 end
 
+-- Continuous view: page_scroll_x within a page of area page_area, shown in a view of width w
+function ReaderPaging:getPageScrollX(page_area, w)
+    return math.max(0, math.min(self.page_scroll_x, page_area.w - w))
+end
+
 function ReaderPaging:getNextPageState(blank_area, image_offset)
     local page_area = self.view:getPageArea(
         self.view.state.page,
@@ -730,7 +774,7 @@ function ReaderPaging:getNextPageState(blank_area, image_offset)
         self.view.state.rotation)
     local visible_area = Geom:new{x = 0, y = 0}
     visible_area.w, visible_area.h = blank_area.w, blank_area.h
-    visible_area.x, visible_area.y = page_area.x, page_area.y
+    visible_area.x, visible_area.y = page_area.x + self:getPageScrollX(page_area, blank_area.w), page_area.y
     visible_area = visible_area:shrinkInside(page_area, image_offset.x, image_offset.y)
     -- shrink blank area by the height of visible area
     blank_area.h = blank_area.h - visible_area.h
@@ -757,7 +801,7 @@ function ReaderPaging:getPrevPageState(blank_area, image_offset)
         self.view.state.rotation)
     local visible_area = Geom:new{x = 0, y = 0}
     visible_area.w, visible_area.h = blank_area.w, blank_area.h
-    visible_area.x = page_area.x
+    visible_area.x = page_area.x + self:getPageScrollX(page_area, blank_area.w)
     visible_area.y = page_area.y + page_area.h - visible_area.h
     visible_area = visible_area:shrinkInside(page_area, image_offset.x, image_offset.y)
     -- shrink blank area by the height of visible area
@@ -797,7 +841,7 @@ end
 
 function ReaderPaging:updateBottomPageState(state, blank_area, offset)
     local visible_area = Geom:new{
-        x = state.page_area.x,
+        x = state.visible_area.x,
         y = state.visible_area.y + state.visible_area.h - blank_area.h,
         w = blank_area.w,
         h = blank_area.h,
@@ -906,6 +950,40 @@ function ReaderPaging:onScrollPanRel(diff)
     return true
 end
 
+--- Continuous view: move the pages left by dist (right if negative), as far as the widest of them allows.
+--- Returns true if they moved.
+function ReaderPaging:scrollPagesX(dist)
+    local view_w = self.view.visible_area.w
+    local max_x = 0
+    for _, state in ipairs(self.view.page_states) do
+        max_x = math.max(max_x, state.page_area.w - view_w)
+    end
+    local x = math.max(0, math.min(self.page_scroll_x + dist, max_x))
+    if x == self.page_scroll_x then return end
+    self.page_scroll_x = x
+    -- New states, as onHandledAsSwipe may put the current ones back
+    local page_states = {}
+    for i, state in ipairs(self.view.page_states) do
+        state = copyPageState(state)
+        state.visible_area.x = state.page_area.x + self:getPageScrollX(state.page_area, view_w)
+        page_states[i] = state
+    end
+    self.view.page_states = page_states
+    UIManager:setDirty(self.view.dialog, "partial")
+    return true
+end
+
+--- Continuous view: show the point (x, y) of page page, at zoom 1, at the point (view_x, view_y) of the view.
+function ReaderPaging:scrollToPagePoint(page, x, y, view_x, view_y)
+    -- Page states from the top of that page, at its zoom
+    self:setPagePosition(page, 0)
+    self.ui:handleEvent(Event:new("PageUpdate", page))
+    local state = self.view.page_states[1]
+    if not state then return end
+    self:scrollPagesX(x * state.zoom - state.visible_area.x - (view_x - state.offset.x))
+    self:onPanningRel(y * state.zoom - state.visible_area.y - (view_y - state.offset.y))
+end
+
 function ReaderPaging:onScrollPageRel(page_diff, no_page_turn)
     if no_page_turn then return end -- see ReaderPaging:onGotoViewRel
     if page_diff == 0 then return true end
@@ -982,7 +1060,8 @@ function ReaderPaging:onGotoPageRel(diff, no_page_turn)
         x_diff = -x_diff
     end
 
-    if self.zoom_mode ~= "free" then
+    -- Free zoom stays put in page flipping mode; elsewhere (pinch and spread, keys) it pans like manual zoom
+    if self.zoom_mode ~= "free" or not self.page_flipping_mode then
         x_pan_off = Math.roundAwayFromZero(self.view.visible_area[w] * h_progress * x_diff)
         y_pan_off = Math.roundAwayFromZero(self.view.visible_area[h] * v_progress * y_diff)
     end
