@@ -1683,14 +1683,15 @@ function FileManagerCollection:genBookmarkBrowserButton(files, caller_pre_callba
                 caller_pre_callback()
             end
             local BookmarkBrowser = require("ui/widget/bookmarkbrowser")
-            BookmarkBrowser:show(files, self.ui)
+            BookmarkBrowser:new{ ui = self.ui }:show(files)
         end,
     }
 end
 
 function FileManagerCollection:onShowBookmarkBrowser()
     local BookmarkBrowser = require("ui/widget/bookmarkbrowser")
-    BookmarkBrowser:showSourceDialog(self.ui)
+    BookmarkBrowser:new{ ui = self.ui }:showSourceDialog()
+    return true
 end
 
 return FileManagerCollection
