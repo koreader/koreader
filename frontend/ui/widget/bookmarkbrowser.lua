@@ -964,9 +964,9 @@ function BookmarkBrowser:showBookDialog(item)
                 callback = function()
                     UIManager:close(book_dialog)
                     local enabled = self.filter_table.enabled_books_nb == 1 or nil
-                    for i, book in ipairs(self.books) do
+                    for i, book_ in ipairs(self.books) do
                         if i ~= item.self_books_idx then
-                            book.enabled = enabled
+                            book_.enabled = enabled
                         end
                     end
                     self.filter_table.enabled_books_nb = enabled and #self.books or 1
@@ -1602,7 +1602,7 @@ function BookmarkBrowser:showBookmarkDetails(item_or_index)
             self:updateBookmarkList(idx)
             self:showBookmarkDetails(item_table[idx])
         else
-            self:showBookmarkDetails(idx, ui)
+            self:showBookmarkDetails(idx)
         end
     end
     local function _showPrevBookmarkDetails()
