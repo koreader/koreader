@@ -54,6 +54,10 @@ function SimpleTCPServer:waitEvent()
             if data == "" then -- proper empty line after request headers
                 table.insert(lines, data) -- keep it in content
                 data = table.concat(lines, "\r\n")
+                local length = tonumber(data:lower():match("\ncontent%-length: *(%d+)"))
+                if length and length > 0 then
+                    data = data .. "\r\n" .. (client:receive(length) or "")
+                end
                 logger.dbg("SimpleTCPServer: Received data: ", data)
                 -- Give us more time to process the request and send the response
                 client:settimeout(0.5, "t")
