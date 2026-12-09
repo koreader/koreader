@@ -168,13 +168,14 @@ if [ -e "/etc/init.d/z-nickel-hardware-status" ] || [ -e "/etc/init.d/display-in
         wait_for_exit pulseaudio
     fi
     if grep -q "speech-dispatcher" "/etc/rc.local"; then
-        killall -q speech-dispatcher speech-dispatch
+        killall -q speech-dispatcher
         wait_for_exit speech-dispatch
     fi
     if grep -q "multilog" "/etc/rc.local"; then
         killall -q multilog
         wait_for_exit multilog
     fi
+    # v5 only (removed in v6)
     if [ -e "/etc/init.d/z-nickel-hardware-status" ]; then
         /etc/init.d/z-nickel-hardware-status
     fi
