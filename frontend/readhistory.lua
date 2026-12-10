@@ -303,12 +303,8 @@ function ReadHistory:removeItemByPath(path)
 end
 
 function ReadHistory:removeItem(item, idx, no_flush)
-    -- Entries with the same time are not always in alphabetical order (books opened within
-    -- the same second are in opening order), so look the entry up by file, not by time.
-    local index = idx or self:getIndexByFile(item.file)
-    if index then
-        table.remove(self.hist, index)
-    end
+    local index = idx or self:getIndexByTime(item.time, item.file:gsub(".*/", ""))
+    table.remove(self.hist, index)
     os.remove(DocSettings:getHistoryPath(item.file))
     if not no_flush then
         self:_flush()
