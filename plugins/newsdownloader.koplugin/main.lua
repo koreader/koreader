@@ -231,8 +231,7 @@ function NewsDownloader:getSubMenuItems()
                         local Trapper = require("ui/trapper")
                         Trapper:wrap(function()
                                 local should_delete = Trapper:confirm(
-                                    T(_("Are you sure you want to delete all items in the download folder?\n\nEverything in this folder will be deleted:\n%1"),
-                                        BD.dirpath(self.download_dir)),
+                                    _("Are you sure you want to delete all items in the download folder?\n\nEverything in this folder will be deleted:") .. "\n" .. BD.dirpath(self.download_dir),
                                     _("Cancel"),
                                     _("Delete")
                                 )
@@ -945,8 +944,8 @@ function NewsDownloader:setCustomDownloadDirectory()
             else
                 local ConfirmBox = require("ui/widget/confirmbox")
                 UIManager:show(ConfirmBox:new{
-                    text = T(_("The selected folder is not empty:\n%1\n\n\"%2\" would delete everything in it. Use this folder anyway?"),
-                        BD.dirpath(path), _("Delete all items in download folder")),
+                    text = _("The selected folder is not empty. Use this folder anyway?"),
+                    ok_text = _("Use folder"),
                     ok_callback = apply,
                 })
             end
