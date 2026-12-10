@@ -247,11 +247,11 @@ function FileManagerHistory:onMenuHold(item)
             callback = function()
                 UIManager:close(self.file_dialog)
                 -- The item's idx field is tied to the current *view*, so we can only pass it as-is when there's no filtering *at all* involved.
+                local index = item.idx
                 if self._manager.search_string or self._manager.selected_collections or self._manager.filter ~= "all" then
-                    require("readhistory"):removeItemByPath(item.file)
-                else
-                    require("readhistory"):removeItem(item, item.idx)
+                    index = nil
                 end
+                require("readhistory"):removeItem(item, index)
                 self._manager:updateItemTable()
             end,
         },
