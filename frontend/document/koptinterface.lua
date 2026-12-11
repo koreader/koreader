@@ -1076,12 +1076,19 @@ local function getLineSpanBox(lb, wb_start, wb_stop)
     if vertical then
         a0, a1, c0, c1 = c0, c1, a0, a1
     end
+    -- `from` is the word nearer the low edge of the line, `to` the one nearer its high edge.
+    local from, to = wb_start, wb_stop
     if (vertical and dy or dx) < 0 then
-        a0, a1 = a1, a0
+        from, to = to, from
     end
-    local start = (wb_start or lb)[a0]
-    local stop = (wb_stop or lb)[a1]
-    local lo, hi = math.min(start, stop), math.max(start, stop)
+    local lo = from and from[a0] or lb[a0]
+    local hi = to and to[a1] or lb[a1]
+    if from and to then
+        -- Words inside a line may not follow its overall direction (e.g. a
+        -- left-to-right run in a right-to-left line), so span both word boxes.
+        lo = math.min(from[a0], to[a0])
+        hi = math.max(from[a1], to[a1])
+    end
     if vertical then
         return Geom:new{ x = lb[c0], y = lo, w = lb[c1] - lb[c0], h = hi - lo }
     end
