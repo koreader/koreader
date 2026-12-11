@@ -31,6 +31,12 @@ local T = ffiUtil.template
 local EN_SPACE  = "\u{2002}"
 local CHECKMARK = "\u{2713}"
 local SEPARATOR = " • "
+local STYLE_PREFIX = {
+    lighten    = "\u{2592}\u{2002}", -- 'medium shade'
+    underscore = "\u{F0CD}\u{2002}", -- 'underlined U'
+    strikeout  = "\u{F0CC}\u{2002}", -- 'striked-through S'
+    invert     = "\u{1F178}\u{2002}", -- 'inverted I'
+}
 local TYPE_PREFIX = {
     highlight = "\u{2592}\u{2002}", -- 'medium shade'
     note      = "\u{F040}\u{2002}", -- 'pencil'
@@ -290,11 +296,42 @@ function BookmarkBrowser:show(files, filter_table)
         and Blitbuffer.COLOR_DARK_GRAY or Blitbuffer.COLOR_WHITE
     self.sorting_mode = G_reader_settings:readSetting("bookmarks_items_sorting") or "page"
     self.is_reverse_sorting = G_reader_settings:isTrue("bookmarks_items_reverse_sorting")
+
+    self.prefix_type = G_reader_settings:nilOrTrue("bookmarks_items_show_prefix_type")
+        and {
+            highlight = TYPE_PREFIX["highlight"],
+            note      = TYPE_PREFIX["note"],
+            bookmark  = TYPE_PREFIX["bookmark"],
+        }
+        or {
+            highlight = "",
+            note      = "",
+            bookmark  = "",
+        }
+    self.bookmarks_items_show_style = G_reader_settings:nilOrTrue("bookmarks_items_show_prefix_style")
+    self.prefix_style = self.bookmarks_items_show_style
+        and {
+            lighten    = STYLE_PREFIX["lighten"],
+            underscore = STYLE_PREFIX["underscore"],
+            strikeout  = STYLE_PREFIX["strikeout"],
+            invert     = STYLE_PREFIX["invert"],
+        }
+        or {
+            lighten    = "",
+            underscore = "",
+            strikeout  = "",
+            invert     = "",
+        }
+    self.prefix_date = G_reader_settings:nilOrTrue("bookmarks_items_show_prefix_date")
+    self.prefix_date_short = G_reader_settings:isTrue("bookmarks_items_show_prefix_date_short")
+
     self.hl_color_name = G_reader_settings:readSetting("highlight_color")
         or (Screen:isColorEnabled() and "yellow" or "gray") -- see ReaderView
     self.hl_color = ReaderHighlight:getHighlightColor(self.hl_color_name)
     self.bookmarks_items_show_color = G_reader_settings:isTrue("bookmarks_items_show_color")
     self.bookmarks_items_show_color_default = G_reader_settings:isTrue("bookmarks_items_show_color_default") or nil
+    self.bookmarks_items_show_color_side_line =
+        (self.bookmarks_items_show_color and G_reader_settings:isTrue("bookmarks_items_show_color_side_line")) or nil
 
     self.source_key = self.source_key or "selected_files"
     self.books = self:getBookList(files)
@@ -577,9 +614,11 @@ function BookmarkBrowser:getItemTable()
                 local a_type = getBookmarkType(a)
                 if no_filter or self:doesBookmarkMatch(a, a_type) then
                     bookmark_idx = bookmark_idx + 1
+                    local item_color = self:getItemColor(book, a)
                     local item = { -- item_table boookmark entry
                         text             = nil,
-                        text_bgcolor     = self:getItemColor(book, a),
+                        text_bgcolor     = not self.bookmarks_items_show_color_side_line and item_color or nil,
+                        side_line_color  = self.bookmarks_items_show_color_side_line and (item_color or Blitbuffer.COLOR_WHITE),
                         mandatory        = self.is_single and self.ui.bookmark:getBookmarkPageString(a.page)
                                             or a.pageref or a.pageno,
                         mandatory_dim    = nil, -- self.is_single only
@@ -647,17 +686,18 @@ function BookmarkBrowser:getItemTable()
 end
 
 function BookmarkBrowser:getItemText(item)
+    local prefix_style = item.drawer and self.prefix_style[item.drawer] or ""
     local text
     if item.type == "highlight" or self.items_text == "text" then
-        text = TYPE_PREFIX[item.type] .. item.text_orig
+        text = self.prefix_type[item.type] .. prefix_style .. item.text_orig
     else
         if item.type == "note" and self.items_text == "note" then
-            text = TYPE_PREFIX["note"] .. item.note
+            text = self.prefix_type["note"] .. prefix_style .. item.note
         else
             if item.type == "bookmark" then
-                text = TYPE_PREFIX["bookmark"]
+                text = self.prefix_type["bookmark"] .. prefix_style
             else -- it is a note, but we show the "highlight" prefix before the highlighted text
-                text = TYPE_PREFIX["highlight"]
+                text = self.prefix_type["highlight"] .. prefix_style
             end
             if self.items_text == "all" or self.items_text == "note" then
                 text = text .. item.text_orig
@@ -667,8 +707,9 @@ function BookmarkBrowser:getItemText(item)
             end
         end
     end
-    if self.sorting_date_key then
-        text = BD.ltr(item[self.sorting_date_key]:sub(1, 10)) .. EN_SPACE .. text
+    if self.sorting_date_key and self.prefix_date then
+        local datetime = item[self.sorting_date_key]
+        text = BD.ltr(self.prefix_date_short and datetime:sub(1, 10) or datetime) .. EN_SPACE .. text
     end
     return text
 end
@@ -1777,13 +1818,24 @@ function BookmarkBrowser:editBookmarkStyleColor(item, textviewer, is_color)
             -- bookmark browser
             textviewer:onClose()
             if self.bm_list then
-                if self.filter_table[is_color and "color" or "style"] then
+                if self.filter_table[is_color and "color" or "style"] or self.sorting_mode == "date_updated" then
                     self:updateBookmarkList(-1)
                 else
                     item[mode] = value
                     if is_color then
-                        item.text_bgcolor = self:getItemColor(book, anno)
-                        self:refreshBookmarkList()
+                        if self.bookmarks_items_show_color then
+                            if self.bookmarks_items_show_color_side_line then
+                                item.side_line_color = self:getItemColor(book, anno) or Blitbuffer.COLOR_WHITE
+                            else
+                                item.text_bgcolor = self:getItemColor(book, anno)
+                            end
+                            self:refreshBookmarkList()
+                        end
+                    else
+                        if self.bookmarks_items_show_style then
+                            item.text = self:getItemText(item)
+                            self:refreshBookmarkList()
+                        end
                     end
                     self:showBookmarkDetails(item)
                 end
@@ -1909,7 +1961,7 @@ function BookmarkBrowser:editBookmarkNote(item_or_index, textviewer, is_new_note
                         if textviewer then
                             textviewer:onClose()
                             if self.bm_list then
-                                if self.filter_table.type and type_changed then
+                                if (self.filter_table.type and type_changed) or self.sorting_mode == "date_updated" then
                                     self:updateBookmarkList(-1)
                                 else
                                     item.type = new_type
