@@ -718,8 +718,12 @@ function ReaderZooming:onZoomFactorChange()
 end
 
 function ReaderZooming:onSetZoomPan(settings, no_redraw)
-    self.ui.doc_settings:saveSetting("kopt_zoom_factor", settings.kopt_zoom_factor)
-    self.ui.doc_settings:saveSetting("zoom_mode", settings.zoom_mode)
+    if settings.kopt_zoom_factor then
+        self.ui.doc_settings:saveSetting("kopt_zoom_factor", settings.kopt_zoom_factor)
+    end
+    if settings.zoom_mode then
+        self.ui.doc_settings:saveSetting("zoom_mode", settings.zoom_mode)
+    end
     for k, v in pairs(settings) do
         self[k] = v
         -- Configurable keys aren't prefixed...
