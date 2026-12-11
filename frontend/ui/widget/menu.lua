@@ -129,6 +129,24 @@ function MenuItem:init()
         },
     }
 
+    local side_line
+    if self.entry.side_line_color then
+        local w = Screen:scaleBySize(6)
+        side_line = LeftContainer:new{
+            dimen = Geom:new{ w = 2 * w, h = self.dimen.h },
+            FrameContainer:new{
+                background = self.entry.side_line_color,
+                width = w,
+                bordersize = 0,
+                padding = 0,
+                VerticalSpan:new{ width = self.dimen.h - 2 * w }, -- top/bottom paddings = side line width
+            },
+        }
+        self.content_width = self.content_width - side_line.dimen.w
+    else
+        side_line = HorizontalSpan:new{}
+    end
+
     local max_item_height = self.dimen.h - 2 * self.linesize
 
     -- We want to show at least one line, so cap the provided font sizes
@@ -439,6 +457,7 @@ function MenuItem:init()
         },
         HorizontalGroup:new{
             align = "center",
+            side_line,
             OverlapGroup:new{
                 dimen = Geom:new{w = self.content_width, h = self.dimen.h},
                 state_container,
