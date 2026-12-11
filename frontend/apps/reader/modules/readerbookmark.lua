@@ -56,6 +56,19 @@ function ReaderBookmark:addToMainMenu(menu_items)
             separator = separator,
         }
     end
+    local function genToggleNilMenuItem(text, setting, separator)
+        return {
+            text = text,
+            checked_func = function()
+                return G_reader_settings:nilOrTrue(setting)
+            end,
+            callback = function()
+                G_reader_settings:flipNilOrTrue(setting)
+            end,
+            separator = separator,
+        }
+    end
+
 
     menu_items.bookmarks = {
         text = _("Bookmarks"),
@@ -86,8 +99,39 @@ function ReaderBookmark:addToMainMenu(menu_items)
             end,
         }
     end
+    menu_items.annotations_settings = {
+        text = _("Annotations"),
+        sub_item_table = {
+            genToggleMenuItem(_("Save full chapter titles in annotations"), "bookmark_full_chapter"),
+            genToggleMenuItem(_("Prompt to add note to page bookmark"), "bookmark_prompt", true),
+            -- separator
+            genToggleMenuItem(_("Export annotations on book closing"), "annotations_export_on_closing"),
+            genToggleMenuItem(_("Keep all annotations on import"), "annotations_export_keep_all_on_import"),
+            {
+                text_func = function()
+                    return T(_("Export / import folder: %1"),
+                        G_reader_settings:readSetting("annotations_export_folder") or _("book metadata folder"))
+                end,
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    local title_header = _("Current annotations export folder:")
+                    local default_path = DocSettings:getSidecarDir(self.document.file)
+                    local current_path = G_reader_settings:readSetting("annotations_export_folder") or default_path
+                    local caller_callback = function(path)
+                        if path == default_path then
+                            G_reader_settings:delSetting("annotations_export_folder")
+                        else
+                            G_reader_settings:saveSetting("annotations_export_folder", path)
+                        end
+                        touchmenu_instance:updateItems()
+                    end
+                    filemanagerutil.showChooseDialog(title_header, caller_callback, current_path, default_path)
+                end,
+            },
+        },
+    }
     menu_items.bookmarks_settings = {
-        text = _("Bookmarks"),
+        text = _("Bookmark browser"),
         sub_item_table = {
             {
                 text_func = function()
@@ -182,6 +226,7 @@ function ReaderBookmark:addToMainMenu(menu_items)
                 separator = true,
             },
             -- separator
+            genToggleMenuItem(_("Show separator between items"), "bookmarks_items_show_separator"),
             {
                 text_func = function()
                     return T(_("Show in items: %1"), self:genShowInItemsMenuItems())
@@ -189,10 +234,27 @@ function ReaderBookmark:addToMainMenu(menu_items)
                 sub_item_table = {
                     self:genShowInItemsMenuItems("text"),
                     self:genShowInItemsMenuItems("all"),
-                    self:genShowInItemsMenuItems("note"),
+                    self:genShowInItemsMenuItems("note", true),
+                    -- separator
+                    genToggleNilMenuItem(_("type"), "bookmarks_items_show_prefix_type"),
+                    genToggleNilMenuItem(_("style"), "bookmarks_items_show_prefix_style"),
+                    genToggleNilMenuItem(_("date/time"), "bookmarks_items_show_prefix_date"),
+                    {
+                        text = _("Shorten date/time"),
+                        enabled_func = function()
+                            return G_reader_settings:nilOrTrue("bookmarks_items_show_prefix_date")
+                        end,
+                        checked_func = function()
+                            return G_reader_settings:nilOrTrue("bookmarks_items_show_prefix_date") and
+                                   G_reader_settings:isTrue("bookmarks_items_show_prefix_date_short")
+                        end,
+                        callback = function()
+                            G_reader_settings:flipTrue("bookmarks_items_show_prefix_date_short")
+                        end,
+                    },
                 },
+                separator = true,
             },
-            genToggleMenuItem(_("Show separator between items"), "bookmarks_items_show_separator", true),
             -- separator
             genToggleMenuItem(_("Show highlight colors"), "bookmarks_items_show_color"),
             {
@@ -207,33 +269,18 @@ function ReaderBookmark:addToMainMenu(menu_items)
                 callback = function()
                     G_reader_settings:flipNilOrFalse("bookmarks_items_show_color_default")
                 end,
-                separator = true,
             },
-            -- separator
-            genToggleMenuItem(_("Save full chapter titles in annotations"), "bookmark_full_chapter"),
-            genToggleMenuItem(_("Prompt to add note to page bookmark"), "bookmark_prompt", true),
-            -- separator
-            genToggleMenuItem(_("Export annotations on book closing"), "annotations_export_on_closing"),
-            genToggleMenuItem(_("Keep all annotations on import"), "annotations_export_keep_all_on_import"),
             {
-                text_func = function()
-                    return T(_("Export / import folder: %1"),
-                        G_reader_settings:readSetting("annotations_export_folder") or _("book metadata folder"))
+                text = _("Show color in side line"),
+                enabled_func = function()
+                    return G_reader_settings:isTrue("bookmarks_items_show_color")
                 end,
-                keep_menu_open = true,
-                callback = function(touchmenu_instance)
-                    local title_header = _("Current annotations export folder:")
-                    local default_path = DocSettings:getSidecarDir(self.document.file)
-                    local current_path = G_reader_settings:readSetting("annotations_export_folder") or default_path
-                    local caller_callback = function(path)
-                        if path == default_path then
-                            G_reader_settings:delSetting("annotations_export_folder")
-                        else
-                            G_reader_settings:saveSetting("annotations_export_folder", path)
-                        end
-                        touchmenu_instance:updateItems()
-                    end
-                    filemanagerutil.showChooseDialog(title_header, caller_callback, current_path, default_path)
+                checked_func = function()
+                    return G_reader_settings:isTrue("bookmarks_items_show_color") and
+                           G_reader_settings:isTrue("bookmarks_items_show_color_side_line")
+                end,
+                callback = function()
+                    G_reader_settings:flipNilOrFalse("bookmarks_items_show_color_side_line")
                 end,
             },
         },
@@ -249,7 +296,7 @@ function ReaderBookmark:addToMainMenu(menu_items)
     }
 end
 
-function ReaderBookmark:genShowInItemsMenuItems(value)
+function ReaderBookmark:genShowInItemsMenuItems(value, separator)
     local strings = {
         text = _("highlighted text"),
         all  = _("highlighted text and note"),
@@ -269,6 +316,7 @@ function ReaderBookmark:genShowInItemsMenuItems(value)
             self.items_text = value
             G_reader_settings:saveSetting("bookmarks_items_text_type", value)
         end,
+        separator = separator,
     }
 end
 
