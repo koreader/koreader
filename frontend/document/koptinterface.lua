@@ -1058,6 +1058,36 @@ local function getWordBoxIndices(boxes, pos)
     return m, n
 end
 
+--[[--
+Get the box of line `lb` from word box `wb_start` to word box `wb_stop`,
+across the whole thickness of the line.
+A nil `wb_start` starts at the beginning of the line, a nil `wb_stop` ends at its end.
+
+Lines are not always left to right: on a page with a /Rotate of 90, 180 or 270,
+MuPDF gives the boxes in display coordinates, so the words run down, left or up.
+--]]
+local function getLineSpanBox(lb, wb_start, wb_stop)
+    local first, last = lb[1], lb[#lb]
+    local dx = (last.x0 + last.x1) - (first.x0 + first.x1)
+    local dy = (last.y0 + last.y1) - (first.y0 + first.y1)
+    local vertical = math.abs(dy) > math.abs(dx)
+    local a0, a1 = "x0", "x1"
+    local c0, c1 = "y0", "y1"
+    if vertical then
+        a0, a1, c0, c1 = c0, c1, a0, a1
+    end
+    if (vertical and dy or dx) < 0 then
+        a0, a1 = a1, a0
+    end
+    local start = (wb_start or lb)[a0]
+    local stop = (wb_stop or lb)[a1]
+    local lo, hi = math.min(start, stop), math.max(start, stop)
+    if vertical then
+        return Geom:new{ x = lb[c0], y = lo, w = lb[c1] - lb[c0], h = hi - lo }
+    end
+    return Geom:new{ x = lo, y = lb[c0], w = hi - lo, h = lb[c1] - lb[c0] }
+end
+
 local function compareWordBoxIndices(i1, j1, i2, j2)
     if i1 == i2 then
         if j1 == j2 then
@@ -1077,11 +1107,7 @@ function KoptInterface:getWordFromBoxes(boxes, pos)
     local lb = boxes[i]
     local wb = boxes[i][j]
     if lb and wb then
-        local box = Geom:new{
-            x = wb.x0, y = lb.y0,
-            w = wb.x1 - wb.x0,
-            h = lb.y1 - lb.y0,
-        }
+        local box = getLineSpanBox(lb, wb, wb)
         return {
             word = wb.word,
             box = box,
@@ -1174,30 +1200,11 @@ function KoptInterface:getTextFromBoxes(boxes, pos0, pos1)
             }
             table.insert(line_boxes, line_box)
         elseif i == i_start and i < i_stop then
-            local wb = boxes[i][j_start]
-            local line_box = Geom:new{
-                x = wb.x0, y = lb.y0,
-                w = lb.x1 - wb.x0,
-                h = lb.y1 - lb.y0,
-            }
-            table.insert(line_boxes, line_box)
+            table.insert(line_boxes, getLineSpanBox(lb, boxes[i][j_start], nil))
         elseif i > i_start and i == i_stop then
-            local wb = boxes[i][j_stop]
-            local line_box = Geom:new{
-                x = lb.x0, y = lb.y0,
-                w = wb.x1 - lb.x0,
-                h = lb.y1 - lb.y0,
-            }
-            table.insert(line_boxes, line_box)
+            table.insert(line_boxes, getLineSpanBox(lb, nil, boxes[i][j_stop]))
         elseif i == i_start and i == i_stop then
-            local wb_start = boxes[i][j_start]
-            local wb_stop = boxes[i][j_stop]
-            local line_box = Geom:new{
-                x = wb_start.x0, y = lb.y0,
-                w = wb_stop.x1 - wb_start.x0,
-                h = lb.y1 - lb.y0,
-            }
-            table.insert(line_boxes, line_box)
+            table.insert(line_boxes, getLineSpanBox(lb, boxes[i][j_start], boxes[i][j_stop]))
         end
     end
     return {
