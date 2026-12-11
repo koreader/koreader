@@ -56,19 +56,6 @@ function ReaderBookmark:addToMainMenu(menu_items)
             separator = separator,
         }
     end
-    local function genToggleNilMenuItem(text, setting, separator)
-        return {
-            text = text,
-            checked_func = function()
-                return G_reader_settings:nilOrTrue(setting)
-            end,
-            callback = function()
-                G_reader_settings:flipNilOrTrue(setting)
-            end,
-            separator = separator,
-        }
-    end
-
 
     menu_items.bookmarks = {
         text = _("Bookmarks"),
@@ -236,9 +223,37 @@ function ReaderBookmark:addToMainMenu(menu_items)
                     self:genShowInItemsMenuItems("all"),
                     self:genShowInItemsMenuItems("note", true),
                     -- separator
-                    genToggleNilMenuItem(_("type"), "bookmarks_items_show_prefix_type"),
-                    genToggleNilMenuItem(_("style"), "bookmarks_items_show_prefix_style"),
-                    genToggleNilMenuItem(_("date/time"), "bookmarks_items_show_prefix_date"),
+                    {
+                        text = _("type"),
+                        checked_func = function()
+                            return G_reader_settings:nilOrTrue("bookmarks_items_show_prefix_type")
+                        end,
+                        callback = function()
+                            G_reader_settings:flipNilOrTrue("bookmarks_items_show_prefix_type")
+                        end,
+                    },
+                    {
+                        text = _("style"),
+                        enabled_func = function()
+                            return G_reader_settings:nilOrTrue("bookmarks_items_show_prefix_type")
+                        end,
+                        checked_func = function()
+                            return G_reader_settings:nilOrTrue("bookmarks_items_show_prefix_type") and
+                                   G_reader_settings:isTrue("bookmarks_items_show_prefix_style")
+                        end,
+                        callback = function()
+                            G_reader_settings:flipTrue("bookmarks_items_show_prefix_style")
+                        end,
+                    },
+                    {
+                        text = _("date/time"),
+                        checked_func = function()
+                            return G_reader_settings:nilOrTrue("bookmarks_items_show_prefix_date")
+                        end,
+                        callback = function()
+                            G_reader_settings:flipNilOrTrue("bookmarks_items_show_prefix_date")
+                        end,
+                    },
                     {
                         text = _("Shorten date/time"),
                         enabled_func = function()
