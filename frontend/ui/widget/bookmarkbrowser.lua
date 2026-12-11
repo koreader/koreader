@@ -297,7 +297,8 @@ function BookmarkBrowser:show(files, filter_table)
     self.sorting_mode = G_reader_settings:readSetting("bookmarks_items_sorting") or "page"
     self.is_reverse_sorting = G_reader_settings:isTrue("bookmarks_items_reverse_sorting")
 
-    self.prefix_type = G_reader_settings:nilOrTrue("bookmarks_items_show_prefix_type")
+    self.bookmarks_items_show_style = G_reader_settings:isTrue("bookmarks_items_show_prefix_style")
+    self.prefix_type = (G_reader_settings:nilOrTrue("bookmarks_items_show_prefix_type") or self.bookmarks_items_show_style)
         and {
             highlight = TYPE_PREFIX["highlight"],
             note      = TYPE_PREFIX["note"],
@@ -307,20 +308,6 @@ function BookmarkBrowser:show(files, filter_table)
             highlight = "",
             note      = "",
             bookmark  = "",
-        }
-    self.bookmarks_items_show_style = G_reader_settings:nilOrTrue("bookmarks_items_show_prefix_style")
-    self.prefix_style = self.bookmarks_items_show_style
-        and {
-            lighten    = STYLE_PREFIX["lighten"],
-            underscore = STYLE_PREFIX["underscore"],
-            strikeout  = STYLE_PREFIX["strikeout"],
-            invert     = STYLE_PREFIX["invert"],
-        }
-        or {
-            lighten    = "",
-            underscore = "",
-            strikeout  = "",
-            invert     = "",
         }
     self.prefix_date = G_reader_settings:nilOrTrue("bookmarks_items_show_prefix_date")
     self.prefix_date_short = G_reader_settings:isTrue("bookmarks_items_show_prefix_date_short")
@@ -686,18 +673,22 @@ function BookmarkBrowser:getItemTable()
 end
 
 function BookmarkBrowser:getItemText(item)
-    local prefix_style = item.drawer and self.prefix_style[item.drawer] or ""
+    local prefix_style = self.bookmarks_items_show_style and item.drawer and STYLE_PREFIX[item.drawer]
     local text
     if item.type == "highlight" or self.items_text == "text" then
-        text = self.prefix_type[item.type] .. prefix_style .. item.text_orig
+        local prefix = prefix_style and (item.note and prefix_style .. TYPE_PREFIX["note"] or prefix_style)
+            or self.prefix_type[item.type]
+        text = prefix .. item.text_orig
     else
         if item.type == "note" and self.items_text == "note" then
-            text = self.prefix_type["note"] .. prefix_style .. item.note
+            local prefix = prefix_style and prefix_style .. TYPE_PREFIX["note"]
+                or self.prefix_type[item.type]
+            text = prefix .. item.note
         else
             if item.type == "bookmark" then
-                text = self.prefix_type["bookmark"] .. prefix_style
+                text = self.prefix_type["bookmark"]
             else -- it is a note, but we show the "highlight" prefix before the highlighted text
-                text = self.prefix_type["highlight"] .. prefix_style
+                text = prefix_style or self.prefix_type["highlight"]
             end
             if self.items_text == "all" or self.items_text == "note" then
                 text = text .. item.text_orig
