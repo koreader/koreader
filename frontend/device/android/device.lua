@@ -529,6 +529,10 @@ function Device:showLightDialog()
 end
 
 function Device:_showLightDialog()
+    -- The native dialog previews changes outside PowerD's cached state.
+    -- Snapshot native values to restore them exactly, including external changes.
+    local brightness = android.getScreenBrightness()
+    local warmth = android.isWarmthDevice() and android.getScreenWarmth()
     local title = android.isEink() and _("Frontlight settings") or _("Light settings")
     android.lights.showDialog(title, _("Brightness"), _("Warmth"), _("OK"), _("Cancel"))
 
@@ -547,11 +551,11 @@ function Device:_showLightDialog()
         end
         UIManager:broadcastEvent(Event:new("FrontlightStateChanged"))
     elseif action == C.ALIGHTS_DIALOG_CANCEL then
-        logger.dbg("Dialog Cancel, brightness: " .. self.powerd.fl_intensity)
-        self.powerd:setIntensityHW(self.powerd.fl_intensity)
-        if android.isWarmthDevice() then
-            logger.dbg("Dialog Cancel, warmth: " .. self.powerd.fl_warmth)
-            self.powerd:setWarmth(self.powerd.fl_warmth)
+        logger.dbg("Dialog Cancel, brightness: " .. brightness)
+        android.setScreenBrightness(brightness)
+        if warmth then
+            logger.dbg("Dialog Cancel, warmth: " .. warmth)
+            android.setScreenWarmth(warmth)
         end
     end
 end
