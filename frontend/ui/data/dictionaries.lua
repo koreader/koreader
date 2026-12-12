@@ -27,7 +27,7 @@ local dictionaries = {
         url = "https://gitlab.com/koreader/stardict-dictionaries/uploads/ce281fd8b5e83751d5c7b82d1e07a663/etymonline.tar.gz",
     },
     {
-        name = "Folkets lexikon",
+        name = "Folkets lexikon (En-Sv)",
         lang_in = "eng",
         lang_out = "swe",
         entries = 53618,
@@ -35,7 +35,7 @@ local dictionaries = {
         url = "https://gitlab.com/koreader/stardict-dictionaries/uploads/619cbab2537b4d115d5503cdd023ce05/folkets_en-sv.tar.gz",
     },
     {
-        name = "Folkets lexikon",
+        name = "Folkets lexikon (Sv-En)",
         lang_in = "swe",
         lang_out = "eng",
         entries = 36513,
@@ -114,14 +114,6 @@ local dictionaries = {
         entries = 26017,
         license = "from CEDICT http://www.mandarintools.com/cedict",
         url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_chinese-eng-2.4.2.tar.gz"
-    },
-    {
-        name = "Chinese-English dictionary",
-        lang_in = "zho",
-        lang_out = "eng",
-        entries = 26017,
-        license = "from CEDICT http://www.mandarintools.com/cedict",
-        url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/001/stardict-comn_sdict02_chinese-eng-2.4.2.tar.gz"
     },
     {
         name = "Computer Security (En-Ru)",
@@ -356,22 +348,6 @@ local dictionaries = {
         url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_est-rus-2.4.2.tar.gz"
     },
     {
-        name = "Finnish-English dictionary",
-        lang_in = "fin",
-        lang_out = "eng",
-        entries = 2063,
-        license = "GNU Public License",
-        url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_finnish-english-2.4.2.tar.gz"
-    },
-    {
-        name = "Finnish-English dictionary",
-        lang_in = "fin",
-        lang_out = "eng",
-        entries = 29180,
-        license = "GNU Public License",
-        url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_fin_eng-2.4.2.tar.gz"
-    },
-    {
         name = "French-English dictionary",
         lang_in = "fra",
         lang_out = "eng",
@@ -402,30 +378,6 @@ local dictionaries = {
         entries = 1951,
         license = "ftp://Somewhere/geologe.zip",
         url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/001/stardict-comn_dictd03_geology_ru-en-2.4.2.tar.gz"
-    },
-    {
-        name = "German-English dictionary",
-        lang_in = "deu",
-        lang_out = "eng",
-        entries = 79276,
-        license = "GNU Public License",
-        url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_german_english-2.4.2.tar.gz"
-    },
-    {
-        name = "German-English dictionary",
-        lang_in = "deu",
-        lang_out = "eng",
-        entries = 96743,
-        license = "jDictionary project, http://jdictionary.info",
-        url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_ger_eng-2.4.2.tar.gz"
-    },
-    {
-        name = "German-English dictionary",
-        lang_in = "deu",
-        lang_out = "eng",
-        entries = 96803,
-        license = "GNU Public License",
-        url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/002c/stardict-comn_sdict05_german-english-2.4.2.tar.gz"
     },
     {
         name = "German-Hungarian dictionary",
