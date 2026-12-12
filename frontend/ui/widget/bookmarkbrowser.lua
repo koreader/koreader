@@ -320,9 +320,15 @@ function BookmarkBrowser:show(files, filter_table)
     self.bookmarks_items_show_color_side_line =
         (self.bookmarks_items_show_color and G_reader_settings:isTrue("bookmarks_items_show_color_side_line")) or nil
 
-    self.source_key = self.source_key or "selected_files"
     self.books = self:getBookList(files)
     self.books_updated = {}
+    if not self.source_key then -- from file popup dialog
+        if self.books[1] and self.books[1].is_archived then
+            self.source_key = "metadata_archive"
+        else
+            self.source_key = "selected_files"
+        end
+    end
     self.filter_table = G_reader_settings:readSetting("bookmarks_browser_filter") or {}
     if type(self.filter_table.type) == "string" then -- backward compatibility
         self.filter_table.type = { [self.filter_table.type] = true }
@@ -527,9 +533,7 @@ function BookmarkBrowser:getBookList(files)
             })
         end
     end
-    if #books > 1 then
-        table.sort(books, BookList.getCollateSortFunc())
-    end
+    table.sort(books, BookList.getCollateSortFunc())
     return books
 end
 
@@ -646,9 +650,7 @@ function BookmarkBrowser:getItemTable()
                 if date_sort_func then
                     self.curr_page_datetime = self.is_single
                         and book_item_table[math.max(1, math.min(self.curr_page_index_filtered, #book_item_table))][self.sorting_date_key]
-                    if bookmarks_nb > 1 then
-                        table.sort(book_item_table, date_sort_func)
-                    end
+                    table.sort(book_item_table, date_sort_func)
                 end
                 if self.is_single then
                     item_table = book_item_table
@@ -1394,10 +1396,10 @@ end
 
 function BookmarkBrowser:showBookList(multi_choice)
     local book_list, subtitle, onMenuSelect, title_bar_left_icon, onLeftButtonTap
-    local getSubTitle = function(books_nb)
+    local function getSubTitle(books_nb)
         return T(_("Enabled books: %1"), books_nb)
     end
-    local updateBookList = function(books_nb)
+    local function updateBookList(books_nb)
         book_list.title_bar:setSubTitle(getSubTitle(books_nb), true)
         book_list:updateItems(1, true)
     end
@@ -1580,9 +1582,7 @@ function BookmarkBrowser:showPropValueList(prop, prop_values, caller_callback)
             end,
         })
     end
-    if #prop_item_table > 1 then
-        table.sort(prop_item_table, BookList.getCollateSortFunc())
-    end
+    table.sort(prop_item_table, BookList.getCollateSortFunc())
     prop_list = BookList:new{
         title = T(_("%1: %2"), self.ui.bookinfo.prop_text[prop]:sub(1, -2), #prop_item_table),
         item_table = prop_item_table,
