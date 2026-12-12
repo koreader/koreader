@@ -39,6 +39,7 @@ local order = {
         "handmade_settings",
         "----------------------------",
         "page_map",
+        "annotations_settings",
         "bookmarks_settings",
     },
     typeset = {
