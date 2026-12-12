@@ -15,6 +15,7 @@ local OverlapGroup = require("ui/widget/overlapgroup")
 local ReaderDogear = require("apps/reader/modules/readerdogear")
 local ReaderFlipping = require("apps/reader/modules/readerflipping")
 local ReaderFooter = require("apps/reader/modules/readerfooter")
+local RenderImage = require("ui/renderimage")
 local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
 local dbg = require("dbg")
@@ -192,7 +193,10 @@ function ReaderView:paintTo(bb, x, y)
     end
 
     -- draw page content
-    if self.ui.paging then
+    local zoom_preview = self.zoom_preview -- it has the highlights in it, and the zoom will clear the dimmed area
+    if zoom_preview then
+        self:drawZoomPreview(bb, x, y)
+    elseif self.ui.paging then
         if self.page_scroll then
             self:drawScrollPages(bb, x, y)
         else
@@ -215,7 +219,7 @@ function ReaderView:paintTo(bb, x, y)
     end
 
     -- mark last read area of overlapped pages
-    if not self.dim_area:isEmpty() and self:isOverlapAllowed() then
+    if not zoom_preview and not self.dim_area:isEmpty() and self:isOverlapAllowed() then
         if self.page_overlap_style == "dim" then
             -- NOTE: "dim", as in make black text fainter, e.g., lighten the rect
             bb:lightenRect(self.dim_area.x, self.dim_area.y, self.dim_area.w, self.dim_area.h)
@@ -237,11 +241,11 @@ function ReaderView:paintTo(bb, x, y)
 
     -- draw saved highlight (will return true if any of them are in color)
     local colorful
-    if self.highlight_visible then
+    if self.highlight_visible and not zoom_preview then
         colorful = self:drawSavedHighlight(bb, x, y)
     end
     -- draw temporary highlight
-    if self.highlight.temp and next(self.highlight.temp) then
+    if not zoom_preview and self.highlight.temp and next(self.highlight.temp) then
         self:drawTempHighlight(bb, x, y)
     end
     -- paint dogear
@@ -465,6 +469,61 @@ function ReaderView:drawSinglePage(bb, x, y)
         self.state.gamma,
         self.state.saturation)
     UIManager:nextTick(self.emitHintPageEvent)
+end
+
+--- Live preview of a pinch zoom (see ReaderZooming:pinchZoomMove): until the next call, show the page or pages as they are now,
+--- scaled by scale around its point (from_x, from_y) in the view, which moves to (to_x, to_y).
+--- Without arguments, end the preview.
+function ReaderView:setZoomPreview(scale, from_x, from_y, to_x, to_y)
+    local preview = self.zoom_preview
+    if not scale then
+        if preview then
+            preview.bb:free()
+            self.zoom_preview = nil
+            UIManager:setDirty(self.dialog, "partial")
+        end
+        return
+    end
+    if not preview then
+        -- Draw the page and its highlights once, scaling them is much quicker than rendering the page at each step
+        local bb = Blitbuffer.new(self.dimen.w, self.dimen.h, Screen.bb:getType())
+        local color = self.page_scroll and self.page_bgcolor or self.outer_page_color
+        bb:fill(color)
+        if self.page_scroll then
+            self:drawScrollPages(bb, 0, 0)
+        else
+            self:drawSinglePage(bb, 0, 0)
+        end
+        if self.highlight_visible then
+            self:drawSavedHighlight(bb, 0, 0)
+        end
+        if self.highlight.temp and next(self.highlight.temp) then
+            self:drawTempHighlight(bb, 0, 0)
+        end
+        preview = { bb = bb, color = color }
+        self.zoom_preview = preview
+    end
+    preview.scale, preview.from_x, preview.from_y, preview.to_x, preview.to_y = scale, from_x, from_y, to_x, to_y
+    UIManager:setDirty(self.dialog, "fast")
+end
+
+function ReaderView:drawZoomPreview(bb, x, y)
+    local p = self.zoom_preview
+    local w, h = self.dimen.w, self.dimen.h
+    bb:paintRect(x, y, w, h, p.color)
+    -- The part of the drawn page that lands in the view, with view point = to + scale * (page point - from)
+    local x0 = math.max(0, math.floor(p.from_x - p.to_x / p.scale))
+    local y0 = math.max(0, math.floor(p.from_y - p.to_y / p.scale))
+    local x1 = math.min(w, math.ceil(p.from_x + (w - p.to_x) / p.scale))
+    local y1 = math.min(h, math.ceil(p.from_y + (h - p.to_y) / p.scale))
+    -- MuPDF raises an error when asked for a size under 1 pixel
+    local scaled_w = math.floor((x1 - x0) * p.scale)
+    local scaled_h = math.floor((y1 - y0) * p.scale)
+    if scaled_w < 1 or scaled_h < 1 then return end
+    local scaled = RenderImage:scaleBlitBuffer(p.bb:viewport(x0, y0, x1 - x0, y1 - y0), scaled_w, scaled_h)
+    bb:blitFrom(scaled, x + math.floor(p.to_x + (x0 - p.from_x) * p.scale),
+                        y + math.floor(p.to_y + (y0 - p.from_y) * p.scale))
+    scaled:free()
 end
 
 function ReaderView:getSinglePagePosition(pos)
