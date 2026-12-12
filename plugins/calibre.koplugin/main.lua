@@ -279,6 +279,29 @@ function Calibre:getWirelessMenuTable()
             end,
         },
         {
+            text = _("Scan only home and subfolders on connect"),
+            enabled_func = isEnabled,
+            checked_func = function()
+                return G_reader_settings:nilOrTrue("calibre_wireless_scan_home_only")
+            end,
+            callback = function()
+                G_reader_settings:flipNilOrTrue("calibre_wireless_scan_home_only")
+            end,
+        },
+        {
+            text = _("About scan scope"),
+            enabled_func = isEnabled,
+            keep_menu_open = true,
+            callback = function()
+                UIManager:show(InfoMessage:new{
+                    text = string.format("%s\n\n%s\n\n%s",
+                        _("On connect, KOReader looks for books on the device that calibre does not know yet."),
+                        _("Checked: only KOReader's home folder and its subfolders are scanned. 'Home' means KOReader's home folder, not the calibre library folder."),
+                        _("Unchecked: the whole library is scanned, from the calibre library folder (the inbox folder) down. Set that folder to the storage root, for example /mnt/us on a Kindle.")),
+                })
+            end,
+        },
+        {
             text_func = function()
                 local address = _("automatic")
                 if G_reader_settings:has("calibre_wireless_url") then

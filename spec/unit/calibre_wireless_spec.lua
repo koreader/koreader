@@ -114,6 +114,29 @@ describe("CalibreWireless collections", function()
         return wireless
     end
 
+    describe("NOOP priKey", function()
+        local CalibreMetadata
+        before_each(function()
+            CalibreMetadata = require("metadata")
+            CalibreMetadata.books = {
+                { uuid = "u1", lpath = "stub.epub", title = "stub", authors = { "Unknown" }, _stub_ = true },
+                { uuid = "u2", lpath = "real.epub", title = "Real", authors = { "Someone" } },
+            }
+        end)
+        it("asks calibre to read the metadata of stub entries", function()
+            local wireless = new_wireless()
+            wireless:noop({ count = 2 })
+            wireless:noop({ priKey = 1 })
+            wireless:noop({ priKey = 2 })
+            assert.is_true(wireless.responses[1].data._new_book_)
+            assert.is_nil(wireless.responses[1].data._stub_)
+            assert.equals("stub.epub", wireless.responses[1].data.lpath)
+            assert.is_nil(wireless.responses[2].data._new_book_)
+            -- the stored entry keeps its marker until calibre sends the real metadata
+            assert.is_true(CalibreMetadata.books[1]._stub_)
+            assert.is_nil(CalibreMetadata.books[1]._new_book_)
+        end)
+    end)
     describe("GET_COLLECTIONS", function()
         it("returns all collections including empty collections", function()
             ReadCollection.coll = {
