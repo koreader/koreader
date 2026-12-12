@@ -155,6 +155,52 @@ describe("CalibreMetadata wireless connect", function()
         assert.are.equal("Real", findBook("a.epub").title)
     end)
 
+    it("uses the title and authors KOReader already knows, and only stubs the others", function()
+        local FileManager = require("apps/filemanager/filemanager")
+        local original = FileManager.instance
+        local dir = newLibrary()
+        touch(dir .. "/known.epub")
+        touch(dir .. "/title_only.pdf")
+        touch(dir .. "/unknown.epub")
+        touch(dir .. "/ampersand.pdf")
+        local props = {
+            [dir .. "/ampersand.pdf"] = { title = "Anthology", authors = "Author A & Author B &  Author C" },
+            [dir .. "/known.epub"] = { title = "Known Title", authors = "Author One\nAuthor Two" },
+            [dir .. "/title_only.pdf"] = { title = "Only A Title" },
+            [dir .. "/unknown.epub"] = { title = nil, display_title = "unknown" },
+        }
+        local opened
+        FileManager.instance = { bookinfo = {
+            getDocProps = function(_, file, book_props, no_open_document)
+                opened = opened or not no_open_document
+                return props[file]
+            end,
+        } }
+        local ok, err = pcall(CalibreMetadata.init, CalibreMetadata, dir)
+        FileManager.instance = original
+        assert.is_true(ok, err)
+        assert.is_falsy(opened)
+
+        local known, title_only, unknown = findBook("known.epub"), findBook("title_only.pdf"), findBook("unknown.epub")
+        assert.is_nil(known._stub_)
+        assert.are.equal("Known Title", known.title)
+        assert.are.same({ "Author One", "Author Two" }, known.authors)
+        assert.is_nil(title_only._stub_)
+        assert.are.equal("Only A Title", title_only.title)
+        assert.are.same({ "Unknown" }, title_only.authors)
+        assert.is_true(unknown._stub_)
+        assert.are.equal("unknown", unknown.title)
+        assert.are.same({ "Unknown" }, unknown.authors)
+
+        assert.are.same({ "Author A", "Author B", "Author C" }, findBook("ampersand.pdf").authors)
+
+        -- authors are saved as a JSON array
+        local f = assert(io.open(dir .. "/metadata.calibre", "rb"))
+        local raw = f:read("*a")
+        f:close()
+        assert.is_truthy(raw:find('"authors"%s*:%s*%[%s*"Author One"%s*,%s*"Author Two"%s*%]'))
+    end)
+
     it("a second init adds nothing and keeps the uuids", function()
         local dir = newLibrary()
         touch(dir .. "/a.epub")

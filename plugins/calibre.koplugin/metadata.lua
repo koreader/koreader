@@ -270,8 +270,9 @@ function CalibreMetadata:prune()
     return count
 end
 
--- adds a stub entry for each supported ebook in the scan folder that is not listed yet.
--- Only path, size and mtime are used (one stat per entry), no file is opened.
+-- adds an entry for each supported ebook in the scan folder that is not listed yet.
+-- Title and authors come from what KOReader already knows about the book, otherwise the
+-- entry is a stub (file name as title) and calibre is asked to read the file. No file is opened.
 function CalibreMetadata:scan()
     local start_time = time.now()
     -- required here so loading this module (e.g. for search) doesn't pull in the UI
@@ -295,7 +296,9 @@ function CalibreMetadata:scan()
     root = (ffiUtil.realpath(root) or root):gsub("/+$", "")
     local lpath_prefix = root:sub(#base + 2)
 
-    local added = 0
+    local ui = require("apps/filemanager/filemanager").instance or require("apps/reader/readerui").instance
+    local bookinfo = ui and ui.bookinfo
+    local added, from_props = 0, 0
     local function walk(dir, lpath_dir)
         local ok, iter, dir_obj = pcall(lfs.dir, dir)
         if not ok then return end
@@ -316,7 +319,7 @@ function CalibreMetadata:scan()
                 elseif attr and attr.mode == "file" and not known[lpath] then
                     local title, ext = util.splitFileNameSuffix(name)
                     if exts[ext:lower()] then
-                        table.insert(self.books, slim{
+                        local book = {
                             _stub_ = true,
                             uuid = random.uuid(true):lower(),
                             lpath = lpath,
@@ -326,7 +329,22 @@ function CalibreMetadata:scan()
                             authors = rapidjson.array({"Unknown"}),
                             author_sort = "Unknown",
                             tags = rapidjson.array({}),
-                        })
+                        }
+                        -- metadata KOReader already has (sidecar, CoverBrowser cache, custom metadata),
+                        -- without opening the document: enough for calibre to match the book
+                        local props = bookinfo and bookinfo:getDocProps(path, nil, true)
+                        if props and props.title and props.title ~= "" then
+                            book._stub_ = nil
+                            book.title = props.title
+                            -- one author per line, and "&" separates authors like calibre does
+                            local authors = props.authors and util.splitToArray(props.authors, "%s*[\n&]%s*")
+                            if authors and #authors > 0 then
+                                book.authors = rapidjson.array(authors)
+                                book.author_sort = nil
+                            end
+                            from_props = from_props + 1
+                        end
+                        table.insert(self.books, slim(book))
                         known[lpath] = true
                         added = added + 1
                     end
@@ -336,8 +354,8 @@ function CalibreMetadata:scan()
     end
     walk(root, lpath_prefix)
 
-    logger.info(string.format("calibre scan of %s added %d books in %.3f milliseconds",
-        root, added, time.to_ms(time.since(start_time))))
+    logger.info(string.format("calibre scan of %s added %d books (%d with known metadata) in %.3f milliseconds",
+        root, added, from_props, time.to_ms(time.since(start_time))))
     return added
 end
 
