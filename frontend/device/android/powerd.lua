@@ -33,25 +33,27 @@ function AndroidPowerD:init()
     if self.device:hasNaturalLight() then
         self.fl_warmth_min = android.getScreenMinWarmth()
         self.fl_warmth_max = android.getScreenMaxWarmth()
-        self.warm_diff = self.fl_warmth_max - self.fl_warmth_min
 
         -- BasePowerD only sets warmth_scale after init() returns, c.f. KoboPowerD:init.
         self.warmth_scale = 100 / self.fl_warmth_max
 
         local warmth = G_reader_settings:readSetting("frontlight_warmth")
-        if warmth then
-            self.fl_warmth = warmth
+        -- Ignore out-of-range settings rather than overwriting the current hardware value.
+        if type(warmth) == "number" and warmth >= 0 and warmth <= 100 then
             self:setWarmth(warmth, true)
         end
     end
 end
 
 function AndroidPowerD:setWarmthHW(warmth)
+    self.fl_warmth_native = warmth
     android.setScreenWarmth(warmth)
 end
 
 function AndroidPowerD:frontlightWarmthHW()
-    return android.getScreenWarmth() * self.warm_diff
+    -- Keep the exact hardware level for toggling; the public cache rounds to a percent.
+    self.fl_warmth_native = android.getScreenWarmth()
+    return self:fromNativeWarmth(self.fl_warmth_native)
 end
 
 function AndroidPowerD:getCapacityHW()
@@ -83,7 +85,7 @@ function AndroidPowerD:turnOnFrontlightHW(done_callback)
     android.setScreenBrightness(math.floor(self.fl_intensity * self.bright_diff / self.fl_max))
 
     if android.hasStandaloneWarmth() then
-        android.setScreenWarmth(math.floor(self.fl_warmth / self.warm_diff))
+        android.setScreenWarmth(self.fl_warmth_native)
     end
     return false
 end
