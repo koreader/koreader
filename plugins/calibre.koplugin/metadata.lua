@@ -48,6 +48,11 @@ local function slim(book, is_search)
             slim_book[k] = book[k] or rapidjson.null
         end
     end
+    -- marks entries created by scan(): calibre has not read their real metadata yet.
+    -- Only stored when set, and it disappears when calibre sends the real metadata.
+    if book._stub_ then
+        slim_book._stub_ = true
+    end
     return slim_book
 end
 
@@ -68,6 +73,10 @@ local function findCalibreFiles(dir)
     local ok_drive, file_drive = existOrLast("driveinfo.calibre")
     return ok_meta, ok_drive, file_meta, file_drive
 end
+
+-- Entries added by scan() carry a _stub_ marker until calibre sends their real metadata.
+-- rapidjson.load_calibre only keeps known keys, so the marked lpaths are kept in a sidecar file.
+local STUBS_FILE = ".stubs.koreader"
 
 -- true when path is base or lies below it (compares realpath'd, "/"-normalized values)
 local function isInside(path, base)
@@ -149,6 +158,46 @@ function CalibreMetadata:saveBookList()
     local file = self.metadata
     local books = self.books
     rapidjson.dump(books, file, { pretty = true })
+    self:saveStubs()
+end
+
+-- saves the lpaths of stub entries, or removes the file when there are none
+function CalibreMetadata:saveStubs()
+    if not self.path then return end
+    local file = self.path .. "/" .. STUBS_FILE
+    local stubs = rapidjson.array({})
+    for _, book in ipairs(self.books) do
+        if book._stub_ then
+            table.insert(stubs, book.lpath)
+        end
+    end
+    if #stubs > 0 then
+        rapidjson.dump(stubs, file)
+    elseif util.fileExists(file) then
+        os.remove(file)
+    end
+end
+
+-- restores the _stub_ marker of the entries listed in the sidecar file
+function CalibreMetadata:loadStubs()
+    local file = self.path .. "/" .. STUBS_FILE
+    if not util.fileExists(file) then return end
+    local ok, stubs = pcall(rapidjson.load, file)
+    if not ok or type(stubs) ~= "table" then
+        logger.warn("Unable to load calibre stub list", file)
+        return
+    end
+    local set = {}
+    for _, lpath in ipairs(stubs) do
+        if type(lpath) == "string" then
+            set[lpath] = true
+        end
+    end
+    for _, book in ipairs(self.books) do
+        if set[book.lpath] then
+            book._stub_ = true
+        end
+    end
 end
 
 -- add a book to our books table
@@ -268,6 +317,7 @@ function CalibreMetadata:scan()
                     local title, ext = util.splitFileNameSuffix(name)
                     if exts[ext:lower()] then
                         table.insert(self.books, slim{
+                            _stub_ = true,
                             uuid = random.uuid(true):lower(),
                             lpath = lpath,
                             last_modified = os.date("!%FT%T.000000+00:00", attr.modification),
@@ -358,6 +408,7 @@ function CalibreMetadata:init(dir, is_search)
         msg = string.format("(search) in %.3f milliseconds: %d books",
             time.to_ms(time.since(start_time)), #self.books)
     else
+        self:loadStubs()
         local deleted_count = self:prune()
         self:scan()
         self:cleanUnused()

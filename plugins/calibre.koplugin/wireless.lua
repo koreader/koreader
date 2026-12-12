@@ -641,6 +641,17 @@ function CalibreWireless:noop(arg)
     -- calibre requests more metadata for a book by its index
     if arg.priKey then
         local book = CalibreMetadata:getBookMetadata(arg.priKey)
+        if book and book._stub_ then
+            -- Entry made by a scan: ask calibre to fetch the file and read the real
+            -- metadata, which it sends back with SEND_BOOK_METADATA (replacing the stub).
+            local copy = {}
+            for k, v in pairs(book) do
+                copy[k] = v
+            end
+            copy._stub_ = nil
+            copy._new_book_ = true
+            book = rapidjson.object(copy)
+        end
         logger.dbg(string.format("sending book metadata %d/%d", self.current, self.pending))
         self:sendJsonData('OK', book)
         if self.current == self.pending then

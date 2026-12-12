@@ -102,7 +102,7 @@ describe("CalibreMetadata wireless connect", function()
         assert.are.equal(isoUTC(dir .. "/a.epub"), a.last_modified)
         assert.are.equal(isoUTC(dir .. "/sub/b.pdf"), b.last_modified)
         local allowed = {
-            uuid = true, lpath = true, last_modified = true, size = true, title = true,
+            _stub_ = true, uuid = true, lpath = true, last_modified = true, size = true, title = true,
             authors = true, author_sort = true, tags = true, series = true, series_index = true,
         }
         for _, book in ipairs({ a, b }) do
@@ -125,6 +125,34 @@ describe("CalibreMetadata wireless connect", function()
         assert.is_truthy(raw:find('"author_sort"%s*:%s*"Unknown"'))
         assert.is_truthy(raw:find('"tags"%s*:%s*%[%s*%]'))
         assert.are.equal(2, #rapidjson.load_calibre(dir .. "/metadata.calibre"))
+    end)
+
+    it("stubs keep their marker on reload and lose it when calibre sends real metadata", function()
+        local dir = newLibrary()
+        touch(dir .. "/a.epub")
+        CalibreMetadata:init(dir)
+        assert.is_true(findBook("a.epub")._stub_)
+        assert.is_truthy(lfs.attributes(dir .. "/.stubs.koreader"))
+        local uuid = findBook("a.epub").uuid
+
+        CalibreMetadata:clean()
+        CalibreMetadata:init(dir)
+        assert.is_true(findBook("a.epub")._stub_)
+        assert.are.equal(uuid, findBook("a.epub").uuid)
+
+        -- what calibre sends back after reading the file
+        assert.is_true(CalibreMetadata:updateBook({
+            uuid = uuid, lpath = "a.epub", title = "Real", authors = { "Someone" },
+        }))
+        assert.is_nil(findBook("a.epub")._stub_)
+        assert.are.equal("Real", findBook("a.epub").title)
+
+        CalibreMetadata:saveBookList()
+        assert.is_nil(lfs.attributes(dir .. "/.stubs.koreader"))
+        CalibreMetadata:clean()
+        CalibreMetadata:init(dir)
+        assert.is_nil(findBook("a.epub")._stub_)
+        assert.are.equal("Real", findBook("a.epub").title)
     end)
 
     it("a second init adds nothing and keeps the uuids", function()
