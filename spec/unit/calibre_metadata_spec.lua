@@ -14,6 +14,17 @@ describe("CalibreMetadata", function()
         require("ffi/util").purgeDir(dir)
     end)
 
+    before_each(function()
+        CalibreMetadata:clean()
+    end)
+
+    it("should default to the visible metadata file name", function()
+        local library = dir .. "/library"
+        require("util").makePath(library)
+        CalibreMetadata:init(library)
+        assert.are.equal(library .. "/metadata.calibre", CalibreMetadata.metadata)
+    end)
+
     it("should prune all consecutive missing books", function()
         CalibreMetadata.path = dir
         CalibreMetadata.metadata = dir .. "/metadata.calibre"

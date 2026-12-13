@@ -61,7 +61,7 @@ local function findCalibreFiles(dir)
                 return true, fullname
             end
         end
-        return false, fullname
+        return false, dir .. "/" .. file
     end
     local ok_meta, file_meta = existOrLast("metadata.calibre")
     local ok_drive, file_drive = existOrLast("driveinfo.calibre")
