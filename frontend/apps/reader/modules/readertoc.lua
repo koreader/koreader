@@ -1017,6 +1017,17 @@ function ReaderToc:onShowToc()
                                 end,
                             },
                         },
+                        {}, -- separator
+                        {
+                            {
+                                text = self.ui.handmade:isInHiddenFlow(chapter_start)
+                                    and _("Restart regular flow here") or _("Start hidden flow here"),
+                                callback = function()
+                                    self.ui.handmade:toggleHiddenFlow(chapter_start)
+                                    updateToc()
+                                end,
+                            },
+                        },
                     },
                 }
                 UIManager:show(toc_hide_dialog)
