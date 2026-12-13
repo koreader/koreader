@@ -8,7 +8,14 @@ describe("Dispatcher runtime actions", function()
     setup(function()
         require("commonrequire")
         Device = require("device")
-        Dispatcher = require("frontend/dispatcher")
+        -- The dispatcher captures the hardware limits when the module loads.
+        local original = package.loaded["frontend/dispatcher"]
+        local getPowerDevice = stub(Device, "getPowerDevice", function()
+            return { fl_max = 100, fl_warmth_min = 2, fl_warmth_max = 255 }
+        end)
+        Dispatcher = package.reload("frontend/dispatcher")
+        getPowerDevice:revert()
+        package.loaded["frontend/dispatcher"] = original
         -- grab private settingsList/dispatcher_menu_order from upvalues of registerAction
         local i = 1
         while true do
@@ -35,6 +42,12 @@ describe("Dispatcher runtime actions", function()
             i = i + 1
         end
         assert.is_truthy(isAvailable)
+    end)
+
+    it("uses the warmth limits rather than the brightness limit for absolute warmth", function()
+        assert.equals(100, settingsList.set_frontlight.max)
+        assert.equals(2, settingsList.set_frontlight_warmth.min)
+        assert.equals(255, settingsList.set_frontlight_warmth.max)
     end)
 
     it("should add and remove a custom action", function()
