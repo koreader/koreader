@@ -206,6 +206,8 @@ function CalibreMetadata:prune()
     return count
 end
 
+local comic_exts = { cb7 = true, cbr = true, cbt = true, cbz = true }
+
 function CalibreMetadata:addNewBooks()
     local known = {}
     for _, book in ipairs(self.books) do
@@ -223,8 +225,11 @@ function CalibreMetadata:addNewBooks()
         if extensions[ext:lower()] and not known[lpath] and not ("/" .. lpath):find("/%.")
                 and path:find(data_dir, 1, true) ~= 1 then
             local props = ui.bookinfo:getDocProps(path, nil, true)
-            -- display_title falls back to the file name, title is nil when KOReader has none
-            if not props.title then
+            -- display_title falls back to the file name, title is nil when KOReader has none.
+            -- If KOReader has read the file (it knows the page count) and found no title, calibre
+            -- won't find one either and would name the book after its temporary file: keep the file
+            -- name. Not for comics: calibre reads their ComicInfo.xml, KOReader doesn't.
+            if not props.title and (not props.pages or comic_exts[ext:lower()]) then
                 self.new_books[lpath] = true
             end
             table.insert(self.books, {

@@ -6,10 +6,13 @@ describe("CalibreMetadata", function()
         require("apps/filemanager/filemanager").instance = {
             bookinfo = {
                 getDocProps = function(_, file)
-                    if file:find("b.pdf", 1, true) then
-                        return { display_title = "b" }
-                    end
-                    return { title = "T", display_title = "T", authors = "A\nB & C" }
+                    local props = {
+                        ["b.pdf"] = { display_title = "b" },
+                        ["c.pdf"] = { display_title = "c", pages = 1 },
+                        ["d.cbz"] = { display_title = "d", pages = 1 },
+                    }
+                    return props[file:match("[^/]*$")]
+                        or { title = "T", display_title = "T", authors = "A\nB & C" }
                 end,
             },
         }
@@ -42,16 +45,16 @@ describe("CalibreMetadata", function()
     it("should add the books found in the library folder once", function()
         local library = dir .. "/scan"
         require("util").makePath(library .. "/sub")
-        for _, name in ipairs({ "a.epub", "sub/b.pdf", ".hidden.epub", "notes.xyz" }) do
+        for _, name in ipairs({ "a.epub", "sub/b.pdf", "c.pdf", "d.cbz", ".hidden.epub", "notes.xyz" }) do
             io.open(library .. "/" .. name, "w"):close()
         end
         CalibreMetadata:init(library)
         local _, index = CalibreMetadata:getBookUuid("a.epub")
         assert.are.equal("T", CalibreMetadata.books[index].title)
         assert.are.same({ "A", "B", "C" }, CalibreMetadata.books[index].authors)
-        assert.are.same({ ["sub/b.pdf"] = true }, CalibreMetadata.new_books)
+        assert.are.same({ ["sub/b.pdf"] = true, ["d.cbz"] = true }, CalibreMetadata.new_books)
         CalibreMetadata:init(library)
-        assert.are.equal(2, #CalibreMetadata.books)
+        assert.are.equal(4, #CalibreMetadata.books)
     end)
 
     it("should prune all consecutive missing books", function()
