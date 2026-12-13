@@ -46,9 +46,7 @@ function FontChooser:init()
             },
         },
     }
-    if Device:hasKeys() then
-        self.key_events.Close = { { Device.input.group.Back } }
-    end
+    self:registerKeyEvents()
 
     local width = math.floor(math.min(screen_w, screen_h) * 0.8)
     self.layout = {}
@@ -168,6 +166,13 @@ function FontChooser:init()
         self.movable,
     }
 end
+
+function FontChooser:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+    end
+end
+-- FontChooser.onPhysicalKeyboardConnected handled by FocusManager
 
 function FontChooser:genFontButtons()
     local radio_buttons = {} -- one column

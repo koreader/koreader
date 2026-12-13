@@ -69,9 +69,7 @@ function BookStatusWidget:init()
         readonly = self.readonly,
     }
 
-    if Device:hasKeys() then
-        self.key_events.Close = { { Device.input.group.Back } }
-    end
+    self:registerKeyEvents()
     if Device:isTouchDevice() then
         self.ges_events.Swipe = {
             GestureRange:new{
@@ -100,6 +98,13 @@ function BookStatusWidget:init()
 
     self.dithered = true
 end
+
+function BookStatusWidget:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+    end
+end
+-- BookStatusWidget.onPhysicalKeyboardConnected handled by FocusManager
 
 function BookStatusWidget:getStatDays()
     if stats_book.days then

@@ -67,6 +67,20 @@ function KOSyncQueue:push(item)
     logger.dbg("KOSyncQueue: queued progress for", item.document, "total:", #filtered)
 end
 
+function KOSyncQueue:remove(document)
+    local queue = self:load()
+    local filtered = {}
+    for _, entry in ipairs(queue) do
+        if entry.document ~= document then
+            table.insert(filtered, entry)
+        end
+    end
+    if #filtered < #queue then
+        self:save(filtered)
+        logger.dbg("KOSyncQueue: removed", #queue - #filtered, "queued items for", document)
+    end
+end
+
 --- Attempt to send all queued items in order, stopping on the first failure.
 -- @param send_func function(item, callback): reports success through callback(bool)
 -- @param done_func optional function(sent): called when the drain finishes

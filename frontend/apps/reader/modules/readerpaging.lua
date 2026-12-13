@@ -411,7 +411,7 @@ function ReaderPaging:onPan(_, ges)
         else
             self.view:PanningStart(-ges.relative.x, -ges.relative.y)
         end
-    elseif ges.direction == "north" or ges.direction == "south" then
+    elseif ges.direction == "north" or ges.direction == "south" or self._pan_started then
         if ges.mousewheel_direction and not self.view.page_scroll then
             -- Mouse wheel generates a Pan event: in page mode, move one
             -- page per event. Scroll mode is handled in the 'else' branch

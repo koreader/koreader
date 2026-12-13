@@ -129,6 +129,24 @@ function MenuItem:init()
         },
     }
 
+    local side_line
+    if self.entry.side_line_color then
+        local w = Screen:scaleBySize(6)
+        side_line = LeftContainer:new{
+            dimen = Geom:new{ w = 2 * w, h = self.dimen.h },
+            FrameContainer:new{
+                background = self.entry.side_line_color,
+                width = w,
+                bordersize = 0,
+                padding = 0,
+                VerticalSpan:new{ width = self.dimen.h - 2 * w }, -- top/bottom paddings = side line width
+            },
+        }
+        self.content_width = self.content_width - side_line.dimen.w
+    else
+        side_line = HorizontalSpan:new{}
+    end
+
     local max_item_height = self.dimen.h - 2 * self.linesize
 
     -- We want to show at least one line, so cap the provided font sizes
@@ -439,6 +457,7 @@ function MenuItem:init()
         },
         HorizontalGroup:new{
             align = "center",
+            side_line,
             OverlapGroup:new{
                 dimen = Geom:new{w = self.content_width, h = self.dimen.h},
                 state_container,
@@ -1004,18 +1023,7 @@ function Menu:registerKeyEvents()
         end
     end
 end
-
-function Menu:onPhysicalKeyboardConnected()
-    FocusManager.onPhysicalKeyboardConnected(self)
-    self:registerKeyEvents()
-end
-
-function Menu:onPhysicalKeyboardDisconnected()
-    -- Drop the whole set: what the keys we no longer have were bound to cannot linger.
-    self.key_events = {}
-    FocusManager.onPhysicalKeyboardDisconnected(self)
-    self:registerKeyEvents()
-end
+-- Menu.onPhysicalKeyboardConnected() handled by FocusManager
 
 function Menu:updatePageInfo(select_number)
     if #self.item_table > 0 then
@@ -1226,6 +1234,9 @@ function Menu:switchItemTable(new_title, new_item_table, itemnumber, itemmatch, 
         self.page = 1
     elseif itemnumber >= 0 then
         itemnumber = math.min(itemnumber, #self.item_table)
+        if new_item_table and self.items_max_lines then
+            self:setupItemHeights()
+        end
         self.page = self:getPageNumber(itemnumber)
         -- Draw the focus in FileChooser when it has focused_path (i.e. itemmatch), except ".." item
         if self.path ~= nil and type(itemmatch) == "table" and not self.item_table[itemnumber].is_go_up then

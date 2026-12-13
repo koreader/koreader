@@ -77,15 +77,7 @@ local MenuDialog = FocusManager:extend{
 
 function MenuDialog:init()
     self.layout = {}
-    if Device:hasKeys() then
-        local back_group = util.tableDeepCopy(Device.input.group.Back)
-        if Device:hasFewKeys() then
-            table.insert(back_group, "Left")
-        else
-            table.insert(back_group, "Menu")
-        end
-        self.key_events.Close = { { back_group } }
-    end
+    self:registerKeyEvents()
     if Device:isTouchDevice() then
         self.ges_events.Tap = {
             GestureRange:new {
@@ -100,6 +92,19 @@ function MenuDialog:init()
         }
     end
 end
+
+function MenuDialog:registerKeyEvents()
+    if Device:hasKeys() then
+        local back_group = util.tableDeepCopy(Device.input.group.Back)
+        if Device:hasFewKeys() then
+            table.insert(back_group, "Left")
+        else
+            table.insert(back_group, "Menu")
+        end
+        self.key_events.Close = { { back_group } }
+    end
+end
+-- MenuDialog.onPhysicalKeyboardConnected handled by FocusManager
 
 function MenuDialog:setupPluginMenu()
     local size = Screen:getSize()
@@ -493,16 +498,8 @@ local book_title_triangle = BD.mirroredUILayout() and " ⯇" or " ⯈"
 local word_info_dialog_width
 function WordInfoDialog:init()
     self.layout = {}
+    self:registerKeyEvents()
     if self.dismissable then
-        if Device:hasKeys() then
-            local back_group = util.tableDeepCopy(Device.input.group.Back)
-            if Device:hasFewKeys() then
-                table.insert(back_group, "Left")
-            else
-                table.insert(back_group, "Menu")
-            end
-            self.key_events.Close = { { back_group } }
-        end
         if Device:isTouchDevice() then
             self.ges_events.Tap = {
                 GestureRange:new {
@@ -681,6 +678,19 @@ function WordInfoDialog:init()
     }
 
 end
+
+function WordInfoDialog:registerKeyEvents()
+    if self.dismissable and Device:hasKeys() then
+        local back_group = util.tableDeepCopy(Device.input.group.Back)
+        if Device:hasFewKeys() then
+            table.insert(back_group, "Left")
+        else
+            table.insert(back_group, "Menu")
+        end
+        self.key_events.Close = { { back_group } }
+    end
+end
+-- WordInfoDialog.onPhysicalKeyboardConnected handled by FocusManager
 
 function WordInfoDialog:setTitle(title)
     self.title = title
@@ -1262,12 +1272,7 @@ function VocabularyBuilderWidget:init()
         h = self.height or Screen:getHeight(),
     }
 
-    if Device:hasKeys() then
-        self.key_events.Close = { { Device.input.group.Back } }
-        self.key_events.NextPage = { { Device.input.group.PgFwd } }
-        self.key_events.PrevPage = { { Device.input.group.PgBack } }
-        self.key_events.ShowMenu = { { "Menu" }}
-    end
+    self:registerKeyEvents()
     if Device:isTouchDevice() then
         self.ges_events.Swipe = {
             GestureRange:new{
@@ -1353,6 +1358,16 @@ function VocabularyBuilderWidget:init()
     }
     self.vocabbuilder[1] = self
 end
+
+function VocabularyBuilderWidget:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+        self.key_events.NextPage = { { Device.input.group.PgFwd } }
+        self.key_events.PrevPage = { { Device.input.group.PgBack } }
+        self.key_events.ShowMenu = { { "Menu" }}
+    end
+end
+-- VocabularyBuilderWidget.onPhysicalKeyboardConnected handled by FocusManager
 
 function VocabularyBuilderWidget:refreshFooter()
     local has_sync = settings.server ~= nil

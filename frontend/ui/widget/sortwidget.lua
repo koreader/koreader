@@ -359,6 +359,10 @@ function SortWidget:registerKeyEvents()
         if Device:hasScreenKB() or Device:hasKeyboard() then
             local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
             self.key_events.HoldNonTouch = { { modifier, "Press" } }
+            -- FocusManager binds the same combo to a generic "Hold" event, which gets
+            -- propagated to the first child item instead of the focused one.
+            -- With both bound, pairs() order decides which one wins.
+            self:releaseFocusKeys("HoldShift", "HoldScreenKB")
             self.key_events.MoveUp = { { modifier, "Up" }, event = "MoveItemKB", args = -1 }
             self.key_events.MoveDown = { { modifier, "Down" }, event = "MoveItemKB", args = 1 }
             self.key_events.FirstPage = { { modifier, Device.input.group.PgBack }, event = "GoToPage", args = 1 }
@@ -366,6 +370,7 @@ function SortWidget:registerKeyEvents()
         end
     end
 end
+-- SortWidget.onPhysicalKeyboardConnected handled by FocusManager
 
 function SortWidget:nextPage()
     if self.show_page < self.pages then

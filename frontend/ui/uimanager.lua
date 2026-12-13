@@ -205,6 +205,16 @@ function UIManager:isInSilentMode()
     return self.silent_mode or false
 end
 
+-- Install the input settings (double tap, concurrent taps, tap interval) a window-level widget asks for.
+local function apply_input_settings(widget)
+    -- check if this widget disables double tap gesture
+    Input.disable_double_tap = widget.disable_double_tap ~= false
+    -- a widget may handle concurrent contacts as independent taps
+    Input.allow_concurrent_taps = widget.allow_concurrent_taps == true
+    -- a widget may override tap interval (when it doesn't, nil restores the default)
+    Input.tap_interval_override = widget.tap_interval_override
+end
+
 --[[--
 Registers and shows a widget.
 
@@ -257,12 +267,7 @@ function UIManager:show(widget, refreshtype, refreshregion, x, y, refreshdither)
     self:setDirty(widget, refreshtype, refreshregion, refreshdither)
     -- tell the widget that it is shown now
     widget:handleEvent(Event:new("Show"))
-    -- check if this widget disables double tap gesture
-    Input.disable_double_tap = widget.disable_double_tap ~= false
-    -- a widget may handle concurrent contacts as independent taps
-    Input.allow_concurrent_taps = widget.allow_concurrent_taps == true
-    -- a widget may override tap interval (when it doesn't, nil restores the default)
-    Input.tap_interval_override = widget.tap_interval_override
+    apply_input_settings(widget)
     -- If input was disabled, re-enable it while this widget is shown so we can actually interact with it.
     -- A few things could call `show` while gestures are disabled, something automatic or button inputs.
     -- With a DPad, FocusManager can handle it, touch only requires a temporary re-enable of gestures.
@@ -270,6 +275,39 @@ function UIManager:show(widget, refreshtype, refreshregion, x, y, refreshdither)
         logger.dbg("Gestures were disabled, temporarily re-enabling them to allow interaction with widget")
         self:setIgnoreTouchInput(false)
         widget._restored_input_gestures = true
+    end
+end
+
+--- Shows `widget`, but keeps it right below `sibling` (if still shown) instead of on top of the stack.
+function UIManager:showBelow(widget, sibling)
+    self:show(widget)
+    self:moveBelow(widget, sibling)
+end
+
+--- Moves an already shown `widget` right below `sibling` (if that one is still shown above it).
+function UIManager:moveBelow(widget, sibling)
+    if sibling then
+        local from, to
+        for i = 1, #self._window_stack do
+            local w = self._window_stack[i].widget
+            if w == widget then from = i end
+            if w == sibling then to = i end
+        end
+        if from and to and to < from then
+            local window = table.remove(self._window_stack, from)
+            table.insert(self._window_stack, to, window)
+            self:setDirty("all", "ui")
+        end
+    end
+    -- show() installed the new widget's input settings, but it may not be on top anymore (modals stay above it).
+    -- The final stack decides, so reinstall them, even when nothing moved.
+    -- Toasts never consume events, so look past them (as sendEvent does).
+    for i = #self._window_stack, 1, -1 do
+        local w = self._window_stack[i].widget
+        if not w.toast then
+            apply_input_settings(w)
+            break
+        end
     end
 end
 
@@ -886,6 +924,16 @@ function UIManager:isWidgetShown(widget)
         end
     end
     return false
+end
+
+--- Returns the window-level widget sitting right above `widget` in the window stack (or nil).
+function UIManager:getWidgetAbove(widget)
+    for i = 1, #self._window_stack do
+        if self._window_stack[i].widget == widget then
+            local above = self._window_stack[i + 1]
+            return above and above.widget
+        end
+    end
 end
 
 --- Signals to quit.
@@ -1518,6 +1566,20 @@ function UIManager:handleInputEvent(input_event)
         handler(input_event)
     else
         self.event_handlers.__default__(input_event)
+    end
+end
+
+-- Drains any input events currently queued without blocking
+-- Called from code paths that would otherwise starve the input queue
+-- Like a long running synchronous luasocket callback
+function UIManager:drainInput()
+    local now = time.now()
+    local input_events = Input:waitEvent(now, now)
+    if input_events then
+        if input_events[1] then self.event_hook:execute("InputEvent") end
+        for __, ev in ipairs(input_events) do
+            self:handleInputEvent(ev)
+        end
     end
 end
 

@@ -579,7 +579,7 @@ function ReaderRolling:onSwipe(_, ges)
 end
 
 function ReaderRolling:onPan(_, ges)
-    if ges.direction == "north" or ges.direction == "south" then
+    if ges.direction == "north" or ges.direction == "south" or self._pan_started then
         if ges.mousewheel_direction and self.view.view_mode == "page" then
             -- Mouse wheel generates a Pan event: in page mode, move one
             -- page per event. Scroll mode is handled in the 'else' branch
@@ -1211,7 +1211,8 @@ function ReaderRolling:_gotoXPointer(xpointer)
     if self.view.view_mode == "page" then
         self:_gotoPage(self.ui.document:getPageFromXPointer(xpointer))
     else
-        self:_gotoPos(self.ui.document:getPosFromXPointer(xpointer))
+        local y = self.ui.document:getPosFromXPointer(xpointer) -- (returns 3 values, only pass the first to _gotoPos())
+        self:_gotoPos(y)
     end
 end
 

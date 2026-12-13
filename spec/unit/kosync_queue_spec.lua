@@ -3,6 +3,7 @@ describe("KOSyncQueue module", function()
     local orig_time
     local client_stub
     local schedule_stub
+    local online_stub
     local bookkeeping_stub
 
     setup(function()
@@ -29,6 +30,10 @@ describe("KOSyncQueue module", function()
         if schedule_stub then
             schedule_stub:revert()
             schedule_stub = nil
+        end
+        if online_stub then
+            online_stub:revert()
+            online_stub = nil
         end
         os.time = orig_time -- luacheck: ignore
     end)
@@ -362,6 +367,119 @@ describe("KOSyncQueue module", function()
         sync:_onNetworkConnected()
         scheduled()
         assert.are.equal(2, pulls)
+    end)
+
+    describe("on book open", function()
+        local sync, tick, pending
+
+        before_each(function()
+            local KOSync = dofile("plugins/kosync.koplugin/main.lua")
+            tick, pending = nil, nil
+            schedule_stub = stub(require("ui/uimanager"), "nextTick", function(_, callback) tick = callback end)
+            online_stub = stub(require("ui/network/manager"), "isOnline")
+            client_stub = stub(require("KOSyncClient"), "new", function()
+                return {
+                    update_progress = function(_, _, _, _, _, _, _, _, _, callback)
+                        pending = callback
+                    end,
+                }
+            end)
+            sync = setmetatable({
+                settings = { username = "user", userkey = "key", auto_sync = true },
+                path = "plugins/kosync.koplugin",
+                ui = { getCurrentPage = function() return 1 end },
+                registerEvents = function() end,
+                onDispatcherRegisterActions = function() end,
+            }, { __index = KOSync })
+            stub(sync, "getProgress")
+            KOSyncQueue:push({ document = "a", progress = "1" })
+        end)
+
+        it("should pull progress only after queued uploads complete", function()
+            online_stub.returns(true)
+            sync:onReaderReady()
+            tick()
+            assert.stub(sync.getProgress).was.called(0)
+            pending(true)
+            assert.stub(sync.getProgress).was.called(1)
+            assert.stub(sync.getProgress).was.called_with(sync, true, false)
+            assert.are.equal(0, KOSyncQueue:count())
+        end)
+
+        it("should pull progress without uploading when offline", function()
+            online_stub.returns(false)
+            sync:onReaderReady()
+            tick()
+            assert.is_nil(pending)
+            assert.stub(sync.getProgress).was.called(1)
+            assert.stub(sync.getProgress).was.called_with(sync, true, false)
+            assert.are.equal(1, KOSyncQueue:count())
+        end)
+    end)
+
+    describe("on progress push", function()
+        local sync, pending
+
+        local function queued()
+            local entries = {}
+            for _, entry in ipairs(KOSyncQueue:load()) do
+                table.insert(entries, { entry.document, entry.progress })
+            end
+            return entries
+        end
+
+        before_each(function()
+            local KOSync = dofile("plugins/kosync.koplugin/main.lua")
+            pending = nil
+            client_stub = stub(require("KOSyncClient"), "new", function()
+                return {
+                    update_progress = function(_, _, _, _, _, _, _, _, _, callback)
+                        pending = callback
+                    end,
+                }
+            end)
+            sync = setmetatable({
+                settings = { username = "user", userkey = "key" },
+                path = "plugins/kosync.koplugin",
+                push_timestamp = -math.huge,
+                view = { document = { file = "a.epub" } },
+                getDocumentDigest = function() return "a" end,
+                getMetadata = function() end,
+                getLastProgress = function() return "2" end,
+                getLastPercent = function() return 0.5 end,
+            }, { __index = KOSync })
+            local yesterday = os.time() - 86400
+            os.time = function() return yesterday end -- luacheck: ignore
+            KOSyncQueue:push({ document = "a", progress = "1" })
+            os.time = orig_time -- luacheck: ignore
+            KOSyncQueue:push({ document = "b", progress = "1" })
+        end)
+
+        it("should drop queued progress of the document before the push", function()
+            sync:updateProgress()
+            assert.are.same({ { "b", "1" } }, queued())
+            pending(true, 200)
+            assert.are.same({ { "b", "1" } }, queued())
+        end)
+
+        it("should queue only the current progress after a failed push", function()
+            sync:updateProgress()
+            pending(false, 503)
+            assert.are.same({ { "b", "1" }, { "a", "2" } }, queued())
+        end)
+    end)
+
+    it("should remove all queued progress for a document", function()
+        local yesterday = os.time() - 86400
+        os.time = function() return yesterday end -- luacheck: ignore
+        KOSyncQueue:push({ document = "a", progress = "1" })
+        os.time = orig_time -- luacheck: ignore
+        KOSyncQueue:push({ document = "a", progress = "2" })
+        KOSyncQueue:push({ document = "b", progress = "3" })
+        KOSyncQueue:remove("a")
+        local queue = KOSyncQueue:load()
+        assert.are.equal(1, #queue)
+        assert.are.equal("b", queue[1].document)
     end)
 
     it("should clear the queue", function()

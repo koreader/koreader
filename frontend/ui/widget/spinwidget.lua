@@ -64,17 +64,7 @@ function SpinWidget:init()
         end
         self.width = math.floor(math.min(self.screen_width, self.screen_height) * self.width_factor)
     end
-    if Device:hasKeys() then
-        self.key_events.Close = { { Device.input.group.Back } }
-        self.key_events.WidgetValueUp    = { { Device.input.group.PgFwd  }, event = "SpinButtonPressed", args = {  1, false } }
-        self.key_events.WidgetValueDown  = { { Device.input.group.PgBack }, event = "SpinButtonPressed", args = { -1, false } }
-        if Device:hasScreenKB() or Device:hasKeyboard() then
-            local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
-            local HOLD = true -- use hold step value
-            self.key_events.WidgetHoldValueUp    = { { modifier, Device.input.group.PgFwd  },  event = "SpinButtonPressed", args = {  1, HOLD } }
-            self.key_events.WidgetHoldValueDown  = { { modifier, Device.input.group.PgBack },  event = "SpinButtonPressed", args = { -1, HOLD } }
-        end
-    end
+    self:registerKeyEvents()
     if Device:isTouchDevice() then
         self.ges_events.TapClose = {
             GestureRange:new{
@@ -297,6 +287,21 @@ function SpinWidget:update(numberpicker_value, numberpicker_value_index)
         return "ui", self.spin_frame.dimen
     end)
 end
+
+function SpinWidget:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+        self.key_events.WidgetValueUp    = { { Device.input.group.PgFwd  }, event = "SpinButtonPressed", args = {  1, false } }
+        self.key_events.WidgetValueDown  = { { Device.input.group.PgBack }, event = "SpinButtonPressed", args = { -1, false } }
+        if Device:hasScreenKB() or Device:hasKeyboard() then
+            local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
+            local HOLD = true -- use hold step value
+            self.key_events.WidgetHoldValueUp    = { { modifier, Device.input.group.PgFwd  },  event = "SpinButtonPressed", args = {  1, HOLD } }
+            self.key_events.WidgetHoldValueDown  = { { modifier, Device.input.group.PgBack },  event = "SpinButtonPressed", args = { -1, HOLD } }
+        end
+    end
+end
+-- SpinWidget.onPhysicalKeyboardConnected handled by FocusManager
 
 -- This is almost the same functionality as in InputDialog, except positioning
 function SpinWidget:addWidget(widget, re_init)

@@ -32,7 +32,7 @@ if [ -e "/etc/init.d/display-init.sh" ]; then
 
     export PRODUCT
     echo "Starting boot animation..."
-    animator.sh /etc/images/"${PRODUCT}"-on-*.raw.gz &
+    animator.sh /etc/images/"${PRODUCT}"-on-*.raw.gz </dev/null >/dev/null 2>&1 &
 fi
 
 if [ -e "/etc/init.d/on-animator.sh" ]; then
@@ -146,18 +146,39 @@ if [ -e "/dev/mmcblk1p1" ]; then
     umount /mnt/sd
 fi
 
-if [ -e "/etc/init.d/z-nickel-hardware-status" ]; then
-    # on v5 use the existing startup scripts
+wait_for_exit() {
+    kill_timeout=0
+    while pkill -0 "$1"; do
+        if [ ${kill_timeout} -ge 20 ]; then
+            break
+        fi
+        usleep 100000
+        kill_timeout=$((kill_timeout + 1))
+    done
+}
+
+if [ -e "/etc/init.d/z-nickel-hardware-status" ] || [ -e "/etc/init.d/display-init.sh" ]; then
+    # on v5/v6 use the existing startup scripts
     # Clear LD_LIBRARY_PATH as it gets prepended by start script
     unset LD_LIBRARY_PATH
+    exec </dev/null >/dev/null 2>&1
     # since sometime after 5.2, pulseaudio is started in rc.local. Detect and kill:
-    if grep "pulseaudio" "/etc/rc.local"; then
-        killall pulseaudio
+    if grep -q "pulseaudio" "/etc/rc.local"; then
+        killall -q pulseaudio
+        wait_for_exit pulseaudio
     fi
-    if grep "speech-dispatcher" "/etc/rc.local"; then
-        killall speech-dispatcher
+    if grep -q "speech-dispatcher" "/etc/rc.local"; then
+        killall -q speech-dispatcher
+        wait_for_exit speech-dispatch
     fi
-    /etc/init.d/z-nickel-hardware-status
+    if grep -q "multilog" "/etc/rc.local"; then
+        killall -q multilog
+        wait_for_exit multilog
+    fi
+    # v5 only (removed in v6)
+    if [ -e "/etc/init.d/z-nickel-hardware-status" ]; then
+        /etc/init.d/z-nickel-hardware-status
+    fi
     sync
     /etc/rc.local
 else

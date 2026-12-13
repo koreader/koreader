@@ -232,9 +232,18 @@ if [ "${STOP_FRAMEWORK}" = "yes" ]; then
     fi
 fi
 
-# Normalize a version string for easy numeric comparisons
-# c.f., https://stackoverflow.com/a/37939589
-version() { echo "$@" | awk -F. '{ printf("%d%03d%03d\n", $1,$2,$3); }'; }
+# Normalize a version string for easy numeric comparisons (e.g., 5.16.2.1.1 -> 5016002)
+# NOTE: No awk here: on a KindleBasic5 with firmware 5.20.2, awk segfaults.
+version() {
+    echo "$@" | {
+        IFS=. read -r major minor patch _
+        # Strip leading zeros, so that e.g. 08 isn't read as an (invalid) octal number
+        major="${major#"${major%%[!0]*}"}"
+        minor="${minor#"${minor%%[!0]*}"}"
+        patch="${patch#"${patch%%[!0]*}"}"
+        echo $((${major:-0} * 1000000 + ${minor:-0} * 1000 + ${patch:-0}))
+    }
+}
 
 # Detect kernels w/ CLOEXEC support
 if [ "$(version "$(uname -r | sed -n -r 's/^([[:digit:]\.]*)(.*?)$/\1/p')")" -lt "$(version "2.6.23")" ]; then

@@ -124,17 +124,7 @@ function TextViewer:init(reinit)
     self._find_next_button = false
     self._old_virtual_line_num = 1
 
-    if Device:hasKeys() then
-        self.key_events.Close = { { Device.input.group.Back } }
-        self.key_events.ShowMenu = { { "Menu" } }
-        self.key_events.ScrollOrPrev = { { Device.input.group.PgBack }, event = "ScrollOrNavigate", args = -1 }
-        self.key_events.ScrollOrNext = { { Device.input.group.PgFwd  }, event = "ScrollOrNavigate", args =  1 }
-        if Device:hasScreenKB() or Device:hasKeyboard() then
-            local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
-            self.key_events.PrevItem = { { modifier, Device.input.group.PgBack } }
-            self.key_events.NextItem = { { modifier, Device.input.group.PgFwd  } }
-        end
-    end
+    self:registerKeyEvents()
 
     if Device:isTouchDevice() then
         local range = Geom:new{
@@ -511,6 +501,21 @@ function TextViewer:init(reinit)
         self.movable,
     }
 end
+
+function TextViewer:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+        self.key_events.ShowMenu = { { "Menu" } }
+        self.key_events.ScrollOrPrev = { { Device.input.group.PgBack }, event = "ScrollOrNavigate", args = -1 }
+        self.key_events.ScrollOrNext = { { Device.input.group.PgFwd  }, event = "ScrollOrNavigate", args =  1 }
+        if Device:hasScreenKB() or Device:hasKeyboard() then
+            local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
+            self.key_events.PrevItem = { { modifier, Device.input.group.PgBack } }
+            self.key_events.NextItem = { { modifier, Device.input.group.PgFwd  } }
+        end
+    end
+end
+TextViewer.onPhysicalKeyboardConnected = TextViewer.registerKeyEvents
 
 function TextViewer:getContentSize()
     return self.movable.dimen

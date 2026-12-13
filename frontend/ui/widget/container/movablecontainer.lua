@@ -66,13 +66,7 @@ local MovableContainer = InputContainer:extend{
 }
 
 function MovableContainer:init()
-    if Device:hasKeys() and self.is_movable_with_keys then
-        if Device:hasKeyboard() or Device:hasScreenKB() then
-            local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
-            self.key_events.MovePositionTop     = { { modifier, "Up" },    event = "MovePosition", args = true }
-            self.key_events.MovePositionBottom  = { { modifier, "Down" },  event = "MovePosition", args = false }
-        end
-    end
+    self:registerKeyEvents()
     if Device:isTouchDevice() and not self.unmovable then
         local range = Geom:new{
             x = 0, y = 0,
@@ -106,6 +100,17 @@ function MovableContainer:init()
         }
     end
 end
+
+function MovableContainer:registerKeyEvents()
+    if Device:hasKeys() and self.is_movable_with_keys then
+        if Device:hasKeyboard() or Device:hasScreenKB() then
+            local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
+            self.key_events.MovePositionTop     = { { modifier, "Up" },    event = "MovePosition", args = true }
+            self.key_events.MovePositionBottom  = { { modifier, "Down" },  event = "MovePosition", args = false }
+        end
+    end
+end
+MovableContainer.onPhysicalKeyboardConnected = MovableContainer.registerKeyEvents
 
 function MovableContainer:getMovedOffset()
     return Geom:new{

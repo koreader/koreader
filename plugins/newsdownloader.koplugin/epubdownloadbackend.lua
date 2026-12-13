@@ -434,6 +434,13 @@ function EpubDownloadBackend:createEpub(epub_path, html, url, include_images, me
     local processImg = function(img_tag)
         local src = img_tag:match([[src="([^"]*)"]])
         if src == nil or src == "" then
+            -- An <img> in a <picture> may have only a srcset: use its first URL.
+            local srcset_url = img_tag:match([[%ssrcset="[%s,]*([^%s"]+)]])
+            if srcset_url then
+                src = srcset_url:gsub(",+$", "")
+            end
+        end
+        if src == nil or src == "" then
             logger.dbg("no src found in ", img_tag)
             return nil
         end

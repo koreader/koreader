@@ -59,10 +59,7 @@ function ReaderProgress:init()
     -- instead of only the content's effective area...
     self.dimen = Geom:new{ x = 0, y = 0, w = self.screen_width, h = self.screen_height }
 
-    if Device:hasKeys() then
-        -- don't get locked in on non touch devices
-        self.key_events.AnyKeyPressed = { { Device.input.group.Any } }
-    end
+    self:registerKeyEvents()
     if Device:isTouchDevice() then
         self.ges_events.Swipe = {
             GestureRange:new{
@@ -82,6 +79,14 @@ function ReaderProgress:init()
         return "ui", self.dimen
     end)
 end
+
+function ReaderProgress:registerKeyEvents()
+    if Device:hasKeys() then
+        -- don't get locked in on non touch devices
+        self.key_events.AnyKeyPressed = { { Device.input.group.Any } }
+    end
+end
+ReaderProgress.onPhysicalKeyboardConnected = ReaderProgress.registerKeyEvents
 
 function ReaderProgress:getTotalStats(stats_day)
     local total_time = 0

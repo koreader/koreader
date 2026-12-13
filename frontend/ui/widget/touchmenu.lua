@@ -528,13 +528,18 @@ function TouchMenu:init()
         }
     }
 
-    self.key_events.Back = { { Input.group.Back } }
-    self.key_events.Close = { { "Menu" } }
-    if Device:hasFewKeys() then
-        self.key_events.Back = { { "Left" } }
+    -- Touch menu doesn't need to handle keyboard hotplugs as the
+    -- whole menu is rebuilt on onPhysicalKeyboardConnected.
+    -- Same logic for registerKeyEvents.
+    if Device:hasKeys() then
+        self.key_events.Back = { { Input.group.Back } }
+        self.key_events.Close = { { "Menu" } }
+        if Device:hasFewKeys() then
+            self.key_events.Back = { { "Left" } }
+        end
+        self.key_events.NextPage = { { Input.group.PgFwd } }
+        self.key_events.PrevPage = { { Input.group.PgBack } }
     end
-    self.key_events.NextPage = { { Input.group.PgFwd } }
-    self.key_events.PrevPage = { { Input.group.PgBack } }
 
     local icons = {}
     for _, v in ipairs(self.tab_item_table) do

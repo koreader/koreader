@@ -1163,6 +1163,41 @@ function TextBoxWidget:_renderImage(start_row_idx)
     end
 end
 
+function TextBoxWidget:getLanguageSupportCallbacks()
+    local function get_text_in_range(pos0, pos1)
+        if self._xtext then
+            return self._xtext:getText(pos0, pos1)
+        else
+            return table.concat(self.charlist, "", pos0, pos1)
+        end
+    end
+    return {
+        get_prev_char_pos = function(pos) return pos > 1 and pos - 1 or nil end,
+        get_next_char_pos = function(pos) return pos < #self.charlist and pos + 1 or nil end,
+        get_text_in_range = get_text_in_range,
+        get_selection = function(pos0, pos1)
+            self.highlight_start_idx = pos0
+            self.highlight_end_idx = pos1
+            self.highlight_rects = nil
+            if self.highlight_text_selection then
+                local start_line = self.virtual_line_num
+                local end_line = math.min(start_line + self.lines_per_page - 1, #self.vertical_string_list)
+                if self.use_xtext then
+                    self.highlight_rects = self:getXtextHighlightRects(pos0, pos1, start_line, end_line)
+                else
+                    self.highlight_rects = self:getNonXtextHighlightRects(pos0, pos1, start_line, end_line)
+                end
+                self:redrawHighlight()
+            end
+            return {
+                text = get_text_in_range(pos0, pos1),
+                pos0 = pos0,
+                pos1 = pos1,
+            }
+        end,
+    }
+end
+
 function TextBoxWidget:getCharWidth(idx)
     return self.char_width[self.charlist[idx]]
 end

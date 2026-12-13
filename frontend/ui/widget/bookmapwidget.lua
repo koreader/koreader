@@ -888,6 +888,10 @@ function BookMapWidget:registerKeyEvents()
             self.key_events.ScrollRowUp = { { modifier, "Up" } }
             self.key_events.ScrollRowDown = { { modifier, "Down" } }
             self.key_events.GoToFocusedPage = { { modifier, "Press" } }
+            -- FocusManager binds the same combo to a generic "Hold" event, which gets
+            -- propagated to the first child item instead of the focused one.
+            -- With both bound, pairs() order decides which one wins.
+            self:releaseFocusKeys("HoldShift", "HoldScreenKB")
             self.key_events.CloseAll = { { modifier, "Back" }, event = "Close", args = true }
         end
         self.key_events.Close = { { Device.input.group.Back } }
@@ -896,7 +900,7 @@ function BookMapWidget:registerKeyEvents()
         self.key_events.ScrollPageDown = { { Input.group.PgFwd } }
     end
 end
-BookMapWidget.onPhysicalKeyboardConnected = BookMapWidget.registerKeyEvents
+-- BookMapWidget.onPhysicalKeyboardConnected handled by FocusManager
 
 function BookMapWidget:updateEditableStuff(update_view)
     -- Toc, bookmarks and hidden flows may be edited

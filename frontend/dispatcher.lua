@@ -223,6 +223,7 @@ local settingsList = {
     ----
     set_inverse_reading_order = {category="string", event="ToggleReadingOrder", title=_("Invert page turn taps and swipes"), reader=true, condition=Device:isTouchDevice(), args={true, false}, toggle={_("on"), _("off")}},
     toggle_inverse_reading_order = {category="none", event="ToggleReadingOrder", title=_("Toggle page turn direction"), reader=true, condition=Device:isTouchDevice()},
+    set_invert_ui_layout = {category="string", event="ToggleUILayoutMiroring", title=_("Invert document-related dialogs"), reader=true, args={true, false}, toggle={_("on"), _("off")}},
     toggle_page_change_animation = {category="none", event="TogglePageChangeAnimation", title=_("Toggle page turn animations"), reader=true, condition=Device:canDoSwipeAnimation()},
     toggle_handmade_toc = {category="none", event="ToggleHandmadeToc", title=_("Toggle custom TOC"), reader=true, condition=Device:isTouchDevice() or (Device:hasDPad() and Device:useDPadAsActionKeys())},
     toggle_handmade_flows = {category="none", event="ToggleHandmadeFlows", title=_("Toggle custom hidden flows"), reader=true, separator=true, condition=Device:isTouchDevice() or (Device:hasDPad() and Device:useDPadAsActionKeys())},
@@ -486,6 +487,7 @@ local dispatcher_menu_order = {
     ----
     "set_inverse_reading_order",
     "toggle_inverse_reading_order",
+    "set_invert_ui_layout",
     "toggle_page_change_animation",
     "toggle_handmade_toc",
     "toggle_handmade_flows",

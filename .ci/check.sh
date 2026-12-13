@@ -38,6 +38,22 @@ if [ "${untagged_todo}" ]; then
     exit_code=1
 fi
 
+# FocusManager already handles keyboard hotplugs (see FocusManager:onPhysicalKeyboardConnected),
+# so classes extending it directly must not declare their own handlers, they would shadow it.
+# Append `-- focusmanager_hotplug_check: ignore` to a line to exempt it (the handler then has to chain up to FocusManager's).
+focusmanager_hotplug=$(grep -rlE "FocusManager:extend" --include \*.lua frontend plugins | while read -r f; do
+    grep -nE '(function\s+\w+[.:]|\w+\.)onPhysicalKeyboard(Connected|Disconnected)' "${f}" /dev/null |
+        grep -vE 'FocusManager\.onPhysicalKeyboard(Connected|Disconnected)\s*\(' |
+        grep -vE '^[^:]+:[0-9]+:[[:space:]]*--.*onPhysicalKeyboard(Connected|Disconnected).*handled by FocusManager' |
+        grep -v 'focusmanager_hotplug_check: ignore'
+done || true)
+if [ "${focusmanager_hotplug}" ]; then
+    echo -e "\n${ANSI_RED}Warning: a FocusManager subclass declares onPhysicalKeyboardConnected/Disconnected.${ANSI_RESET}"
+    echo -e "${ANSI_RED}         FocusManager already handles these; if you really must, chain up and add the ignore marker.${ANSI_RESET}"
+    echo "${focusmanager_hotplug}"
+    exit_code=1
+fi
+
 echo -e "\n${ANSI_GREEN}Checking for gettext warnings${ANSI_RESET}"
 gettext_output=$(make -o po pot 2>&1)
 gettext_exit_code=$?

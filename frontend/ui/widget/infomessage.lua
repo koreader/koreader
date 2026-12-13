@@ -87,9 +87,7 @@ function InfoMessage:init()
     end
 
     if self.dismissable then
-        if Device:hasKeys() then
-            self.key_events.AnyKeyPressed = { { Input.group.Any } }
-        end
+        self:registerKeyEvents()
         if Device:isTouchDevice() then
             self.ges_events.TapClose = {
                 GestureRange:new{
@@ -228,6 +226,13 @@ function InfoMessage:init()
         self.invisible = true
     end
 end
+
+function InfoMessage:registerKeyEvents()
+    if self.dismissable and Device:hasKeys() then
+        self.key_events.AnyKeyPressed = { { Input.group.Any } }
+    end
+end
+InfoMessage.onPhysicalKeyboardConnected = InfoMessage.registerKeyEvents
 
 function InfoMessage:onCloseWidget()
     -- If we were closed early, drop the scheduled timeout
