@@ -4,7 +4,14 @@ describe("CalibreMetadata", function()
     setup(function()
         require("commonrequire")
         require("apps/filemanager/filemanager").instance = {
-            bookinfo = { getDocProps = function() return { display_title = "T", authors = "A\nB & C" } end },
+            bookinfo = {
+                getDocProps = function(_, file)
+                    if file:find("b.pdf", 1, true) then
+                        return { display_title = "b" }
+                    end
+                    return { title = "T", display_title = "T", authors = "A\nB & C" }
+                end,
+            },
         }
         package_path = package.path
         package.path = "plugins/calibre.koplugin/?.lua;" .. package_path
@@ -39,10 +46,12 @@ describe("CalibreMetadata", function()
             io.open(library .. "/" .. name, "w"):close()
         end
         CalibreMetadata:init(library)
+        local _, index = CalibreMetadata:getBookUuid("a.epub")
+        assert.are.equal("T", CalibreMetadata.books[index].title)
+        assert.are.same({ "A", "B", "C" }, CalibreMetadata.books[index].authors)
+        assert.are.same({ ["sub/b.pdf"] = true }, CalibreMetadata.new_books)
         CalibreMetadata:init(library)
         assert.are.equal(2, #CalibreMetadata.books)
-        assert.are.equal("T", CalibreMetadata.books[1].title)
-        assert.are.same({ "A", "B", "C" }, CalibreMetadata.books[1].authors)
     end)
 
     it("should prune all consecutive missing books", function()
