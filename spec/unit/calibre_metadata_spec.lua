@@ -3,6 +3,9 @@ describe("CalibreMetadata", function()
 
     setup(function()
         require("commonrequire")
+        require("apps/filemanager/filemanager").instance = {
+            bookinfo = { getDocProps = function() return { display_title = "T", authors = "A\nB & C" } end },
+        }
         package_path = package.path
         package.path = "plugins/calibre.koplugin/?.lua;" .. package_path
         CalibreMetadata = dofile("plugins/calibre.koplugin/metadata.lua")
@@ -13,6 +16,7 @@ describe("CalibreMetadata", function()
     end)
 
     teardown(function()
+        require("apps/filemanager/filemanager").instance = nil
         package.path = package_path
         require("ffi/util").purgeDir(dir)
     end)
@@ -37,6 +41,8 @@ describe("CalibreMetadata", function()
         CalibreMetadata:init(library)
         CalibreMetadata:init(library)
         assert.are.equal(2, #CalibreMetadata.books)
+        assert.are.equal("T", CalibreMetadata.books[1].title)
+        assert.are.same({ "A", "B", "C" }, CalibreMetadata.books[1].authors)
     end)
 
     it("should prune all consecutive missing books", function()
