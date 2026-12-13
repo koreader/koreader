@@ -5,7 +5,6 @@ local SQ3 = require("lua-ljsqlite3/init")
 local UIManager = require("ui/uimanager")
 local datetime = require("datetime")
 local logger = require("logger")
-local rapidjson = require("rapidjson")
 local util = require("util")
 local _ = require("gettext")
 
@@ -125,7 +124,7 @@ end
 
 function XMNoteExporter:getBookReadingDurationsByDay(title, author, md5, md5_source)
     if not util.fileExists(db_location) then
-        return rapidjson.null
+        return nil
     end
 
     local ok, durations = pcall(function()
@@ -133,7 +132,7 @@ function XMNoteExporter:getBookReadingDurationsByDay(title, author, md5, md5_sou
         local book_id = self:findBookIdInStatistics(conn, title, author, md5)
         if not book_id then
             conn:close()
-            return rapidjson.null
+            return nil
         end
 
         local sql_query_durations = [[
@@ -151,7 +150,7 @@ function XMNoteExporter:getBookReadingDurationsByDay(title, author, md5, md5_sou
         conn:close()
 
         if not (result_durations and result_durations.date) then
-            return rapidjson.null
+            return nil
         end
 
         local result = {}
@@ -164,7 +163,7 @@ function XMNoteExporter:getBookReadingDurationsByDay(title, author, md5, md5_sou
             table.insert(result, entry)
         end
         if #result == 0 then
-            return rapidjson.null
+            return nil
         end
         return result
     end)
@@ -173,7 +172,7 @@ function XMNoteExporter:getBookReadingDurationsByDay(title, author, md5, md5_sou
         logger.warn("XMNote: statistics query failed",
             string.format("title=%q author=%q md5_source=%s err=%s",
                 title or "", author or "", tostring(md5_source), err))
-        return rapidjson.null
+        return nil
     end
     return durations
 end
