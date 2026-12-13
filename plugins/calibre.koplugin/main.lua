@@ -363,6 +363,15 @@ function Calibre:getWirelessMenuTable()
                 },
             },
         },
+        {
+            text = _("Set finished books to reading when updating"),
+            checked_func = function()
+                return G_reader_settings:isTrue("calibre_wireless_remove_complete")
+            end,
+            callback = function()
+                G_reader_settings:toggle("calibre_wireless_remove_complete")
+            end,
+        },
     }
 
     if not CalibreExtensions:isCustom() then
