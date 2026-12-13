@@ -212,18 +212,21 @@ function CalibreMetadata:addNewBooks()
         extensions[ext] = true
     end
     local data_dir = DataStorage:getDataDir() .. "/"
+    local ui = require("apps/filemanager/filemanager").instance or require("apps/reader/readerui").instance
     util.findFiles(self.path, function(path, name, attr)
         local lpath = path:sub(#self.path + 2)
-        local title, ext = util.splitFileNameSuffix(name)
+        local ext = util.getFileNameSuffix(name)
         if extensions[ext:lower()] and not known[lpath] and not ("/" .. lpath):find("/%.")
                 and path:find(data_dir, 1, true) ~= 1 then
+            local props = ui.bookinfo:getDocProps(path, nil, true)
             table.insert(self.books, {
                 uuid = random.uuid(true):lower(),
                 lpath = lpath,
                 last_modified = os.date("!%FT%T.000000+00:00", attr.modification),
                 size = attr.size,
-                title = title,
-                authors = { "Unknown" },
+                title = props.display_title,
+                authors = props.authors and props.authors ~= "" and util.splitToArray(props.authors, "%s*[\n&]%s*")
+                    or { "Unknown" },
                 tags = rapidjson.array({}),
             })
         end
