@@ -54,9 +54,11 @@ describe("CalibreMetadata", function()
         assert.are.same({ "A", "B", "C" }, CalibreMetadata.books[index].authors)
         _, index = CalibreMetadata:getBookUuid("sub/b.pdf")
         assert.are.same({ "Unknown" }, CalibreMetadata.books[index].authors)
-        assert.are.same({ ["sub/b.pdf"] = true, ["d.cbz"] = true }, CalibreMetadata.new_books)
+        local new_books = { ["sub/b.pdf"] = true, ["d.cbz"] = true }
+        assert.are.same(new_books, CalibreMetadata.new_books)
         CalibreMetadata:init(library)
         assert.are.equal(4, #CalibreMetadata.books)
+        assert.are.same(new_books, CalibreMetadata.new_books)
     end)
 
     it("should prune all consecutive missing books", function()
