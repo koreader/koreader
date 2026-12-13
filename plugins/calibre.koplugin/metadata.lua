@@ -71,6 +71,10 @@ local function findCalibreFiles(dir)
     return ok_meta, ok_drive, file_meta, file_drive
 end
 
+-- Keeps new_books across connects, so a connect interrupted before calibre read all the books
+-- resumes. Not a field of the entries: rapidjson.load_calibre only keeps the known keys.
+local NEW_BOOKS_FILE = ".new_books.koreader"
+
 local CalibreMetadata = {
     -- info about the library itself. It should
     -- hold a table with the contents of "driveinfo.calibre"
@@ -80,6 +84,7 @@ local CalibreMetadata = {
     books = rapidjson.array({}),
     -- lpaths of the books listed by addNewBooks() that KOReader has no title for: calibre has to
     -- read their metadata from the file. A book leaves it when calibre sends its real metadata.
+    -- Saved in NEW_BOOKS_FILE by saveBookList(), loaded by init().
     new_books = {},
 }
 
@@ -134,6 +139,19 @@ function CalibreMetadata:saveBookList()
     local file = self.metadata
     local books = self.books
     rapidjson.dump(books, file, { pretty = true })
+    -- only the books still listed, and no file when calibre has read them all
+    local new_books = {}
+    for _, book in ipairs(books) do
+        if self.new_books[book.lpath] then
+            table.insert(new_books, book.lpath)
+        end
+    end
+    file = self.path .. "/" .. NEW_BOOKS_FILE
+    if #new_books > 0 then
+        rapidjson.dump(new_books, file)
+    else
+        os.remove(file)
+    end
 end
 
 -- add a book to our books table
@@ -313,6 +331,10 @@ function CalibreMetadata:init(dir, is_search)
             time.to_ms(time.since(start_time)), #self.books)
     else
         self.new_books = {}
+        local new_books_file = self.path .. "/" .. NEW_BOOKS_FILE
+        for _, lpath in ipairs(util.fileExists(new_books_file) and rapidjson.load(new_books_file) or {}) do
+            self.new_books[lpath] = true
+        end
         local deleted_count = self:prune()
         self:addNewBooks()
         self:cleanUnused()
