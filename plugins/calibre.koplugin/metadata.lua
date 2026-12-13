@@ -78,6 +78,9 @@ local CalibreMetadata = {
     -- info about the books in this library. It should
     -- hold a table with the contents of "metadata.calibre"
     books = rapidjson.array({}),
+    -- lpaths of the books listed by addNewBooks() that KOReader has no title for: calibre has to
+    -- read their metadata from the file. A book leaves it when calibre sends its real metadata.
+    new_books = {},
 }
 
 --- loads driveinfo from JSON file
@@ -146,6 +149,7 @@ function CalibreMetadata:updateBook(book)
     local _, index = self:getBookUuid(book.lpath)
     if index then
         self.books[index] = slim(book)
+        self.new_books[book.lpath] = nil
         return true
     end
     return false
@@ -219,6 +223,10 @@ function CalibreMetadata:addNewBooks()
         if extensions[ext:lower()] and not known[lpath] and not ("/" .. lpath):find("/%.")
                 and path:find(data_dir, 1, true) ~= 1 then
             local props = ui.bookinfo:getDocProps(path, nil, true)
+            -- display_title falls back to the file name, title is nil when KOReader has none
+            if not props.title then
+                self.new_books[lpath] = true
+            end
             table.insert(self.books, {
                 uuid = random.uuid(true):lower(),
                 lpath = lpath,
@@ -300,6 +308,7 @@ function CalibreMetadata:init(dir, is_search)
         msg = string.format("(search) in %.3f milliseconds: %d books",
             time.to_ms(time.since(start_time)), #self.books)
     else
+        self.new_books = {}
         local deleted_count = self:prune()
         self:addNewBooks()
         self:cleanUnused()
