@@ -157,14 +157,14 @@ function SSH:stopPlugin(force)
     send("TERM", pid, force)
     for _ = 1, 20 do
         if not isProcAlive(pid) then break end
-        ffiutil.sleep(0.1)
+        ffiutil.usleep(100000)
     end
 
     if isProcAlive(pid) and force then
         send("KILL", pid, true)
         for _ = 1, 10 do
             if not isProcAlive(pid) then break end
-            ffiutil.sleep(0.1)
+            ffiutil.usleep(100000)
         end
     end
 
