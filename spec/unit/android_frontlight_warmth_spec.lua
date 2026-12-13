@@ -55,6 +55,14 @@ describe("Android frontlight warmth", function()
         assert.spy(android.setScreenWarmth).was_not_called()
     end)
 
+    it("restores the startup level on the first toggle without a saved setting", function()
+        local powerd = newPowerD()
+        assert.is_true(powerd:turnOffFrontlight())
+        assert.are.equal(0, warmth)
+        assert.is_true(powerd:turnOnFrontlight())
+        assert.are.equal(90, warmth)
+    end)
+
     it("restores the exact hardware level accepted by the dialog after toggling the light", function()
         local powerd = newPowerD()
         warmth = 125
