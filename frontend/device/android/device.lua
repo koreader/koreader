@@ -537,6 +537,7 @@ function Device:_showLightDialog()
         FFIUtil.usleep(250) -- dont pin the CPU
         action = android.lights.dialogState()
     end
+    -- The launcher restores its preview on Cancel without changing PowerD.
     if action == C.ALIGHTS_DIALOG_OK then
         self.powerd.fl_intensity = self.powerd:frontlightIntensityHW()
         self.powerd:_decideFrontlightState()
@@ -546,13 +547,6 @@ function Device:_showLightDialog()
             logger.dbg("Dialog OK, warmth: " .. self.powerd.fl_warmth)
         end
         UIManager:broadcastEvent(Event:new("FrontlightStateChanged"))
-    elseif action == C.ALIGHTS_DIALOG_CANCEL then
-        logger.dbg("Dialog Cancel, brightness: " .. self.powerd.fl_intensity)
-        self.powerd:setIntensityHW(self.powerd.fl_intensity)
-        if android.isWarmthDevice() then
-            logger.dbg("Dialog Cancel, warmth: " .. self.powerd.fl_warmth)
-            self.powerd:setWarmth(self.powerd.fl_warmth)
-        end
     end
 end
 
