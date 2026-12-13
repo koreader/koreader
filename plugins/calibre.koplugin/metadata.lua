@@ -8,9 +8,12 @@ of storing it.
 @module koplugin.calibre.metadata
 --]]--
 
+local CalibreExtensions = require("extensions")
+local DataStorage = require("datastorage")
 local lfs = require("libs/libkoreader-lfs")
 local rapidjson = require("rapidjson")
 local logger = require("logger")
+local random = require("random")
 local util = require("util")
 local time = require("ui/time")
 
@@ -199,6 +202,34 @@ function CalibreMetadata:prune()
     return count
 end
 
+function CalibreMetadata:addNewBooks()
+    local known = {}
+    for _, book in ipairs(self.books) do
+        known[book.lpath] = true
+    end
+    local extensions = {}
+    for _, ext in ipairs(CalibreExtensions:get()) do
+        extensions[ext] = true
+    end
+    local data_dir = DataStorage:getDataDir() .. "/"
+    util.findFiles(self.path, function(path, name, attr)
+        local lpath = path:sub(#self.path + 2)
+        local title, ext = util.splitFileNameSuffix(name)
+        if extensions[ext:lower()] and not known[lpath] and not ("/" .. lpath):find("/%.")
+                and path:find(data_dir, 1, true) ~= 1 then
+            table.insert(self.books, {
+                uuid = random.uuid(true):lower(),
+                lpath = lpath,
+                last_modified = os.date("!%FT%T.000000+00:00", attr.modification),
+                size = attr.size,
+                title = title,
+                authors = { "Unknown" },
+                tags = rapidjson.array({}),
+            })
+        end
+    end)
+end
+
 -- removes unused metadata from books
 function CalibreMetadata:cleanUnused(is_search)
     for index, book in ipairs(self.books) do
@@ -267,6 +298,7 @@ function CalibreMetadata:init(dir, is_search)
             time.to_ms(time.since(start_time)), #self.books)
     else
         local deleted_count = self:prune()
+        self:addNewBooks()
         self:cleanUnused()
         msg = string.format("in %.3f milliseconds: %d books. %d pruned",
             time.to_ms(time.since(start_time)), #self.books, deleted_count)

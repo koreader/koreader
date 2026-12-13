@@ -1,8 +1,10 @@
 describe("CalibreMetadata", function()
-    local CalibreMetadata, dir
+    local CalibreMetadata, dir, package_path
 
     setup(function()
         require("commonrequire")
+        package_path = package.path
+        package.path = "plugins/calibre.koplugin/?.lua;" .. package_path
         CalibreMetadata = dofile("plugins/calibre.koplugin/metadata.lua")
         dir = os.tmpname()
         os.remove(dir)
@@ -11,6 +13,7 @@ describe("CalibreMetadata", function()
     end)
 
     teardown(function()
+        package.path = package_path
         require("ffi/util").purgeDir(dir)
     end)
 
@@ -23,6 +26,17 @@ describe("CalibreMetadata", function()
         require("util").makePath(library)
         CalibreMetadata:init(library)
         assert.are.equal(library .. "/metadata.calibre", CalibreMetadata.metadata)
+    end)
+
+    it("should add the books found in the library folder once", function()
+        local library = dir .. "/scan"
+        require("util").makePath(library .. "/sub")
+        for _, name in ipairs({ "a.epub", "sub/b.pdf", ".hidden.epub", "notes.xyz" }) do
+            io.open(library .. "/" .. name, "w"):close()
+        end
+        CalibreMetadata:init(library)
+        CalibreMetadata:init(library)
+        assert.are.equal(2, #CalibreMetadata.books)
     end)
 
     it("should prune all consecutive missing books", function()
