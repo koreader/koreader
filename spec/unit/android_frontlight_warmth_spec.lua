@@ -1,23 +1,9 @@
 describe("Android frontlight warmth", function()
-    local android, brightness, warmth, warmth_max, saved_warmth, has_warmth
-    local modules, PowerD, device
+    local android, brightness, warmth, warmth_max, has_warmth
+    local PowerD, device
 
-    local function loadModule(path)
-        local chunk = assert(loadfile("frontend/" .. path .. ".lua"))
-        setfenv(chunk, setmetatable({
-            G_reader_settings = { readSetting = function() return saved_warmth end },
-            require = function(name) return assert(modules[name], "Unexpected dependency: " .. name) end,
-        }, { __index = _G }))
-        return chunk()
-    end
-
-    local function newPowerD()
-        return PowerD:new{ device = device }
-    end
-
-    before_each(function()
-        brightness, warmth, warmth_max = 144, 90, 255
-        saved_warmth, has_warmth = nil, true
+    setup(function()
+        require("commonrequire")
         android = {
             getScreenMinBrightness = function() return 0 end,
             getScreenMaxBrightness = function() return 255 end,
@@ -34,18 +20,27 @@ describe("Android frontlight warmth", function()
             hasFrontlight = function() return true end,
             hasNaturalLight = function() return has_warmth end,
         }
-        modules = {
-            android = android,
-            bit = require("bit"),
-            dbg = { guard = function() end },
-            logger = { dbg = function() end },
-            ["ui/event"] = {},
-            ["ui/time"] = { s = function(seconds) return seconds end },
-        }
-        modules.optmath = loadModule("optmath")
-        modules["device/generic/powerd"] = loadModule("device/generic/powerd")
-        PowerD = loadModule("device/android/powerd")
+        package.replace("android", android)
+        PowerD = require("device/android/powerd")
+        package.unload("android")
+    end)
+
+    teardown(function()
+        package.unload("device/android/powerd")
+    end)
+
+    local function newPowerD()
+        return PowerD:new{ device = device }
+    end
+
+    before_each(function()
+        brightness, warmth, warmth_max = 144, 90, 255
+        has_warmth = true
         spy.on(android, "setScreenWarmth")
+    end)
+
+    after_each(function()
+        G_reader_settings:delSetting("frontlight_warmth")
     end)
 
     it("reads the actual warmth as a percentage when starting or restarting", function()
@@ -98,16 +93,16 @@ describe("Android frontlight warmth", function()
     end)
 
     it("keeps valid saved percentages, including zero", function()
-        saved_warmth = 100
+        G_reader_settings:saveSetting("frontlight_warmth", 100)
         assert.are.equal(100, newPowerD():frontlightWarmth())
         assert.are.equal(255, warmth)
-        saved_warmth = 0
+        G_reader_settings:saveSetting("frontlight_warmth", 0)
         assert.are.equal(0, newPowerD():frontlightWarmth())
         assert.are.equal(0, warmth)
     end)
 
     it("ignores out-of-range saved values without writing to the hardware", function()
-        saved_warmth = 22950
+        G_reader_settings:saveSetting("frontlight_warmth", 22950)
         assert.are.equal(35, newPowerD():frontlightWarmth())
         assert.are.equal(90, warmth)
         assert.spy(android.setScreenWarmth).was_not_called()
@@ -115,10 +110,11 @@ describe("Android frontlight warmth", function()
 
     it("does not access warmth on devices without warmth control", function()
         has_warmth = false
-        android.getScreenWarmth = function() error("Warmth is unsupported") end
+        spy.on(android, "getScreenWarmth")
         local powerd = newPowerD()
         assert.is_true(powerd:turnOffFrontlight())
         assert.is_true(powerd:turnOnFrontlight())
+        assert.spy(android.getScreenWarmth).was_not_called()
         assert.spy(android.setScreenWarmth).was_not_called()
     end)
 end)
