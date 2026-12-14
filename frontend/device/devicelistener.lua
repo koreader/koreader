@@ -1,6 +1,7 @@
 local Device = require("device")
 local Event = require("ui/event")
 local EventListener = require("ui/widget/eventlistener")
+local Math = require("optmath")
 local Notification = require("ui/widget/notification")
 local Screen = Device.screen
 local UIManager = require("ui/uimanager")
@@ -146,7 +147,12 @@ if Device:hasFrontlight() then
         -- do the computations in the native scale, to ensure we always actually *change* something,
         -- in case both the old and new value would round to the same native step,
         -- despite being different in the API scale, which is stupidly fixed at [0, 100]...
-        local warmth = powerd:toNativeWarmth(powerd:frontlightWarmth()) + delta
+        local current = powerd:frontlightWarmth()
+        local warmth = powerd:toNativeWarmth(current) + delta
+        -- On wider ranges a single native step can round back to the same percent.
+        if delta ~= 0 and powerd:fromNativeWarmth(warmth) == current then
+            warmth = powerd:toNativeWarmth(current + (delta > 0 and 1 or -1))
+        end
 
         self:onSetFlWarmth(warmth)
         self:onShowWarmth()
@@ -155,11 +161,7 @@ if Device:hasFrontlight() then
 
     function DeviceListener:onSetFlWarmth(warmth)
         local powerd = Device:getPowerDevice()
-        if warmth > 100 then
-            warmth = 100
-        elseif warmth < 0 then
-            warmth = 0
-        end
+        warmth = Math.clamp(warmth, powerd.fl_warmth_min, powerd.fl_warmth_max)
         powerd:setWarmth(powerd:fromNativeWarmth(warmth))
         return true
     end
