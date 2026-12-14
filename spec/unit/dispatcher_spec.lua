@@ -9,13 +9,11 @@ describe("Dispatcher runtime actions", function()
         require("commonrequire")
         Device = require("device")
         -- The dispatcher captures the hardware limits when the module loads.
-        local original = package.loaded["frontend/dispatcher"]
         local getPowerDevice = stub(Device, "getPowerDevice", function()
             return { fl_max = 100, fl_warmth_min = 2, fl_warmth_max = 255 }
         end)
-        Dispatcher = package.reload("frontend/dispatcher")
+        Dispatcher = require("frontend/dispatcher")
         getPowerDevice:revert()
-        package.loaded["frontend/dispatcher"] = original
         -- grab private settingsList/dispatcher_menu_order from upvalues of registerAction
         local i = 1
         while true do
