@@ -1033,7 +1033,7 @@ if last_migration_date < 20260804 then
 end
 
 -- 20261214, OPDS, add Fireside Folio to existing catalog lists
--- https://github.com/koreader/koreader/pull/16426
+-- https://github.com/koreader/koreader/pull/16556
 if last_migration_date < 20261214 then
     logger.info("Performing one-time migration for 20261214")
 
