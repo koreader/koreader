@@ -52,6 +52,10 @@ local SORT_STRING = {
     date         = _("date created"),
     date_updated = _("date modified"),
 }
+local SORT_DATE_KEY = { -- in annotation
+    date         = "datetime",
+    date_updated = "datetime_updated",
+}
 local SOURCE_STRING = {
     history                = _("History"),
     collections            = _("Collections"),
@@ -295,6 +299,7 @@ function BookmarkBrowser:show(files, filter_table)
     self.line_color = G_reader_settings:isTrue("bookmarks_items_show_separator")
         and Blitbuffer.COLOR_DARK_GRAY or Blitbuffer.COLOR_WHITE
     self.sorting_mode = G_reader_settings:readSetting("bookmarks_items_sorting") or "page"
+    self.sorting_date_key = SORT_DATE_KEY[self.sorting_mode]
     self.is_reverse_sorting = G_reader_settings:isTrue("bookmarks_items_reverse_sorting")
 
     self.bookmarks_items_show_style = G_reader_settings:isTrue("bookmarks_items_show_prefix_style")
@@ -322,6 +327,7 @@ function BookmarkBrowser:show(files, filter_table)
 
     self.books = self:getBookList(files)
     self.books_updated = {}
+    self.books_filter_table = {}
     if not self.source_key then -- from file popup dialog
         if self.books[1] and self.books[1].is_archived then
             self.source_key = "metadata_archive"
@@ -529,6 +535,7 @@ function BookmarkBrowser:getBookList(files)
                                     util.stringLower((doc_props.authors or "") .. doc_props.display_title), -- for sorting
                 -- will be filled when building item table
                 item_table_idx  = nil,
+                visible_idx     = nil, -- index in visible books list
                 bookmarks_nb    = nil, -- filtered
             })
         end
@@ -572,15 +579,6 @@ function BookmarkBrowser:getNumberOfFilters()
 end
 
 function BookmarkBrowser:getItemTable()
-    local date_sort_func
-    if self.sorting_mode == "page" then
-        self.sorting_date_key = nil
-    else
-        self.sorting_date_key = self.sorting_mode == "date" and "datetime" or "datetime_updated"
-        date_sort_func = self.is_reverse_sorting
-            and function(a, b) return a[self.sorting_date_key] > b[self.sorting_date_key] end
-             or function(a, b) return a[self.sorting_date_key] < b[self.sorting_date_key] end
-    end
     local curr_page_index
     if self.is_single then
         local curr_page_num = self.ui.bookmark:getCurrentPageNumber()
@@ -647,15 +645,18 @@ function BookmarkBrowser:getItemTable()
             book.bookmarks_nb = bookmarks_nb
             if bookmarks_nb > 0 then
                 self.visible_books_nb = self.visible_books_nb + 1
-                if date_sort_func then
+                if self.sorting_date_key then -- sort by date
                     self.curr_page_datetime = self.is_single
                         and book_item_table[math.max(1, math.min(self.curr_page_index_filtered, #book_item_table))][self.sorting_date_key]
-                    table.sort(book_item_table, date_sort_func)
+                    table.sort(book_item_table, self.is_reverse_sorting
+                        and function(a, b) return a[self.sorting_date_key] > b[self.sorting_date_key] end
+                         or function(a, b) return a[self.sorting_date_key] < b[self.sorting_date_key] end)
                 end
                 if self.is_single then
                     item_table = book_item_table
                 else
                     book.item_table_idx = book_item_table_idx
+                    book.visible_idx = self.visible_books_nb
                     local mandatory = "(" .. bookmarks_nb .. ")"
                     if book.is_archived and not book.is_deleted then
                         mandatory = "\u{E28B} " .. mandatory -- 'book open'
@@ -701,8 +702,8 @@ function BookmarkBrowser:getItemText(item)
         end
     end
     if self.sorting_date_key and self.prefix_date then
-        local datetime = item[self.sorting_date_key]
-        text = BD.ltr(self.prefix_date_short and datetime:sub(1, 10) or datetime) .. EN_SPACE .. text
+        local datetime_str = item[self.sorting_date_key]
+        return BD.ltr(self.prefix_date_short and datetime_str:sub(1, 10) or datetime_str) .. EN_SPACE .. text
     end
     return text
 end
@@ -714,7 +715,8 @@ function BookmarkBrowser:getItemColor(book, anno)
         elseif anno.color == book.hl_color_name then
             return self.bookmarks_items_show_color_default and book.hl_color
         elseif anno.color == self.hl_color_name then
-            return self.bookmarks_items_show_color_default and self.hl_color
+            -- always show system default color if book has its default color
+            return (self.bookmarks_items_show_color_default or book.hl_color) and self.hl_color
         else
             return ReaderHighlight:getHighlightColor(anno.color)
         end
@@ -1084,7 +1086,7 @@ function BookmarkBrowser:showBookmarkListMenu()
     local buttons = {
         {
             {
-                text = _("All types"),
+                text = _("Any type"),
                 enabled = self.filter_table.type ~= nil,
                 checked_func = function()
                     return self.filter_table.type == nil
@@ -1226,6 +1228,7 @@ function BookmarkBrowser:showBookmarkListMenu()
                         callback = function(value)
                             UIManager:close(bm_list_menu)
                             self.sorting_mode = value
+                            self.sorting_date_key = SORT_DATE_KEY[value]
                             G_reader_settings:saveSetting("bookmarks_items_sorting", value ~= "page" and value or nil)
                             self:updateBookmarkList()
                         end,
@@ -1404,7 +1407,7 @@ function BookmarkBrowser:showBookList(multi_choice)
         book_list:updateItems(1, true)
     end
     local item_table = {}
-    if multi_choice then
+    if multi_choice then -- to enable/disable books
         subtitle = getSubTitle(self.filter_table.enabled_books_nb)
         local books_enabled = { books_nb = self.filter_table.enabled_books_nb }
         for i, book in ipairs(self.books) do
@@ -1417,6 +1420,7 @@ function BookmarkBrowser:showBookList(multi_choice)
             }
         end
         onMenuSelect = function(self_menu, item) -- toggle book selection
+            self.books_filter_table = {} -- manual selection, reset all filters
             local idx = item.idx
             books_enabled[idx] = not books_enabled[idx] or nil
             books_enabled.books_nb = books_enabled.books_nb + (books_enabled[idx] and 1 or -1)
@@ -1427,7 +1431,7 @@ function BookmarkBrowser:showBookList(multi_choice)
         onLeftButtonTap = function()
             self:showBookListMenu(book_list, books_enabled)
         end
-    else
+    else -- to jump to a book in bookmark list
         for _, book in ipairs(self.books) do
             if book.enabled and book.bookmarks_nb > 0 then
                 local item = self.bm_list.item_table[book.item_table_idx]
@@ -1440,7 +1444,7 @@ function BookmarkBrowser:showBookList(multi_choice)
                 })
             end
         end
-        onMenuSelect = function(self_menu, item) -- jump to the book in the bookmark list
+        onMenuSelect = function(self_menu, item) -- jump to a book
             UIManager:close(book_list)
             self:updateBookmarkList(item.item_table_idx)
         end
@@ -1464,21 +1468,43 @@ end
 function BookmarkBrowser:showBookListMenu(book_list, books_enabled)
     local empty_prop = "\u{0000}" .. _("N/A") -- sorted first
     local book_list_menu
-    local function deselectAll()
+    local function updateBookList(match_func)
+        local count = 0
         for i, item in ipairs(book_list.item_table) do
-            books_enabled[i] = nil
-            books_enabled.books_nb = 0
-            item.mandatory = nil
+            if match_func(i) then
+                count = count + 1
+                books_enabled[i] = true
+                item.mandatory = CHECKMARK
+            else
+                books_enabled[i] = nil
+                item.mandatory = nil
+            end
         end
+        books_enabled.books_nb = count
+        book_list.updateBookList(count)
     end
-    local function selectBooksByProp(item_idxs)
-        deselectAll()
-        for _, idx in ipairs(item_idxs) do
-            books_enabled[idx] = true
-            book_list.item_table[idx].mandatory = CHECKMARK
-        end
-        books_enabled.books_nb = #item_idxs
-        book_list.updateBookList(books_enabled.books_nb)
+    local function genStatusButton(status)
+        return {
+            text = BookList.getBookStatusString(status),
+            enabled = self.source_key ~= "metadata_archive",
+            checked_func = function()
+                return self.books_filter_table.status and self.books_filter_table.status[status]
+            end,
+            no_refresh_checkmark = true,
+            callback = function()
+                UIManager:close(book_list_menu)
+                self.books_filter_table.status = self.books_filter_table.status or {}
+                self.books_filter_table.status[status] = not self.books_filter_table.status[status] or nil
+                local status_nb = util.tableSize(self.books_filter_table.status)
+                if status_nb == 0 or status_nb == 3 then
+                    self.books_filter_table.status = nil
+                end
+                updateBookList(function(i)
+                    return not self.books_filter_table.status
+                            or self.books_filter_table.status[BookList.getBookStatus(self.books[i].file)]
+                end)
+            end,
+        }
     end
     local function genMetadataButton(button_text, button_prop)
         return {
@@ -1499,15 +1525,47 @@ function BookmarkBrowser:showBookListMenu(book_list, books_enabled)
                     end
                     for _, prop in ipairs(doc_prop) do
                         prop_values[prop] = prop_values[prop] or {}
-                        table.insert(prop_values[prop], idx)
+                        prop_values[prop][idx] = true
                     end
                 end
-                self:showPropValueList(button_prop, prop_values, selectBooksByProp)
+                self:showPropValueList(button_prop, prop_values,
+                    function(item_idxs)
+                        updateBookList(function(i)
+                            return item_idxs[i] and
+                                (not self.books_filter_table.status
+                                  or self.books_filter_table.status[BookList.getBookStatus(self.books[i].file)])
+                        end)
+                    end
+                )
             end,
         }
     end
 
     local buttons = {
+        {
+            {
+                text = _("Any status"),
+                enabled = self.books_filter_table.status ~= nil,
+                checked_func = function()
+                    return self.books_filter_table.status == nil
+                end,
+                no_refresh_checkmark = true,
+                callback = function()
+                    UIManager:close(book_list_menu)
+                    self.books_filter_table.status = nil
+                    updateBookList(function(i)
+                        return not self.books_filter_table.status
+                                or self.books_filter_table.status[BookList.getBookStatus(self.books[i].file)]
+                    end)
+                end,
+            },
+            genStatusButton("reading"),
+        },
+        {
+            genStatusButton("abandoned"),
+            genStatusButton("complete"),
+        },
+        {}, -- separator
         {
             genMetadataButton(_("Author(s)"), "authors"),
             genMetadataButton(_("Series"), "series"),
@@ -1522,20 +1580,16 @@ function BookmarkBrowser:showBookListMenu(book_list, books_enabled)
                 text = _("Deselect all"),
                 callback = function()
                     UIManager:close(book_list_menu)
-                    deselectAll()
-                    book_list.updateBookList(0)
+                    self.books_filter_table = {}
+                    updateBookList(function(i) return false end)
                 end,
             },
             {
                 text = _("Select all"),
                 callback = function()
                     UIManager:close(book_list_menu)
-                    for i, item in ipairs(book_list.item_table) do
-                        books_enabled[i] = true
-                        item.mandatory = CHECKMARK
-                    end
-                    books_enabled.books_nb = #self.books
-                    book_list.updateBookList(books_enabled.books_nb)
+                    self.books_filter_table = {}
+                    updateBookList(function(i) return true end)
                 end,
             },
         },
@@ -1575,10 +1629,11 @@ function BookmarkBrowser:showPropValueList(prop, prop_values, caller_callback)
     for value, item_idxs in pairs(prop_values) do
         table.insert(prop_item_table, {
             text = value,
-            mandatory = #item_idxs,
+            mandatory = util.tableSize(item_idxs),
             callback = function()
                 UIManager:close(prop_list)
                 caller_callback(item_idxs)
+                self.books_filter_table = {}
             end,
         })
     end
@@ -1657,8 +1712,10 @@ function BookmarkBrowser:showBookmarkDetails(item_or_index)
     end
 
     local label_prev, label_next, label_first, label_last = BD.getArrowLabels()
-    local buttons_table = {
-        {
+    local title, buttons_table
+    if self.is_single then -- bookmark list
+        title = T(_("Bookmark: %1 / %2"), item.idx, book.bookmarks_nb)
+        buttons_table = {{
             {
                 text = label_first,
                 enabled = item.idx > first_bookmark_idx,
@@ -1683,38 +1740,79 @@ function BookmarkBrowser:showBookmarkDetails(item_or_index)
                     _showBookmarkDetails(items_nb)
                 end,
             },
+        }}
+    else -- bookmark browser
+        title = T(_("Book: %1 / %2"), book.visible_idx, self.visible_books_nb) .. SEPARATOR ..
+                T(_("Bookmark: %1 / %2"), item.idx - book.item_table_idx, book.bookmarks_nb)
+        buttons_table = {{
+            {
+                text = label_first,
+                enabled = item.idx > first_bookmark_idx,
+                callback = function() --  -- first bookmark of the previous book
+                    _showBookmarkDetails(item.book_idx == 1 and 2 or self.bm_list.item_table[item.book_idx - 1].book_idx + 1)
+                end,
+                hold_callback = function() -- first bookmark of the first book
+                    _showBookmarkDetails(first_bookmark_idx)
+                end,
+            },
+            {
+                text = label_prev,
+                enabled = item.idx > first_bookmark_idx,
+                callback = _showPrevBookmarkDetails, -- previous bookmark
+                hold_callback = function() -- first bookmark of the book
+                    _showBookmarkDetails(book.item_table_idx + 1)
+                end,
+            },
+            {
+                text = label_next,
+                enabled = item.idx < items_nb,
+                callback = _showNextBookmarkDetails, -- next bookmark
+                hold_callback = function() -- last bookmark of the book
+                    _showBookmarkDetails(book.item_table_idx + book.bookmarks_nb)
+                end,
+            },
+            {
+                text = label_last,
+                enabled = book.visible_idx < self.visible_books_nb,
+                callback = function() --  -- first bookmark of the next book
+                    _showBookmarkDetails(book.item_table_idx + book.bookmarks_nb + 2)
+                end,
+                hold_callback = function() -- first bookmark of the last book
+                    _showBookmarkDetails(self.bm_list.item_table[items_nb].book_idx + 1)
+                end,
+            },
+        }}
+    end
+    table.insert(buttons_table, {
+        {
+            text = "\u{F48E}", -- 'bin'
+            enabled = not book.is_locked,
+            callback = function()
+                self:removeBookmark(item, textviewer)
+            end,
         },
         {
-            {
-                text = "\u{F48E}", -- 'bin'
-                enabled = not book.is_locked,
-                callback = function()
-                    self:removeBookmark(item, textviewer)
-                end,
-            },
-            {
-                text = _("Style"),
-                enabled = not book.is_locked and anno.drawer ~= nil,
-                callback = function()
-                    self:editBookmarkStyleColor(item, textviewer)
-                end,
-            },
-            {
-                text = _("Color"),
-                enabled = not book.is_locked and anno.drawer ~= nil,
-                callback = function()
-                    self:editBookmarkStyleColor(item, textviewer, true)
-                end,
-            },
-            {
-                text = _("Note"),
-                enabled = not book.is_locked,
-                callback = function()
-                    self:editBookmarkNote(item, textviewer)
-                end,
-            },
+            text = _("Style"),
+            enabled = not book.is_locked and anno.drawer ~= nil,
+            callback = function()
+                self:editBookmarkStyleColor(item, textviewer)
+            end,
         },
-    }
+        {
+            text = _("Color"),
+            enabled = not book.is_locked and anno.drawer ~= nil,
+            callback = function()
+                self:editBookmarkStyleColor(item, textviewer, true)
+            end,
+        },
+        {
+            text = _("Note"),
+            enabled = not book.is_locked,
+            callback = function()
+                self:editBookmarkNote(item, textviewer)
+            end,
+        },
+    })
     if self.is_single then
         table.insert(buttons_table, {
             {
@@ -1751,7 +1849,7 @@ function BookmarkBrowser:showBookmarkDetails(item_or_index)
     })
 
     textviewer = TextViewer:new{
-        title = T(_("%1 / %2"), item.bookmark_idx, book.bookmarks_nb),
+        title = title,
         text = self:getBookmarkDetailsText(item, book),
         text_type = "bookmark",
         buttons_table = buttons_table,
