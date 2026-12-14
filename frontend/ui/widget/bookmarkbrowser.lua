@@ -1824,7 +1824,6 @@ function BookmarkBrowser:showBookmarkDetails(item_or_index)
             },
             {
                 text = _("Edit text"),
-                enabled = anno.drawer ~= nil,
                 callback = function()
                     self:editHighlightedText(item, textviewer)
                 end,
@@ -2082,10 +2081,15 @@ function BookmarkBrowser:setHighlightedText(item, textviewer, text)
         anno.text_edited = true
     else -- reset to selected text
         anno.text_edited = nil
-        if self.ui.rolling then
-            text = self.ui.document:getTextFromXPointers(anno.pos0, anno.pos1)
-        else
-            text = self.ui.document:getTextFromPositions(anno.pos0, anno.pos1).text
+        if anno.drawer then
+            if self.ui.rolling then
+                text = self.ui.document:getTextFromXPointers(anno.pos0, anno.pos1)
+            else
+                text = self.ui.document:getTextFromPositions(anno.pos0, anno.pos1).text
+            end
+        else -- page bookmark
+            local chapter = self.ui.toc:getTocTitleByPage(anno.page)
+            text = chapter and chapter ~= "" and T(_("in %1"), chapter) or nil
         end
     end
     anno.text = text
@@ -2112,7 +2116,7 @@ function BookmarkBrowser:editHighlightedText(item, textviewer)
     -- for book.is_single only
     local input_dialog
     input_dialog = InputDialog:new{
-        title = _("Edit highlighted text"),
+        title = _("Edit text"),
         description = "   " .. self:getDialogHeader(item),
         input = item.text_orig,
         allow_newline = true,
