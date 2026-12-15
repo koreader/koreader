@@ -319,7 +319,7 @@ function BookmarkBrowser:show(files, filter_table)
 
     self.hl_color_name = G_reader_settings:readSetting("highlight_color")
         or (Screen:isColorEnabled() and "yellow" or "gray") -- see ReaderView
-    self.hl_color = ReaderHighlight:getHighlightColor(self.hl_color_name)
+    self.hl_color = ReaderHighlight:getHighlightColor(self.hl_color_name, nil, true)
     self.bookmarks_items_show_color = G_reader_settings:isTrue("bookmarks_items_show_color")
     self.bookmarks_items_show_color_default = G_reader_settings:isTrue("bookmarks_items_show_color_default") or nil
     self.bookmarks_items_show_color_side_line =
@@ -530,7 +530,7 @@ function BookmarkBrowser:getBookList(files)
                 doc_props       = doc_props,
                 annotations     = annotations,
                 hl_color_name   = hl_color_name,
-                hl_color        = hl_color_name and ReaderHighlight:getHighlightColor(hl_color_name),
+                hl_color        = hl_color_name and ReaderHighlight:getHighlightColor(hl_color_name, nil, true),
                 text            = not self.is_single and
                                     util.stringLower((doc_props.authors or "") .. doc_props.display_title), -- for sorting
                 -- will be filled when building item table
@@ -718,7 +718,7 @@ function BookmarkBrowser:getItemColor(book, anno)
             -- always show system default color if book has its default color
             return (self.bookmarks_items_show_color_default or book.hl_color) and self.hl_color
         else
-            return ReaderHighlight:getHighlightColor(anno.color)
+            return ReaderHighlight:getHighlightColor(anno.color, nil, true)
         end
     end
 end
