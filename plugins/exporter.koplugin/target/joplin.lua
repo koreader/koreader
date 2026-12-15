@@ -21,8 +21,9 @@ Markdown formatting can be configured in:
 Export highlights > Choose formats and services > Markdown.]]), "https://github.com/koreader/koreader/wiki/Joplin"),
 }
 
--- Joplin decodes each incoming chunk separately. Keep the JSON ASCII-only
--- so a chunk boundary cannot split a multi-byte UTF-8 character.
+-- Joplin versions before 3.8.5 decode each incoming chunk separately.
+-- Keep the JSON ASCII-only so chunk boundaries cannot split UTF-8 characters.
+-- Fixed in Joplin: https://github.com/laurent22/joplin/pull/17349
 local function escapeUnicode(char)
     local code = ffiUtil.utf8charcode(char)
     if not code or code > 0x10FFFF then return "\\ufffd" end
