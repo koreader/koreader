@@ -313,6 +313,10 @@ function BaseExporter:shareText(text, title)
     Device:doShareText(text, reason, title, self.mimetype)
 end
 
+function BaseExporter:encodeJsonBody(body)
+    return rapidjson.encode(body)
+end
+
 --[[--
 Makes a json request against a remote endpoint
 
@@ -330,7 +334,7 @@ function BaseExporter:makeJsonRequest(endpoint, method, body, headers)
     local extra_headers = headers or {}
     local body_json, response, err
 
-    body_json, err = rapidjson.encode(body)
+    body_json, err = self:encodeJsonBody(body)
     if not body_json then
         return nil, string.format(msg_failed,
             "cannot encode body" .. err)

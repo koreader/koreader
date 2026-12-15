@@ -4,10 +4,12 @@ local http = require("socket.http")
 local logger = require("logger")
 local ltn12 = require("ltn12")
 local md = require("template/md")
-local T = require("ffi/util").template
+local ffiUtil = require("ffi/util")
+local T = ffiUtil.template
 local _ = require("gettext")
 
-local JoplinExporter = require("base"):new{
+local BaseExporter = require("base")
+local JoplinExporter = BaseExporter:new{
     name = "joplin",
     title = _("Joplin"),
     is_remote = true,
@@ -19,8 +21,24 @@ Markdown formatting can be configured in:
 Export highlights > Choose formats and services > Markdown.]]), "https://github.com/koreader/koreader/wiki/Joplin"),
 }
 
--- Joplin can misinterpret non-ASCII text unless the charset is explicit.
-local json_headers = { ["Content-Type"] = "application/json; charset=utf-8" }
+-- Joplin decodes each incoming chunk separately. Keep the JSON ASCII-only
+-- so a chunk boundary cannot split a multi-byte UTF-8 character.
+local function escapeUnicode(char)
+    local code = ffiUtil.utf8charcode(char)
+    if not code or code > 0x10FFFF then return "\\ufffd" end
+    if code <= 0xFFFF then
+        return string.format("\\u%04x", code)
+    end
+    -- JSON represents supplementary characters as UTF-16 surrogate pairs.
+    code = code - 0x10000
+    return string.format("\\u%04x\\u%04x", 0xD800 + math.floor(code / 1024), 0xDC00 + code % 1024)
+end
+
+function JoplinExporter:encodeJsonBody(body)
+    local json, err = BaseExporter.encodeJsonBody(self, body)
+    if not json then return nil, err end
+    return (json:gsub("[\194-\244][\128-\191]+", escapeUnicode))
+end
 
 local function ping(ip, port)
     local sink = {}
@@ -118,7 +136,7 @@ function JoplinExporter:createNotebook(title, created_time)
     local url = string.format("http://%s:%s/folders?token=%s",
         self.settings.ip, self.settings.port, self.settings.token)
 
-    local response, err = self:makeJsonRequest(url, "POST", body, json_headers)
+    local response, err = self:makeJsonRequest(url, "POST", body)
     if not response then
         logger.warn("Joplin createNotebook error", err)
         return
@@ -137,7 +155,7 @@ function JoplinExporter:createNote(title, note, parent_id, created_time)
     local url = string.format("http://%s:%s/notes?token=%s",
         self.settings.ip, self.settings.port, self.settings.token)
 
-    local response, err = self:makeJsonRequest(url, "POST", body, json_headers)
+    local response, err = self:makeJsonRequest(url, "POST", body)
     if not response then
         logger.warn("Joplin createNote error", err)
         return
@@ -154,7 +172,7 @@ function JoplinExporter:updateNote(note, note_id)
     local url = string.format("http://%s:%s/notes/%s?token=%s",
         self.settings.ip, self.settings.port, note_id, self.settings.token)
 
-    local response, err = self:makeJsonRequest(url, "PUT", body, json_headers)
+    local response, err = self:makeJsonRequest(url, "PUT", body)
     if not response then
         logger.warn("Joplin updateNote error", err)
         return

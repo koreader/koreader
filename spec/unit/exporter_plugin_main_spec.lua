@@ -88,6 +88,13 @@ describe("Exporter plugin module", function()
         os.remove(file_path)
     end)
 
+    it("should preserve Unicode in ASCII-only Joplin requests", function()
+        local body = { title = "Ação", body = "narigão curvo 日本語 🐈 \\u1234" }
+        local json = readerui.exporter.targets.joplin:encodeJsonBody(body)
+        assert.is_nil(json:find("[\128-\255]"))
+        assert.are.same(body, require("rapidjson").decode(json))
+    end)
+
     it("should fail to export to non configured targets", function()
         local ok = readerui.exporter.targets["joplin"]:export(sample_clippings)
         assert.not_truthy(ok)
