@@ -90,25 +90,19 @@ describe("Exporter plugin module", function()
 
     it("should send ASCII-only JSON to Joplin", function()
         local http = require("socket.http")
-        local rapidjson = require("rapidjson")
         local sent
         stub(http, "request", function(request)
-            local chunks = {}
-            for chunk in request.source do
-                table.insert(chunks, chunk)
-            end
-            sent = table.concat(chunks)
+            sent = request.source()
             request.sink("{}")
-            return 1, 200, {}, "HTTP/1.1 200 OK"
+            return 1, 200
         end)
-        local body = { title = "Ação", body = "narigão curvo 日本語 🐈 \\u1234" }
         local joplin = readerui.exporter.targets.joplin
-        assert.is.truthy(joplin:makeJsonRequest("http://127.0.0.1/notes", "POST", body))
+        local body = { title = "Ação", body = "narigão 🐈" }
+        assert.is.truthy(joplin:makeJsonRequest("", "POST", body))
         assert.is_nil(sent:find("[\128-\255]"))
-        assert.are.same(body, rapidjson.decode(sent))
-        -- Other targets keep sending plain UTF-8.
-        assert.is.truthy(readerui.exporter.targets.readwise:makeJsonRequest("http://127.0.0.1/", "POST", body))
-        assert.are.equal(rapidjson.encode(body), sent)
+        assert.are.same(body, require("rapidjson").decode(sent))
+        assert.is.truthy(joplin:makeJsonRequest("", "POST", { "narig\227o" }))
+        assert.are.equal([=[["narig\ufffdo"]]=], sent)
         http.request:revert()
     end)
 

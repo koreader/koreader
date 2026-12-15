@@ -11,9 +11,7 @@ local JoplinExporter = require("base"):new{
     name = "joplin",
     title = _("Joplin"),
     is_remote = true,
-    -- Joplin releases up to and including 3.8.5 decode each incoming chunk separately,
-    -- so a chunk boundary inside a multi-byte UTF-8 character corrupts it.
-    -- Fixed in https://github.com/laurent22/joplin/pull/17349
+    -- Needed for Joplin <= 3.8.5, see https://github.com/laurent22/joplin/pull/17349
     ascii_json = true,
     notebook_name = _("KOReader Notes"),
     version = "1.1.0",
