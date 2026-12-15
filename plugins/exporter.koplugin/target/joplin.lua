@@ -4,15 +4,17 @@ local http = require("socket.http")
 local logger = require("logger")
 local ltn12 = require("ltn12")
 local md = require("template/md")
-local ffiUtil = require("ffi/util")
-local T = ffiUtil.template
+local T = require("ffi/util").template
 local _ = require("gettext")
 
-local BaseExporter = require("base")
-local JoplinExporter = BaseExporter:new{
+local JoplinExporter = require("base"):new{
     name = "joplin",
     title = _("Joplin"),
     is_remote = true,
+    -- Joplin releases up to and including 3.8.5 decode each incoming chunk separately,
+    -- so a chunk boundary inside a multi-byte UTF-8 character corrupts it.
+    -- Fixed in https://github.com/laurent22/joplin/pull/17349
+    ascii_json = true,
     notebook_name = _("KOReader Notes"),
     version = "1.1.0",
     help_text = T(_([[For Joplin setup instructions, see %1
@@ -20,26 +22,6 @@ local JoplinExporter = BaseExporter:new{
 Markdown formatting can be configured in:
 Export highlights > Choose formats and services > Markdown.]]), "https://github.com/koreader/koreader/wiki/Joplin"),
 }
-
--- Joplin versions before 3.8.5 decode each incoming chunk separately.
--- Keep the JSON ASCII-only so chunk boundaries cannot split UTF-8 characters.
--- Fixed in Joplin: https://github.com/laurent22/joplin/pull/17349
-local function escapeUnicode(char)
-    local code = ffiUtil.utf8charcode(char)
-    if not code or code > 0x10FFFF then return "\\ufffd" end
-    if code <= 0xFFFF then
-        return string.format("\\u%04x", code)
-    end
-    -- JSON represents supplementary characters as UTF-16 surrogate pairs.
-    code = code - 0x10000
-    return string.format("\\u%04x\\u%04x", 0xD800 + math.floor(code / 1024), 0xDC00 + code % 1024)
-end
-
-function JoplinExporter:encodeJsonBody(body)
-    local json, err = BaseExporter.encodeJsonBody(self, body)
-    if not json then return nil, err end
-    return (json:gsub("[\194-\244][\128-\191]+", escapeUnicode))
-end
 
 local function ping(ip, port)
     local sink = {}

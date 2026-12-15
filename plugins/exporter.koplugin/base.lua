@@ -17,8 +17,9 @@ local ltn12 = require("ltn12")
 local rapidjson = require("rapidjson")
 local socket = require("socket")
 local socketutil = require("socketutil")
+local ffiUtil = require("ffi/util")
 local _ = require("gettext")
-local T = require("ffi/util").template
+local T = ffiUtil.template
 
 local BaseExporter = {
     settings_key = "exporter", -- same as in main.lua
@@ -313,8 +314,16 @@ function BaseExporter:shareText(text, title)
     Device:doShareText(text, reason, title, self.mimetype)
 end
 
-function BaseExporter:encodeJsonBody(body)
-    return rapidjson.encode(body)
+-- Replaces every non-ASCII character in a JSON text with its \uXXXX escape.
+local function escapeUnicode(char)
+    local code = ffiUtil.utf8charcode(char)
+    if not code or code > 0x10FFFF then return "\\ufffd" end
+    if code <= 0xFFFF then
+        return string.format("\\u%04x", code)
+    end
+    -- JSON represents supplementary characters as UTF-16 surrogate pairs.
+    code = code - 0x10000
+    return string.format("\\u%04x\\u%04x", 0xD800 + math.floor(code / 1024), 0xDC00 + code % 1024)
 end
 
 --[[--
@@ -334,10 +343,13 @@ function BaseExporter:makeJsonRequest(endpoint, method, body, headers)
     local extra_headers = headers or {}
     local body_json, response, err
 
-    body_json, err = self:encodeJsonBody(body)
+    body_json, err = rapidjson.encode(body)
     if not body_json then
         return nil, string.format(msg_failed,
             "cannot encode body" .. err)
+    end
+    if self.ascii_json then
+        body_json = body_json:gsub("[\194-\244][\128-\191]+", escapeUnicode)
     end
     local source = ltn12.source.string(body_json)
     socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT, socketutil.LARGE_TOTAL_TIMEOUT)
