@@ -12,12 +12,12 @@ local Device = require("device")
 local InfoMessage = require("ui/widget/infomessage")
 local Notification = require("ui/widget/notification")
 local UIManager = require("ui/uimanager")
+local ffiUtil = require("ffi/util")
 local http = require("socket.http")
 local ltn12 = require("ltn12")
 local rapidjson = require("rapidjson")
 local socket = require("socket")
 local socketutil = require("socketutil")
-local ffiUtil = require("ffi/util")
 local _ = require("gettext")
 local T = ffiUtil.template
 
