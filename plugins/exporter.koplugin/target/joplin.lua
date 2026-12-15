@@ -19,6 +19,9 @@ Markdown formatting can be configured in:
 Export highlights > Choose formats and services > Markdown.]]), "https://github.com/koreader/koreader/wiki/Joplin"),
 }
 
+-- Joplin can misinterpret non-ASCII text unless the charset is explicit.
+local json_headers = { ["Content-Type"] = "application/json; charset=utf-8" }
+
 local function ping(ip, port)
     local sink = {}
     http.request{
@@ -115,7 +118,7 @@ function JoplinExporter:createNotebook(title, created_time)
     local url = string.format("http://%s:%s/folders?token=%s",
         self.settings.ip, self.settings.port, self.settings.token)
 
-    local response, err = self:makeJsonRequest(url, "POST", body)
+    local response, err = self:makeJsonRequest(url, "POST", body, json_headers)
     if not response then
         logger.warn("Joplin createNotebook error", err)
         return
@@ -134,7 +137,7 @@ function JoplinExporter:createNote(title, note, parent_id, created_time)
     local url = string.format("http://%s:%s/notes?token=%s",
         self.settings.ip, self.settings.port, self.settings.token)
 
-    local response, err = self:makeJsonRequest(url, "POST", body)
+    local response, err = self:makeJsonRequest(url, "POST", body, json_headers)
     if not response then
         logger.warn("Joplin createNote error", err)
         return
@@ -151,7 +154,7 @@ function JoplinExporter:updateNote(note, note_id)
     local url = string.format("http://%s:%s/notes/%s?token=%s",
         self.settings.ip, self.settings.port, note_id, self.settings.token)
 
-    local response, err = self:makeJsonRequest(url, "PUT", body)
+    local response, err = self:makeJsonRequest(url, "PUT", body, json_headers)
     if not response then
         logger.warn("Joplin updateNote error", err)
         return
