@@ -88,6 +88,24 @@ describe("Exporter plugin module", function()
         os.remove(file_path)
     end)
 
+    it("should send ASCII-only JSON to Joplin", function()
+        local http = require("socket.http")
+        local sent
+        stub(http, "request", function(request)
+            sent = request.source()
+            request.sink("{}")
+            return 1, 200
+        end)
+        local joplin = readerui.exporter.targets.joplin
+        local body = { title = "Ação", body = "narigão 🐈" }
+        assert.is.truthy(joplin:makeJsonRequest("", "POST", body))
+        assert.is_nil(sent:find("[\128-\255]"))
+        assert.are.same(body, require("rapidjson").decode(sent))
+        assert.is.truthy(joplin:makeJsonRequest("", "POST", { "narig\227o" }))
+        assert.are.equal([=[["narig\ufffdo"]]=], sent)
+        http.request:revert()
+    end)
+
     it("should fail to export to non configured targets", function()
         local ok = readerui.exporter.targets["joplin"]:export(sample_clippings)
         assert.not_truthy(ok)
