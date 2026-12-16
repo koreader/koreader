@@ -4,7 +4,6 @@ describe("CoverImage plugin", function()
     local FileManagerBookInfo
     local G_reader_settings_backup
     local UIManager
-    local Widget
     local ffiutil
     local lfs
     local util
@@ -70,7 +69,6 @@ describe("CoverImage plugin", function()
         DocSettings = require("docsettings")
         FileManagerBookInfo = require("apps/filemanager/filemanagerbookinfo")
         UIManager = require("ui/uimanager")
-        Widget = require("ui/widget/widget")
         ffiutil = require("ffi/util")
         lfs = require("libs/libkoreader-lfs")
         util = require("util")
@@ -123,7 +121,6 @@ describe("CoverImage plugin", function()
     end)
 
     after_each(function()
-        UIManager:unschedule(plugin.createCoverImage)
         copy_spy:revert()
         boot_spy:revert()
         get_cover_stub:revert()
@@ -308,36 +305,14 @@ describe("CoverImage plugin", function()
         assert.is_true(plugin:isCoverUpToDate(embedded_cache))
     end)
 
-    it("should defer onReaderReady past first paint and cancel cleanly on close", function()
-        local dummy_widget = Widget:new{}
-        UIManager:show(dummy_widget)
-        local create_spy = stub(plugin, "createCoverImage")
+    it("should defer cover creation past first paint in onReaderReady", function()
+        local defer_stub = stub(UIManager, "tickAfterNext")
         finally(function()
-            UIManager:unschedule(plugin.createCoverImage)
-            create_spy:revert()
-            UIManager:resetInputTimeout()
-            UIManager:close(dummy_widget)
-            UIManager:quit()
-            UIManager._exit_code = nil
+            defer_stub:revert()
         end)
 
-        -- Deferred past synchronous init and immediate UI tick.
         plugin:onReaderReady(doc_settings)
-        assert.spy(create_spy).was_not_called()
-        UIManager:setInputTimeout(0)
-        UIManager:handleInput()
-        assert.spy(create_spy).was_not_called()
 
-        -- Close cancels the scheduled cover creation.
-        plugin:onCloseDocument()
-        fastforward_ui_events()
-        assert.spy(create_spy).was_not_called()
-
-        -- Uncancelled onReaderReady runs createCoverImage after delay elapses.
-        plugin:onReaderReady(doc_settings)
-        assert.spy(create_spy).was_not_called()
-        fastforward_ui_events()
-        assert.spy(create_spy).was_called(1)
-        assert.spy(create_spy).was_called_with(plugin, doc_settings)
+        assert.spy(defer_stub).was_called_with(UIManager, plugin.createCoverImage, plugin, doc_settings)
     end)
 end)

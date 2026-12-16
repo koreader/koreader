@@ -172,8 +172,7 @@ function CoverImage:updatePocketBookBootLogo()
 end
 
 function CoverImage:createCoverImage(doc_settings)
-    UIManager:unschedule(self.createCoverImage)
-    if not (self.ui and self.ui.document and self:coverEnabled() and doc_settings:nilOrFalse("exclude_cover_image")) then
+    if not (self:coverEnabled() and doc_settings:nilOrFalse("exclude_cover_image")) then
         return
     end
 
@@ -286,7 +285,6 @@ end
 
 function CoverImage:onCloseDocument()
     logger.dbg("CoverImage: onCloseDocument")
-    UIManager:unschedule(self.createCoverImage)
     if self:fallbackEnabled() then
         self:cleanUpImage()
     end
@@ -294,11 +292,7 @@ end
 
 function CoverImage:onReaderReady(doc_settings)
     logger.dbg("CoverImage: onReaderReady")
-    UIManager:unschedule(self.createCoverImage)
-    if not (self:coverEnabled() and doc_settings:nilOrFalse("exclude_cover_image")) then
-        return
-    end
-    UIManager:scheduleIn(0.5, self.createCoverImage, self, doc_settings)
+    UIManager:tickAfterNext(self.createCoverImage, self, doc_settings)
 end
 
 function CoverImage:onSetRotationMode(rotation)
