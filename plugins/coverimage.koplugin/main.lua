@@ -96,17 +96,6 @@ function CoverImage:init()
     self.ui.menu:registerToMainMenu(self)
 end
 
-function CoverImage:cancelPendingCover()
-    if self.pending_cover_wrapper then
-        UIManager:unschedule(self.pending_cover_wrapper)
-        self.pending_cover_wrapper = nil
-    end
-    if self.pending_cover_action then
-        UIManager:unschedule(self.pending_cover_action)
-        self.pending_cover_action = nil
-    end
-end
-
 function CoverImage:clearAppliedCover()
     G_reader_settings:delSetting("cover_image_last_applied")
 end
@@ -141,6 +130,22 @@ function CoverImage:recordAppliedCover(cache_file)
     end
 end
 
+function CoverImage:applyCachedCover(cache_file)
+    if lfs.attributes(cache_file, "mode") ~= "file" then
+        return false
+    end
+    logger.dbg("CoverImage: cache file already exists")
+    lfs.touch(cache_file) -- update date
+    if self:isCoverUpToDate(cache_file) then
+        logger.dbg("CoverImage: cover image is already up to date")
+        return true
+    end
+    ffiutil.copyFile(cache_file, self.cover_image_path)
+    self:recordAppliedCover(cache_file)
+    self:updatePocketBookBootLogo()
+    return true
+end
+
 function CoverImage:cleanUpImage()
     self:clearAppliedCover()
     if self.cover_image_fallback_path == "" or not self:fallbackEnabled() then
@@ -167,23 +172,14 @@ function CoverImage:updatePocketBookBootLogo()
 end
 
 function CoverImage:createCoverImage(doc_settings)
-    self:cancelPendingCover()
-    if not (self:coverEnabled() and doc_settings:nilOrFalse("exclude_cover_image")) then
+    UIManager:unschedule(self.createCoverImage)
+    if not (self.ui and self.ui.document and self:coverEnabled() and doc_settings:nilOrFalse("exclude_cover_image")) then
         return
     end
 
     local custom_cover = DocSettings:findCustomCoverFile(self.ui.document.file)
     local cache_file = self:getCacheFile(custom_cover)
-    if lfs.attributes(cache_file, "mode") == "file" then
-        logger.dbg("CoverImage: cache file already exists")
-        lfs.touch(cache_file) -- update date
-        if self:isCoverUpToDate(cache_file) then
-            logger.dbg("CoverImage: cover image is already up to date")
-            return
-        end
-        ffiutil.copyFile(cache_file, self.cover_image_path)
-        self:recordAppliedCover(cache_file)
-        self:updatePocketBookBootLogo()
+    if self:applyCachedCover(cache_file) then
         return
     end
 
@@ -194,17 +190,8 @@ function CoverImage:createCoverImage(doc_settings)
 
     if resolved_custom_cover ~= custom_cover then
         cache_file = self:getCacheFile(resolved_custom_cover)
-        if lfs.attributes(cache_file, "mode") == "file" then
-            logger.dbg("CoverImage: cache file already exists")
+        if self:applyCachedCover(cache_file) then
             cover_image:free()
-            lfs.touch(cache_file) -- update date
-            if self:isCoverUpToDate(cache_file) then
-                logger.dbg("CoverImage: cover image is already up to date")
-                return
-            end
-            ffiutil.copyFile(cache_file, self.cover_image_path)
-            self:recordAppliedCover(cache_file)
-            self:updatePocketBookBootLogo()
             return
         end
     end
@@ -299,7 +286,7 @@ end
 
 function CoverImage:onCloseDocument()
     logger.dbg("CoverImage: onCloseDocument")
-    self:cancelPendingCover()
+    UIManager:unschedule(self.createCoverImage)
     if self:fallbackEnabled() then
         self:cleanUpImage()
     end
@@ -307,18 +294,11 @@ end
 
 function CoverImage:onReaderReady(doc_settings)
     logger.dbg("CoverImage: onReaderReady")
-    self:cancelPendingCover()
+    UIManager:unschedule(self.createCoverImage)
     if not (self:coverEnabled() and doc_settings:nilOrFalse("exclude_cover_image")) then
         return
     end
-    self.pending_cover_action = function()
-        self.pending_cover_wrapper = nil
-        self.pending_cover_action = nil
-        if self.ui and self.ui.document then
-            self:createCoverImage(doc_settings)
-        end
-    end
-    self.pending_cover_wrapper = UIManager:tickAfterNext(self.pending_cover_action)
+    UIManager:scheduleIn(0.5, self.createCoverImage, self, doc_settings)
 end
 
 function CoverImage:onSetRotationMode(rotation)
