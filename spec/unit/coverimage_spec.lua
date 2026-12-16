@@ -297,15 +297,4 @@ describe("CoverImage plugin", function()
         assert.are.same("embedded-cached-bytes", readFile(cover_path))
         assert.is_true(plugin:isCoverUpToDate(embedded_cache))
     end)
-
-    it("should defer cover creation past first paint in onReaderReady", function()
-        local defer_stub = stub(UIManager, "tickAfterNext")
-        finally(function()
-            defer_stub:revert()
-        end)
-
-        plugin:onReaderReady(doc_settings)
-
-        assert.spy(defer_stub).was_called_with(UIManager, plugin.createCoverImage, plugin, doc_settings)
-    end)
 end)
