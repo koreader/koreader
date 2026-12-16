@@ -180,13 +180,12 @@ describe("CoverImage plugin", function()
         plugin:createCoverImage(doc_settings)
         assert.spy(boot_spy).was_called(1)
 
-        local attr = lfs.attributes(cover_path)
-        local even_mtime = attr.modification - (attr.modification % 2)
+        local mtime = lfs.attributes(cover_path, "modification")
+        local even_mtime = mtime - (mtime % 2)
         lfs.touch(cover_path, even_mtime, even_mtime)
         G_reader_settings:saveSetting("cover_image_last_applied", {
             cache_file = cache_file,
             cover_image_path = cover_path,
-            size = attr.size,
             modification = even_mtime + 1,
         })
 
@@ -207,25 +206,20 @@ describe("CoverImage plugin", function()
         plugin:createCoverImage(doc_settings)
         assert.spy(boot_spy).was_called(1)
 
-        -- Modify content size externally.
+        -- Modify cover file externally.
+        local orig_mtime = lfs.attributes(cover_path, "modification")
         writeFile(cover_path, "changed")
+        lfs.touch(cover_path, orig_mtime - 60, orig_mtime - 60)
         assert.is_false(plugin:isCoverUpToDate(cache_file))
         plugin:createCoverImage(doc_settings)
         assert.spy(boot_spy).was_called(2)
         assert.are.same("cached-cover-payload", readFile(cover_path))
 
-        -- Modify mtime externally while keeping identical bytes/size.
-        local orig_mtime = lfs.attributes(cover_path, "modification")
-        lfs.touch(cover_path, orig_mtime - 60, orig_mtime - 60)
-        assert.is_false(plugin:isCoverUpToDate(cache_file))
-        plugin:createCoverImage(doc_settings)
-        assert.spy(boot_spy).was_called(3)
-
         -- Remove cover file externally.
         os.remove(cover_path)
         assert.is_false(plugin:isCoverUpToDate(cache_file))
         plugin:createCoverImage(doc_settings)
-        assert.spy(boot_spy).was_called(4)
+        assert.spy(boot_spy).was_called(3)
         assert.are.same("cached-cover-payload", readFile(cover_path))
     end)
 
@@ -256,7 +250,6 @@ describe("CoverImage plugin", function()
         G_reader_settings:saveSetting("cover_image_last_applied", {
             cache_file = cache_file,
             cover_image_path = cover_path,
-            size = 1,
             modification = 1,
         })
         os.remove(cache_file)

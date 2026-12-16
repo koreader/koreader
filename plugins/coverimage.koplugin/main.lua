@@ -102,28 +102,23 @@ end
 
 function CoverImage:isCoverUpToDate(cache_file)
     local applied = G_reader_settings:readSetting("cover_image_last_applied")
-    if type(applied) ~= "table"
+    if not applied
         or applied.cache_file ~= cache_file
-        or applied.cover_image_path ~= self.cover_image_path
-        or type(applied.modification) ~= "number" then
+        or applied.cover_image_path ~= self.cover_image_path then
         return false
     end
-    local attr = lfs.attributes(self.cover_image_path)
-    return attr ~= nil
-        and attr.mode == "file"
-        and attr.size == applied.size
-        -- FAT32 stores mtime at 2-second granularity (sec >> 1), so odd in-RAM mtime truncates down by 1s after remount.
-        and math.floor(attr.modification / 2) == math.floor(applied.modification / 2)
+    local mtime = lfs.attributes(self.cover_image_path, "modification")
+    -- FAT32 stores mtime at 2-second granularity (sec >> 1), so odd in-RAM mtime truncates down by 1s after remount.
+    return mtime ~= nil and math.floor(mtime / 2) == math.floor(applied.modification / 2)
 end
 
 function CoverImage:recordAppliedCover(cache_file)
-    local attr = lfs.attributes(self.cover_image_path)
-    if attr and attr.mode == "file" then
+    local mtime = lfs.attributes(self.cover_image_path, "modification")
+    if mtime then
         G_reader_settings:saveSetting("cover_image_last_applied", {
             cache_file = cache_file,
             cover_image_path = self.cover_image_path,
-            size = attr.size,
-            modification = attr.modification,
+            modification = mtime,
         })
     else
         self:clearAppliedCover()
