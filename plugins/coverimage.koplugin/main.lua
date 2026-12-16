@@ -14,6 +14,7 @@ local A, android = pcall(require, "android")  -- luacheck: ignore
 local Blitbuffer = require("ffi/blitbuffer")
 local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
+local DocSettings = require("docsettings")
 local FileManagerBookInfo = require("apps/filemanager/filemanagerbookinfo")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
@@ -95,7 +96,53 @@ function CoverImage:init()
     self.ui.menu:registerToMainMenu(self)
 end
 
+function CoverImage:cancelPendingCover()
+    if self.pending_cover_wrapper then
+        UIManager:unschedule(self.pending_cover_wrapper)
+        self.pending_cover_wrapper = nil
+    end
+    if self.pending_cover_action then
+        UIManager:unschedule(self.pending_cover_action)
+        self.pending_cover_action = nil
+    end
+end
+
+function CoverImage:clearAppliedCover()
+    G_reader_settings:delSetting("cover_image_last_applied")
+end
+
+function CoverImage:isCoverUpToDate(cache_file)
+    local applied = G_reader_settings:readSetting("cover_image_last_applied")
+    if type(applied) ~= "table"
+        or applied.cache_file ~= cache_file
+        or applied.cover_image_path ~= self.cover_image_path
+        or type(applied.modification) ~= "number" then
+        return false
+    end
+    local attr = lfs.attributes(self.cover_image_path)
+    return attr ~= nil
+        and attr.mode == "file"
+        and attr.size == applied.size
+        -- FAT32 stores mtime at 2-second granularity (sec >> 1), so odd in-RAM mtime truncates down by 1s after remount.
+        and math.floor(attr.modification / 2) == math.floor(applied.modification / 2)
+end
+
+function CoverImage:recordAppliedCover(cache_file)
+    local attr = lfs.attributes(self.cover_image_path)
+    if attr and attr.mode == "file" then
+        G_reader_settings:saveSetting("cover_image_last_applied", {
+            cache_file = cache_file,
+            cover_image_path = self.cover_image_path,
+            size = attr.size,
+            modification = attr.modification,
+        })
+    else
+        self:clearAppliedCover()
+    end
+end
+
 function CoverImage:cleanUpImage()
+    self:clearAppliedCover()
     if self.cover_image_fallback_path == "" or not self:fallbackEnabled() then
         os.remove(self.cover_image_path)
     elseif lfs.attributes(self.cover_image_fallback_path, "mode") ~= "file" then
@@ -120,22 +167,46 @@ function CoverImage:updatePocketBookBootLogo()
 end
 
 function CoverImage:createCoverImage(doc_settings)
+    self:cancelPendingCover()
     if not (self:coverEnabled() and doc_settings:nilOrFalse("exclude_cover_image")) then
-      return
+        return
     end
 
-    local cover_image, custom_cover = FileManagerBookInfo:getCoverImage(self.ui.document)
+    local custom_cover = DocSettings:findCustomCoverFile(self.ui.document.file)
+    local cache_file = self:getCacheFile(custom_cover)
+    if lfs.attributes(cache_file, "mode") == "file" then
+        logger.dbg("CoverImage: cache file already exists")
+        lfs.touch(cache_file) -- update date
+        if self:isCoverUpToDate(cache_file) then
+            logger.dbg("CoverImage: cover image is already up to date")
+            return
+        end
+        ffiutil.copyFile(cache_file, self.cover_image_path)
+        self:recordAppliedCover(cache_file)
+        self:updatePocketBookBootLogo()
+        return
+    end
+
+    local cover_image, resolved_custom_cover = FileManagerBookInfo:getCoverImage(self.ui.document)
     if not cover_image then
         return
     end
 
-    local cache_file = self:getCacheFile(custom_cover)
-    if lfs.attributes(cache_file, "mode") == "file" then
-        logger.dbg("CoverImage: cache file already exists")
-        ffiutil.copyFile(cache_file, self.cover_image_path)
-        lfs.touch(cache_file) -- update date
-        self:updatePocketBookBootLogo()
-        return
+    if resolved_custom_cover ~= custom_cover then
+        cache_file = self:getCacheFile(resolved_custom_cover)
+        if lfs.attributes(cache_file, "mode") == "file" then
+            logger.dbg("CoverImage: cache file already exists")
+            cover_image:free()
+            lfs.touch(cache_file) -- update date
+            if self:isCoverUpToDate(cache_file) then
+                logger.dbg("CoverImage: cover image is already up to date")
+                return
+            end
+            ffiutil.copyFile(cache_file, self.cover_image_path)
+            self:recordAppliedCover(cache_file)
+            self:updatePocketBookBootLogo()
+            return
+        end
     end
 
     -- On PocketBook, Screen:getWidth/getHeight returns dimensions that iv2sh
@@ -166,9 +237,13 @@ function CoverImage:createCoverImage(doc_settings)
                 text = _("Error writing file") .. "\n" .. self.cover_image_path,
                 show_icon = true,
             })
+            cover_image:free()
+            self:clearAppliedCover()
+            return
         end
         cover_image:free()
         ffiutil.copyFile(self.cover_image_path, cache_file)
+        self:recordAppliedCover(cache_file)
         self:updatePocketBookBootLogo()
         self:cleanCache()
         return
@@ -207,19 +282,24 @@ function CoverImage:createCoverImage(doc_settings)
         UIManager:show(InfoMessage:new{
             text = _("Error writing file") .. "\n" .. self.cover_image_path,
             show_icon = true,
-            })
+        })
+        image:free()
+        self:clearAppliedCover()
+        return
     end
 
     image:free()
     logger.dbg("CoverImage: image written to " .. self.cover_image_path)
 
     ffiutil.copyFile(self.cover_image_path, cache_file)
+    self:recordAppliedCover(cache_file)
     self:updatePocketBookBootLogo()
     self:cleanCache()
 end
 
 function CoverImage:onCloseDocument()
     logger.dbg("CoverImage: onCloseDocument")
+    self:cancelPendingCover()
     if self:fallbackEnabled() then
         self:cleanUpImage()
     end
@@ -227,7 +307,18 @@ end
 
 function CoverImage:onReaderReady(doc_settings)
     logger.dbg("CoverImage: onReaderReady")
-    self:createCoverImage(doc_settings)
+    self:cancelPendingCover()
+    if not (self:coverEnabled() and doc_settings:nilOrFalse("exclude_cover_image")) then
+        return
+    end
+    self.pending_cover_action = function()
+        self.pending_cover_wrapper = nil
+        self.pending_cover_action = nil
+        if self.ui and self.ui.document then
+            self:createCoverImage(doc_settings)
+        end
+    end
+    self.pending_cover_wrapper = UIManager:tickAfterNext(self.pending_cover_action)
 end
 
 function CoverImage:onSetRotationMode(rotation)
@@ -355,6 +446,7 @@ end
 function CoverImage:migrateCover(old_file, new_file)
     if old_file ~= new_file then
         os.rename(old_file, new_file)
+        self:clearAppliedCover()
     end
 end
 
