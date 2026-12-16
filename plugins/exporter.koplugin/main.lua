@@ -206,6 +206,11 @@ function Exporter:exportFilesNotes(files)
     self:exportClippings(clippings)
 end
 
+function Exporter:exportBooksNotes(books) -- from Bookmark browser
+    local clippings = self.parser:parseBooks(books)
+    self:exportClippings(clippings)
+end
+
 function Exporter:exportClippings(clippings)
     if type(clippings) ~= "table" then return end
     local exportables = {}
@@ -347,19 +352,7 @@ function Exporter:addToMainMenu(menu_items)
                 end,
                 check_callback_updates_menu = true,
                 callback = function(touchmenu_instance)
-                    UIManager:show(ButtonSelector:new{
-                        current_value = util.tableGetValue(settings, "filter", "style"),
-                        values = ReaderHighlight.getHighlightStyles(),
-                        multi_choice = true,
-                        callback = function(value)
-                            if value then
-                                util.tableSetValue(settings, value, "filter", "style")
-                            else
-                                util.tableRemoveValue(settings, "filter", "style")
-                            end
-                            touchmenu_instance:updateItems()
-                        end,
-                    })
+                    self:selectStyleColorFilter(touchmenu_instance, "style")
                 end,
                 hold_callback = function(touchmenu_instance)
                     util.tableRemoveValue(settings, "filter", "style")
@@ -373,19 +366,7 @@ function Exporter:addToMainMenu(menu_items)
                 end,
                 check_callback_updates_menu = true,
                 callback = function(touchmenu_instance)
-                    UIManager:show(ButtonSelector:new{
-                        current_value = util.tableGetValue(settings, "filter", "color"),
-                        values = ReaderHighlight:getHighlightColorList(),
-                        multi_choice = true,
-                        callback = function(selected_color_names)
-                            if selected_color_names then
-                                util.tableSetValue(settings, selected_color_names, "filter", "color")
-                            else
-                                util.tableRemoveValue(settings, "filter", "color")
-                            end
-                            touchmenu_instance:updateItems()
-                        end,
-                    })
+                    self:selectStyleColorFilter(touchmenu_instance, "color")
                 end,
                 hold_callback = function(touchmenu_instance)
                     util.tableRemoveValue(settings, "filter", "color")
@@ -442,6 +423,22 @@ function Exporter:addToMainMenu(menu_items)
         })
     end
     menu_items.exporter = menu
+end
+
+function Exporter:selectStyleColorFilter(touchmenu_instance, mode)
+    UIManager:show(ButtonSelector:new{
+        current_value = util.tableGetValue(self.settings, "filter", mode),
+        values = mode == "style" and ReaderHighlight.getHighlightStyles() or ReaderHighlight:getHighlightColorList(),
+        multi_choice = true,
+        callback = function(value)
+            if value then
+                util.tableSetValue(self.settings, value, "filter", mode)
+            else
+                util.tableRemoveValue(self.settings, "filter", mode)
+            end
+            touchmenu_instance:updateItems()
+        end,
+    })
 end
 
 function Exporter:setFilename()
