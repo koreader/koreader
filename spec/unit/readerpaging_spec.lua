@@ -55,6 +55,16 @@ describe("Readerpaging module", function()
             assert.is.same(w, view.visible_area.w)
             assert.is.same(h, view.visible_area.h)
         end)
+
+        it("should keep the manual zoom factor on page turn", function()
+            G_reader_settings:saveSetting("kopt_zoom_factor", 2)
+            readerui.document.configurable.zoom_mode_genus = 0
+            readerui.document.configurable.zoom_factor = 0.7
+            readerui:handleEvent(Event:new("DefineZoom"))
+            paging:onGotoPage(2)
+            assert.is.near(0.7, readerui.zooming:getNumberOf("columns"), 0.001)
+            G_reader_settings:delSetting("kopt_zoom_factor")
+        end)
     end)
 
     describe("Scroll mode", function()
