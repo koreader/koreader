@@ -733,6 +733,18 @@ local PocketBook635 = PocketBook:extend{
     ota_model = "pocketbookhf",
 }
 
+-- PocketBook Verta Color (PB635K3)
+local PocketBook635K3 = PocketBook:extend{
+    model = "PB635K3",
+    display_dpi = 300,
+    hasColorScreen = yes,
+    canHWDither = yes, -- Adjust color saturation with inkview
+    canUseCBB = no, -- 24bpp
+    isAlwaysPortrait = yes,
+    hasNaturalLight = yes,
+    ota_model = "pocketbookhf",
+}
+
 -- PocketBook Aqua (640)
 local PocketBook640 = PocketBook:extend{
     model = "PBAqua",
@@ -989,6 +1001,8 @@ elseif codename == "634K3" then
     return PocketBook634K3
 elseif codename == "635" then
     return PocketBook635
+elseif codename == "635K3" then
+    return PocketBook635K3
 elseif codename == "640" then
     return PocketBook640
 elseif codename == "641" then
