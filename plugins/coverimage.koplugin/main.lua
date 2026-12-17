@@ -167,7 +167,7 @@ function CoverImage:updatePocketBookBootLogo()
 end
 
 function CoverImage:createCoverImage(doc_settings)
-    if not (self:coverEnabled() and doc_settings:nilOrFalse("exclude_cover_image")) then
+    if not (self.ui.document and self:coverEnabled() and doc_settings:nilOrFalse("exclude_cover_image")) then
         return
     end
 
