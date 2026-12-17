@@ -156,6 +156,11 @@ if Device:isKindle() then
             UIManager:scheduleIn(default_kindle_t1_timeout_reset_seconds, self.kindle_task)
         else
             if self:_enabled() then
+                -- Never re-queue in the past: if the auto-suspend deadline passed without suspending
+                -- (e.g., powerd ignored it), a non-positive delay would spin in UIManager:_checkTasks.
+                if kindle_t1_reset_seconds <= 0 then
+                    kindle_t1_reset_seconds = default_kindle_t1_timeout_reset_seconds
+                end
                 logger.dbg("AutoSuspend: scheduling next t1 timeout check in", kindle_t1_reset_seconds)
                 UIManager:scheduleIn(kindle_t1_reset_seconds, self.kindle_task)
             end
