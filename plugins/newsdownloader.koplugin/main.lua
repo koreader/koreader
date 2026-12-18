@@ -225,13 +225,13 @@ function NewsDownloader:getSubMenuItems()
                     end,
                 },
                 {
-                    text = _("Delete all downloaded items"),
+                    text = _("Delete all items in download folder"),
                     keep_menu_open = true,
                     callback = function()
                         local Trapper = require("ui/trapper")
                         Trapper:wrap(function()
                                 local should_delete = Trapper:confirm(
-                                    _("Are you sure you want to delete all downloaded items?"),
+                                    _("Are you sure you want to delete all items in the download folder?\n\nEverything in this folder will be deleted:") .. "\n" .. BD.dirpath(self.download_dir),
                                     _("Cancel"),
                                     _("Delete")
                                 )
@@ -928,15 +928,27 @@ end
 function NewsDownloader:setCustomDownloadDirectory()
     require("ui/downloadmgr"):new{
         onConfirm = function(path)
-            logger.dbg("NewsDownloader: set download directory to: ", path)
-            self.settings:saveSetting(self.config_key_custom_dl_dir, ("%s/"):format(path))
-            self.settings:flush()
+            local function apply()
+                logger.dbg("NewsDownloader: set download directory to: ", path)
+                self.settings:saveSetting(self.config_key_custom_dl_dir, ("%s/"):format(path))
+                self.settings:flush()
 
-            logger.dbg("NewsDownloader: Coping to new download folder previous self.feed_config_file from: ", self.feed_config_path)
-            FFIUtil.copyFile(self.feed_config_path, ("%s/%s"):format(path, self.feed_config_file))
+                logger.dbg("NewsDownloader: Coping to new download folder previous self.feed_config_file from: ", self.feed_config_path)
+                FFIUtil.copyFile(self.feed_config_path, ("%s/%s"):format(path, self.feed_config_file))
 
-            self.initialized = false
-            self:lazyInitialization()
+                self.initialized = false
+                self:lazyInitialization()
+            end
+            if util.isEmptyDir(path) then
+                apply()
+            else
+                local ConfirmBox = require("ui/widget/confirmbox")
+                UIManager:show(ConfirmBox:new{
+                    text = _("The selected folder is not empty. Use this folder anyway?"),
+                    ok_text = _("Use folder"),
+                    ok_callback = apply,
+                })
+            end
         end,
     }:chooseDir()
 end
