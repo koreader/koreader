@@ -1,6 +1,6 @@
 local CheckButton = require("ui/widget/checkbutton")
-local ConfirmBox = require("ui/widget/confirmbox")
 local DateTimeWidget = require("ui/widget/datetimewidget")
+local MultiConfirmBox = require("ui/widget/multiconfirmbox")
 local Dispatcher = require("dispatcher")
 local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
@@ -15,8 +15,13 @@ local T = require("ffi/util").template
 
 local ReadTimer = WidgetContainer:extend{
     name = "readtimer",
+    settings_key = "readtimer",
     time = 0,  -- The expected time of alarm if enabled, or 0.
     last_interval_time = 0,
+    timer_symbol = "\u{23F2}", -- ⏲ timer symbol
+    timer_letter = "T",
+    default_expiry_message_text = _("Time is up"),
+    event_timer_expired = "ReadTimerExpired",
 
     -- static for all plugin instances, to keep scheduled timer across views
     restore_scheduled_time = nil,
@@ -25,17 +30,19 @@ local ReadTimer = WidgetContainer:extend{
 
 function ReadTimer:onDispatcherRegisterActions()
     Dispatcher:registerAction("show_alarm",
-        {category="none", event="ShowAlarm", title=_("Set read timer alarm"), general=true})
+        {category="none", event="ShowAlarm", title=_("Read timer: set alarm"), general=true})
     Dispatcher:registerAction("show_timer",
-        {category="none", event="ShowTimer", title=_("Set read timer interval"), general=true})
+        {category="none", event="ShowTimer", title=_("Read timer: set interval"), general=true})
+    Dispatcher:registerAction("start_timer",
+        {category="none", event="StartTimer", title=_("Read timer: start"), general=true})
+    Dispatcher:registerAction("start_timer_not_running",
+        {category="none", event="StartTimer", arg=true, title=_("Read timer: start if not running"), general=true})
     Dispatcher:registerAction("stop_timer",
-        {category="none", event="StopTimer", title=_("Stop read timer"), general=true, separator=true})
+        {category="none", event="StopTimer", title=_("Read timer: stop"), general=true, separator=true})
 end
 
 function ReadTimer:init()
-    self.timer_symbol = "\u{23F2}"  -- ⏲ timer symbol
-    self.timer_letter = "T"
-    self.settings = G_reader_settings:readSetting("readtimer", {})
+    self.settings = G_reader_settings:readSetting(self.settings_key, {})
 
     self.alarm_callback = function()
         -- Don't do anything if we were unscheduled
@@ -49,12 +56,12 @@ function ReadTimer:init()
         end
 
         self.time = 0
-        UIManager:broadcastEvent(Event:new("ReadTimerExpired"))
+        UIManager:broadcastEvent(Event:new(self.event_timer_expired))
         if self.settings.show_on_expiry == "nothing" then
             maybeRescheduleInterval()
             return
         end
-        local tip_text = _("Time is up")
+        local tip_text = self.ui.bookinfo:expandString(self.settings.expiry_message_text) or self.default_expiry_message_text
         if self.settings.show_on_expiry == "notification" then
             UIManager:show(Notification:new{
                 text = tip_text,
@@ -63,29 +70,35 @@ function ReadTimer:init()
             maybeRescheduleInterval()
             return
         end
-        local confirm_box
         -- only interval support repeat
         if self.last_interval_time > 0 and not self.settings.auto_reschedule_interval then
             logger.dbg("can_repeat, show confirm_box")
-            confirm_box = ConfirmBox:new{
+            UIManager:show(MultiConfirmBox:new{
                 text = tip_text,
-                ok_text = _("Repeat"),
-                ok_callback = function()
-                    logger.dbg("Schedule a new time:", self.last_interval_time)
-                    UIManager:close(confirm_box)
-                    self:rescheduleIn(self.last_interval_time)
-                end,
                 cancel_text = _("Done"),
-                cancel_callback = function ()
+                cancel_callback = function()
                     self.last_interval_time = 0
                 end,
-            }
-            UIManager:show(confirm_box)
+                choice1_text = T(_("+%1 min"), self:getSnoozeMinutes()),
+                choice1_callback = function()
+                    logger.dbg("ReadTimer: snoozing for", self:getSnoozeMinutes(), "minutes")
+                    self:rescheduleIn(self:getSnoozeMinutes() * 60)
+                end,
+                choice2_text = _("Repeat"),
+                choice2_callback = function()
+                    logger.dbg("Schedule a new time:", self.last_interval_time)
+                    self:rescheduleIn(self.last_interval_time)
+                end,
+            })
         else
             logger.dbg("can`t_repeat, show infomessage")
-            UIManager:show(InfoMessage:new{
+            local top_wg = UIManager:getTopmostVisibleWidget()
+            if not (top_wg and top_wg.name == self.timer_symbol) then
+                UIManager:show(InfoMessage:new{
+                    name = self.timer_symbol,
                     text = tip_text,
-            })
+                })
+            end
             maybeRescheduleInterval()
         end
     end
@@ -134,29 +147,41 @@ function ReadTimer:init()
         self:addAdditionalFooterContent()
     end
 
+    self.ui:registerPostInitCallback(function()
+        if self.ui.profiles then
+            self.ui.profiles:registerAutoExecTrigger({
+                text = _("on read timer expiry"),
+                event = self.event_timer_expired,
+            })
+        end
+    end)
     self.ui.menu:registerToMainMenu(self)
     self:onDispatcherRegisterActions()
 end
 
-function ReadTimer:update_status_bars(seconds)
+function ReadTimer:update_status_bars()
     if self.settings.show_value_in_header then
         UIManager:broadcastEvent(Event:new("UpdateHeader"))
     end
     if self.settings.show_value_in_footer then
         UIManager:broadcastEvent(Event:new("RefreshAdditionalContent"))
     end
-    -- if seconds schedule 1ms later
-    if seconds and seconds >= 0 then
-        UIManager:scheduleIn(math.max(math.floor(seconds)%60, 0.001), self.update_status_bars, self)
-    elseif seconds and seconds < 0 and self:scheduled() then
-        UIManager:scheduleIn(math.max(math.floor(self:remaining())%60, 0.001), self.update_status_bars, self)
-    else
-        UIManager:scheduleIn(60, self.update_status_bars, self)
+    if not self:scheduled() then
+        -- Timer expired or stopped: stop ticking, no need to keep waking up the device.
+        return
     end
+    -- Schedule the next tick for the remaining time's next minute boundary,
+    -- based on the actual remaining time (not a stale constant), so the
+    -- countdown display flips right when a minute is crossed.
+    UIManager:scheduleIn(math.max(self:remaining()%60, 0.001), self.update_status_bars, self)
 end
 
 function ReadTimer:scheduled()
     return self.time ~= 0
+end
+
+function ReadTimer:getSnoozeMinutes()
+    return self.settings.snooze_minutes or 5
 end
 
 function ReadTimer:remaining()
@@ -198,20 +223,20 @@ end
 function ReadTimer:addAdditionalHeaderContent()
     if self.ui.crelistener then
         self.ui.crelistener:addAdditionalHeaderContent(self.additional_header_content_func)
-        self:update_status_bars(-1)
+        self:update_status_bars()
     end
 end
 function ReadTimer:addAdditionalFooterContent()
     if self.ui.view then
         self.ui.view.footer:addAdditionalFooterContent(self.additional_footer_content_func)
-        self:update_status_bars(-1)
+        self:update_status_bars()
     end
 end
 
 function ReadTimer:removeAdditionalHeaderContent()
     if self.ui.crelistener then
         self.ui.crelistener:removeAdditionalHeaderContent(self.additional_header_content_func)
-        self:update_status_bars(-1)
+        self:update_status_bars()
         UIManager:broadcastEvent(Event:new("UpdateHeader"))
     end
 end
@@ -219,7 +244,7 @@ end
 function ReadTimer:removeAdditionalFooterContent()
     if self.ui.view then
         self.ui.view.footer:removeAdditionalFooterContent(self.additional_footer_content_func)
-        self:update_status_bars(-1)
+        self:update_status_bars()
         UIManager:broadcastEvent(Event:new("UpdateFooter", true))
     end
 end
@@ -237,7 +262,7 @@ function ReadTimer:rescheduleIn(seconds)
     self.time = time.now() + time.s(seconds)
     UIManager:scheduleIn(seconds, self.alarm_callback)
     if self.settings.show_value_in_header or self.settings.show_value_in_footer then
-        self:update_status_bars(seconds)
+        self:update_status_bars()
     end
 end
 
@@ -333,6 +358,28 @@ function ReadTimer:addToMainMenu(menu_items)
             },
             {
                 text_func = function()
+                    return T(_("Snooze time: %1"), T(_("%1 min"), self:getSnoozeMinutes()))
+                end,
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    local SpinWidget = require("ui/widget/spinwidget")
+                    UIManager:show(SpinWidget:new{
+                        title_text = _("Snooze time"),
+                        info_text = _("Extra minutes added when tapping the snooze button on the timer expiry dialog."),
+                        value = self:getSnoozeMinutes(),
+                        value_min = 1,
+                        value_max = 60,
+                        value_hold_step = 5,
+                        ok_text = _("Set"),
+                        callback = function(spin)
+                            self.settings.snooze_minutes = spin.value
+                            touchmenu_instance:updateItems()
+                        end,
+                    })
+                end,
+            },
+            {
+                text_func = function()
                     return T(_("Show on timer expiry: %1"), show_on_expiry_info[self.settings.show_on_expiry or "message"])
                 end,
                 sub_item_table = {
@@ -367,6 +414,15 @@ function ReadTimer:addToMainMenu(menu_items)
                         end,
                     },
                 },
+            },
+            {
+                text_func = function()
+                    return T(_("Expiry message text: %1"), self.settings.expiry_message_text and _("custom") or _("default"))
+                end,
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    self:setExpiryMessageText(touchmenu_instance)
+                end,
             },
         },
     }
@@ -454,22 +510,24 @@ function ReadTimer:onShowTimer(touchmenu_instance)
             if touchmenu_instance then
                 touchmenu_instance:closeMenu()
             end
-            self:setInterval(timer_time)
+            self.settings.remain_time_hours = timer_time.hour
+            self.settings.remain_time_minutes = timer_time.min
+            self:onStartTimer()
         end
     }
-
     self:addCheckboxes(time_widget, true)
     UIManager:show(time_widget)
     return true
 end
 
-function ReadTimer:setInterval(timer_time)
-    local seconds = timer_time.hour * 3600 + timer_time.min * 60
+function ReadTimer:onStartTimer(no_restart)
+    if not self.settings.remain_time_hours or not self.settings.remain_time_minutes
+        or (no_restart and self:scheduled()) then return true end
+    local seconds = self.settings.remain_time_hours * 3600 + self.settings.remain_time_minutes * 60
     if seconds > 0 then
         self:unschedule()
         self.last_interval_time = seconds
         self:rescheduleIn(seconds)
-
         local user_duration_format = G_reader_settings:readSetting("duration_format")
         UIManager:show(InfoMessage:new{
             -- @translators This is a duration
@@ -477,17 +535,16 @@ function ReadTimer:setInterval(timer_time)
                         datetime.secondsToClockDuration(user_duration_format, seconds, true)),
             timeout = 5,
         })
-
-        -- Save settings
-        self.settings.remain_time_hours = timer_time.hour
-        self.settings.remain_time_minutes = timer_time.min
     end
+    return true
 end
 
 function ReadTimer:onStopTimer(touchmenu_instance)
     if self:scheduled() then
         self.last_interval_time = 0
         self:unschedule()
+        -- Final refresh so the timer value disappears from the status bar right away.
+        self:update_status_bars()
         if touchmenu_instance then
             touchmenu_instance:updateItems()
         else
@@ -495,6 +552,56 @@ function ReadTimer:onStopTimer(touchmenu_instance)
         end
     end
     return true
+end
+
+function ReadTimer:setExpiryMessageText(touchmenu_instance)
+    local InputDialog = require("ui/widget/inputdialog")
+    local input_dialog
+    input_dialog = InputDialog:new{
+        title = _("Expiry message text"),
+        input = self.settings.expiry_message_text,
+        input_hint = self.default_expiry_message_text,
+        allow_newline = true,
+        buttons = {
+            {
+                {
+                    text = _("Patterns"),
+                    callback = function()
+                        self.ui.bookinfo.chooseExpandStringPattern(input_dialog, self.ui)
+                    end,
+                },
+                {
+                    text = _("Show"),
+                    callback = function()
+                        local text = input_dialog:getInputText()
+                        UIManager:show(InfoMessage:new{
+                            text = text ~= "" and self.ui.bookinfo:expandString(text) or self.default_expiry_message_text,
+                        })
+                    end,
+                },
+            },
+            {
+                {
+                    text = _("Cancel"),
+                    id = "close",
+                    callback = function()
+                        UIManager:close(input_dialog)
+                    end,
+                },
+                {
+                    text = _("Save"),
+                    callback = function()
+                        local text = input_dialog:getInputText()
+                        self.settings.expiry_message_text = text ~= "" and text or nil
+                        UIManager:close(input_dialog)
+                        touchmenu_instance:updateItems()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(input_dialog)
+    input_dialog:onShowKeyboard()
 end
 
 function ReadTimer:onCloseWidget()

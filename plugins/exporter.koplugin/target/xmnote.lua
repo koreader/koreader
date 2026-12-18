@@ -1,86 +1,140 @@
-local BD = require("ui/bidi")
 local DataStorage = require("datastorage")
 local DocSettings = require("docsettings")
 local InputDialog = require("ui/widget/inputdialog")
-local InfoMessage = require("ui/widget/infomessage")
 local SQ3 = require("lua-ljsqlite3/init")
 local UIManager = require("ui/uimanager")
 local datetime = require("datetime")
-local ffiUtil = require("ffi/util")
 local logger = require("logger")
 local util = require("util")
 local _ = require("gettext")
-local T = ffiUtil.template
 
 local db_location = DataStorage:getSettingsDir() .. "/statistics.sqlite3"
 
--- xmnote exporter
-local XMNoteExporter = require("base"):new {
+local XMNoteExporter = require("base"):new{
     name = "xmnote",
+    title = _("XMNote"),
     is_remote = true,
-    server_port = 8080
+    server_port = 8080,
+    help_text = _([[Before starting the export process, please make sure that your mobile and KOReader are connected to the same local network. Open XMNote and go to "My" - "Import Highlights" - "Import via API". At the bottom of the interface, you will find the IP address of your mobile device. Enter this IP address into KOReader to complete the configuration.]]),
 }
 
-function XMNoteExporter:getMenuTable()
-    return  {
-        text = _("XMNote"),
-        checked_func = function() return self:isEnabled() end,
-        sub_item_table = {
-            {
-                text = _("Set XMNote IP"),
-                keep_menu_open = true,
-                callback = function()
-                    local url_dialog
-                    url_dialog = InputDialog:new {
-                        title = _("Set XMNote IP"),
-                        input = self.settings.ip,
-                        buttons = {
+function XMNoteExporter:genTargetSubMenu()
+    local dialog_title = _("Set XMNote IP")
+    return {
+        self:genExportToMenuItem(),
+        self:genHelpMenuItem(),
+        -- separator
+        {
+            text = dialog_title,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                local url_dialog
+                url_dialog = InputDialog:new{
+                    title = dialog_title,
+                    input = self.settings.ip,
+                    buttons = {
+                        {
                             {
-                                {
-                                    text = _("Cancel"),
-                                    callback = function()
-                                        UIManager:close(url_dialog)
-                                    end
-                                },
-                                {
-                                    text = _("Set IP"),
-                                    callback = function()
-                                        local ip = url_dialog:getInputText()
-                                        self.settings.ip = ip
-                                        self:saveSettings()
-                                        UIManager:close(url_dialog)
-                                    end
-                                }
-                            }
-                        }
-                    }
-                    UIManager:show(url_dialog)
-                    url_dialog:onShowKeyboard()
-                end
-            } ,
-            {
-                text = _("Export to XMNote"),
-                checked_func = function() return self:isEnabled() end,
-                callback = function() self:toggleEnabled() end,
-            },
-            {
-                text = _("Help"),
-                keep_menu_open = true,
-                callback = function()
-                    UIManager:show(InfoMessage:new {
-                        text = T(_([[Before starting the export process, please make sure that your mobile and KOReader are connected to the same local network. Open XMNote and go to "My" - "Import Highlights" - "Import via API". At the bottom of the interface, you will find the IP address of your mobile device. Enter this IP address into KOReader to complete the configuration.]])
-                    , BD.dirpath(DataStorage:getDataDir()))
-                    })
-                end
-            }
-        }
+                                text = _("Cancel"),
+                                id = "close",
+                                callback = function()
+                                    UIManager:close(url_dialog)
+                                end,
+                            },
+                            {
+                                text = _("Set IP"),
+                                callback = function()
+                                    self.settings.ip = url_dialog:getInputText()
+                                    UIManager:close(url_dialog)
+                                    touchmenu_instance:updateItems()
+                                end,
+                            },
+                        },
+                    },
+                }
+                UIManager:show(url_dialog)
+                url_dialog:onShowKeyboard()
+            end
+        },
     }
 end
 
-function XMNoteExporter:getBookReadingDurationsByDay(title, md5)
-    if util.fileExists(db_location) then
+function XMNoteExporter:findBookIdInStatistics(conn, title, author, md5)
+    local function findByMd5(author_value)
+        local stmt = conn:prepare([[
+            SELECT id
+            FROM   book
+            WHERE  title = ?
+              AND  authors = ?
+              AND  md5 = ?
+            LIMIT 1;
+        ]])
+        local row = stmt:reset():bind(title, author_value, md5):step()
+        stmt:close()
+        return row and tonumber(row[1])
+    end
+
+    local function findUniqueWithoutMd5(author_values)
+        local sql_stmt
+        if #author_values == 1 then
+            sql_stmt = [[
+                SELECT id
+                FROM   book
+                WHERE  title = ?
+                  AND  authors = ?
+                LIMIT 2;
+            ]]
+        else
+            sql_stmt = [[
+                SELECT id
+                FROM   book
+                WHERE  title = ?
+                  AND  authors IN (?, ?)
+                LIMIT 2;
+            ]]
+        end
+        local stmt = conn:prepare(sql_stmt)
+        local first_row = stmt:reset():bind(title, unpack(author_values)):step()
+        local second_row = first_row and stmt:step()
+        stmt:close()
+        if first_row and not second_row then
+            return tonumber(first_row[1])
+        end
+    end
+
+    title = title or ""
+    local author_values
+    if author and author ~= "" then
+        author_values = { author }
+    else
+        author_values = { "N/A", "" }
+    end
+
+    if md5 and md5 ~= "" then
+        for _, author_value in ipairs(author_values) do
+            local book_id = findByMd5(author_value)
+            if book_id then
+                return book_id
+            end
+        end
+    end
+
+    return findUniqueWithoutMd5(author_values)
+end
+
+function XMNoteExporter:getBookReadingDurationsByDay(title, author, md5, md5_source)
+    if not util.fileExists(db_location) then
+        return nil
+    end
+
+    local ok, durations = pcall(function()
         local conn = SQ3.open(db_location)
-        local sql_query_book_id = [[SELECT id FROM book WHERE title = "%s" and md5 = "%s" LIMIT 1]]
+        local book_id = self:findBookIdInStatistics(conn, title, author, md5)
+        if not book_id then
+            conn:close()
+            return nil
+        end
+
         local sql_query_durations = [[
             SELECT date(start_time, 'unixepoch', 'localtime') AS date,
                    max(page)                                  AS last_page,
@@ -92,43 +146,51 @@ function XMNoteExporter:getBookReadingDurationsByDay(title, md5)
             ORDER  BY date DESC;
         ]]
 
-        local result_book_id = conn:exec(string.format(sql_query_book_id, title, md5))
-        if not (result_book_id and result_book_id[1] and result_book_id[1][1]) then
-            return {}
-        end
-        local book_id = tonumber(result_book_id[1][1])
-
         local result_durations = conn:exec(string.format(sql_query_durations, book_id))
         conn:close()
 
-        if not result_durations then
-            return {}
+        if not (result_durations and result_durations.date) then
+            return nil
         end
 
-        local durations = {}
+        local result = {}
         for i = 1, #result_durations.date do
             local entry = {
                 date = tonumber(result_durations[4][i]) * 1000,
                 durationSeconds = tonumber(result_durations[3][i]),
                 position = tonumber(result_durations[2][i]),
             }
-            table.insert(durations, entry)
+            table.insert(result, entry)
         end
-        return durations
-    else
-        return {}
+        if #result == 0 then
+            return nil
+        end
+        return result
+    end)
+    if not ok then
+        local err = tostring(durations):gsub("\n.*", "")
+        logger.warn("XMNote: statistics query failed",
+            string.format("title=%q author=%q md5_source=%s err=%s",
+                title or "", author or "", tostring(md5_source), err))
+        return nil
     end
+    return durations
 end
 
 function XMNoteExporter:createRequestBody(booknotes)
     local doc_settings = DocSettings:open(booknotes.file)
     local summary = doc_settings:readSetting("summary") or {}
     local md5 = doc_settings:readSetting("partial_md5_checksum")
+    local md5_source = "sidecar"
+    if not md5 then
+        md5 = util.partialMD5(booknotes.file)
+        md5_source = md5 and "computed" or "missing"
+    end
 
     local reading_status_map = {
         reading = 2,
         complete = 3,
-        abandoned = 5,
+        abandoned = 4,
     }
 
     local reading_status_changed_date
@@ -165,7 +227,8 @@ function XMNoteExporter:createRequestBody(booknotes)
         end
     end
     book.entries = entries
-    book.fuzzyReadingDurations = self:getBookReadingDurationsByDay(book.title, md5)
+    book.fuzzyReadingDurations = self:getBookReadingDurationsByDay(
+        book.title, book.author, md5, md5_source)
     return book
 end
 
@@ -175,11 +238,15 @@ function XMNoteExporter:createHighlights(booknotes)
 
     local result, err = self:makeJsonRequest(url, "POST", body)
     if not result then
-        logger.warn("error creating highlights", err)
+        logger.warn("XMNote: request failed", err)
+        return false
+    end
+    if result.code ~= 200 then
+        logger.warn("XMNote: request failed",
+            string.format("code=%s message=%s", tostring(result.code), tostring(result.message)))
         return false
     end
 
-    logger.dbg("createHighlights result", result)
     return true
 end
 

@@ -85,7 +85,7 @@ function CoverImage:init()
     self.cover_image_cache_path = G_reader_settings:readSetting("cover_image_cache_path",
        default_cache_path)
     self.cover_image_cache_maxfiles = G_reader_settings:readSetting("cover_image_cache_maxfiles", 36)
-    self.cover_image_cache_maxsize = G_reader_settings:readSetting("cover_image_cache_maxsize", 5) -- MB
+    self.cover_image_cache_maxsize = G_reader_settings:readSetting("cover_image_cache_maxsize", 10) -- MB
     self.cover_image_cache_prefix = "cover_"
     self.cover = G_reader_settings:isTrue("cover_image_enabled")
     self.fallback = G_reader_settings:isTrue("cover_image_fallback")
@@ -96,6 +96,7 @@ function CoverImage:init()
 end
 
 function CoverImage:cleanUpImage()
+    G_reader_settings:delSetting("cover_image_last_applied")
     if self.cover_image_fallback_path == "" or not self:fallbackEnabled() then
         os.remove(self.cover_image_path)
     elseif lfs.attributes(self.cover_image_fallback_path, "mode") ~= "file" then
@@ -114,9 +115,8 @@ end
 function CoverImage:updatePocketBookBootLogo()
     if Device.isPocketBook() then
         logger.dbg("CoverImage: updating PocketBook boot logo from", self.cover_image_path)
-        os.execute("sync")
         -- iv2sh is run in background because it can be very slow and would block KOReader.
-        os.execute("iv2sh WriteStartupLogo " .. util.shell_escape({self.cover_image_path}) .. " &")
+        os.execute("(sync && iv2sh WriteStartupLogo " .. util.shell_escape({self.cover_image_path}) .. ") &")
     end
 end
 
@@ -125,17 +125,25 @@ function CoverImage:createCoverImage(doc_settings)
       return
     end
 
-    local cover_image, custom_cover = FileManagerBookInfo:getCoverImage(self.ui.document)
-    if not cover_image then
-        return
-    end
-
-    local cache_file = self:getCacheFile(custom_cover)
+    -- Check the cache before decoding the cover.
+    local cache_file = self:getCacheFile(doc_settings:getCustomCoverFile())
     if lfs.attributes(cache_file, "mode") == "file" then
         logger.dbg("CoverImage: cache file already exists")
-        ffiutil.copyFile(cache_file, self.cover_image_path)
         lfs.touch(cache_file) -- update date
-        self:updatePocketBookBootLogo()
+        -- Nothing to do if this is the cover we applied last time (e.g., when reopening the same book).
+        if G_reader_settings:readSetting("cover_image_last_applied") ~= cache_file
+            or lfs.attributes(self.cover_image_path, "mode") ~= "file" then
+            ffiutil.copyFile(cache_file, self.cover_image_path)
+            G_reader_settings:saveSetting("cover_image_last_applied", cache_file)
+            self:updatePocketBookBootLogo()
+        end
+        return
+    end
+    -- Will be set when the newly generated cover is next applied from the cache.
+    G_reader_settings:delSetting("cover_image_last_applied")
+
+    local cover_image = FileManagerBookInfo:getCoverImage(self.ui.document)
+    if not cover_image then
         return
     end
 
@@ -233,7 +241,9 @@ end
 
 function CoverImage:onSetRotationMode(rotation)
     logger.dbg("CoverImage: onSetRotationMode", rotation)
-    self:createCoverImage(self.ui.doc_settings)
+    if self.cover_image_rotate then
+        self:createCoverImage(self.ui.doc_settings)
+    end
 end
 
 function CoverImage:fallbackEnabled()
@@ -625,7 +635,7 @@ function CoverImage:menuEntryFormat(title, format, grayscale)
     return {
         text = title,
         checked_func = function()
-            return self.cover_image_format == format and self.cover_image_grayscale == grayscale
+            return self.cover_image_format == format and (not self.cover_image_grayscale) == (not grayscale)
         end,
         callback = function()
             local old_cover_image_format = self.cover_image_format
@@ -634,7 +644,7 @@ function CoverImage:menuEntryFormat(title, format, grayscale)
             G_reader_settings:saveSetting("cover_image_format", format)
             self.cover_image_grayscale = grayscale
             G_reader_settings:saveSetting("cover_image_grayscale", grayscale)
-            if self:coverEnabled() and (old_cover_image_format ~= format or old_cover_image_grayscale ~= grayscale) then
+            if self:coverEnabled() and (old_cover_image_format ~= format or (not old_cover_image_grayscale) ~= (not grayscale)) then
                 self:createCoverImage(self.ui.doc_settings)
             end
         end,

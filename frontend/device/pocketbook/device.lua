@@ -11,6 +11,11 @@ local _ = require("gettext")
 
 require("ffi/linux_input_h")
 
+ffi.cdef[[
+    int res_init(void);
+    int __res_init(void);
+]]
+
 local function yes() return true end
 local function no() return false end
 
@@ -20,6 +25,7 @@ local app_name = "koreader.app"
 local PocketBook = Generic:extend{
     model = "PocketBook",
     ota_model = "pocketbook",
+    ota_unpack_dir = "../..",
     isPocketBook = yes,
     hasOTAUpdates = yes,
     hasWifiToggle = yes,
@@ -392,22 +398,62 @@ function PocketBook:initNetworkManager(NetworkMgr)
         end
     end
 
-    function NetworkMgr:isConnected()
+    function NetworkMgr:isWifiOn()
         return band(inkview.QueryNetwork(), C.NET_CONNECTED) ~= 0
     end
-    NetworkMgr.isWifiOn = NetworkMgr.isConnected
+
+    local res_init_done = false
+    function NetworkMgr:isConnected()
+        local is_connected = self:isWifiOn() and self:hasDefaultRoute()
+
+        if is_connected then
+            if not res_init_done then
+                -- Re-init resolver once connected
+                -- Workaround for glibc bug where /etc/resolv.conf is parsed
+                -- only once. We force a reload when the route first appears.
+                -- See https://sourceware.org/bugzilla/show_bug.cgi?id=984
+                local ok = pcall(function() ffi.C.res_init() end)
+                if not ok then pcall(function() ffi.C.__res_init() end) end
+                res_init_done = true
+            end
+        else
+            -- Connection lost; reset flag to trigger re-init on next success
+            res_init_done = false
+        end
+
+        return is_connected
+    end
 
     function NetworkMgr:isOnline()
-        -- Fail early if we don't even have a default route, otherwise we're
-        -- unlikely to be online and canResolveHostnames would never succeed
-        -- again because PocketBook's glibc parses /etc/resolv.conf on first
-        -- use only. See https://sourceware.org/bugzilla/show_bug.cgi?id=984
-        return NetworkMgr:hasDefaultRoute() and NetworkMgr:canResolveHostnames()
+        -- Override to call isConnected before canResolveHostnames
+        -- to work around glibc bug. See https://sourceware.org/bugzilla/show_bug.cgi?id=984
+        return self:isConnected() and self:canResolveHostnames()
     end
-end
 
-function PocketBook:getSoftwareVersion()
-    return ffi.string(inkview.GetSoftwareVersion())
+    -- Ensure NetworkConnected is eventually broadcasted if KOReader boots
+    -- while the system network stack is still coming up.
+    local orig_init = NetworkMgr.init
+    function NetworkMgr:init()
+        local is_link_up = self:isWifiOn()
+        local res = orig_init(self)
+
+        if is_link_up and not self.is_connected then
+            local function waitForRoute(iter)
+                iter = iter or 0
+                if not self:isWifiOn() then return end
+                if self:isConnected() then
+                    self.is_connected = true
+                    UIManager:broadcastEvent(require("ui/event"):new("NetworkConnected"))
+                elseif iter < 90 then
+                    UIManager:scheduleIn(0.5, function() waitForRoute(iter + 1) end)
+                else
+                    logger.warn("NetworkMgr: Network route not established after 60s, giving up.")
+                end
+            end
+            UIManager:scheduleIn(0.5, function() waitForRoute(0) end)
+        end
+        return res
+    end
 end
 
 function PocketBook:getDeviceModel()
@@ -678,6 +724,27 @@ function PocketBook634K3._fb_init(fb, finfo, vinfo)
     vinfo.bits_per_pixel = 24
 end
 
+-- PocketBook Verta (635)
+local PocketBook635 = PocketBook:extend{
+    model = "PB635",
+    display_dpi = 300,
+    isAlwaysPortrait = yes,
+    hasNaturalLight = yes,
+    ota_model = "pocketbookhf",
+}
+
+-- PocketBook Verta Color (PB635K3)
+local PocketBook635K3 = PocketBook:extend{
+    model = "PB635K3",
+    display_dpi = 300,
+    hasColorScreen = yes,
+    canHWDither = yes, -- Adjust color saturation with inkview
+    canUseCBB = no, -- 24bpp
+    isAlwaysPortrait = yes,
+    hasNaturalLight = yes,
+    ota_model = "pocketbookhf",
+}
+
 -- PocketBook Aqua (640)
 local PocketBook640 = PocketBook:extend{
     model = "PBAqua",
@@ -725,6 +792,17 @@ function PocketBook700K3._fb_init(fb, finfo, vinfo)
     -- Pocketbook Color Lux reports bits_per_pixel = 8, but actually uses an RGB24 framebuffer
     vinfo.bits_per_pixel = 24
 end
+
+-- PocketBook Era Lite (710)
+local PocketBook710 = PocketBook:extend{
+    model = "PB710",
+    display_dpi = 300,
+    isAlwaysPortrait = yes,
+    hasNaturalLight = yes,
+    -- c.f., https://github.com/koreader/koreader/issues/9556
+    inkview_translates_buttons = true,
+    needs_orientation_sync_after_resume = true,
+}
 
 -- PocketBook InkPad 3 (740)
 local PocketBook740 = PocketBook:extend{
@@ -789,7 +867,7 @@ end
 local PocketBook743K3 = PocketBook:extend{
     model = "PBInkPadColor3",
     display_dpi = 300,
-    viewport = Geom:new{x=3, y=2, w=1395, h=1864},
+    viewport = Geom:new{x=3, y=2, w=1398, h=1864},
     hasColorScreen = yes,
     canHWDither = yes, -- Adjust color saturation with inkview
     canUseCBB = no, -- 24bpp
@@ -845,6 +923,14 @@ local PocketBook970 = PocketBook:extend{
     hasNaturalLight = yes,
 }
 
+-- PocketBook InkPad One (1030)
+local PocketBook1030 = PocketBook:extend{
+    model = "PB1030",
+    display_dpi = 226,
+    hasNaturalLight = yes,
+    ota_model = "pocketbookhf",
+}
+
 -- PocketBook InkPad X (1040)
 local PocketBook1040 = PocketBook:extend{
     model = "PB1040",
@@ -853,8 +939,6 @@ local PocketBook1040 = PocketBook:extend{
     usingForcedRotation = landscape_ccw,
     hasNaturalLight = yes,
 }
-
-logger.info('SoftwareVersion: ', PocketBook:getSoftwareVersion())
 
 local full_codename = PocketBook:getDeviceModel()
 
@@ -915,6 +999,10 @@ elseif codename == "634" then
     return PocketBook634
 elseif codename == "634K3" then
     return PocketBook634K3
+elseif codename == "635" then
+    return PocketBook635
+elseif codename == "635K3" then
+    return PocketBook635K3
 elseif codename == "640" then
     return PocketBook640
 elseif codename == "641" then
@@ -925,6 +1013,8 @@ elseif codename == "700" then
     return PocketBook700
 elseif codename == "700K3" then
     return PocketBook700K3
+elseif codename == "710" then
+    return PocketBook710
 elseif codename == "740" then
     return PocketBook740
 elseif codename == "740-2" or codename == "740-3" then
@@ -941,6 +1031,8 @@ elseif codename == "840" or codename == "Reader InkPad" then
     return PocketBook840
 elseif codename == "970" then
     return PocketBook970
+elseif codename == "1030" then
+    return PocketBook1030
 elseif codename == "1040" then
     return PocketBook1040
 elseif codename == "Color Lux" then

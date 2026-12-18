@@ -19,6 +19,8 @@ local logger = require("logger")
 local util = require("util")
 local ffi = require("ffi")
 
+require "ffi/posix_h"
+
 local KoptInterface = {
     ocrengine = "ocrengine",
     -- If `$TESSDATA_PREFIX` is set, don't override it: let libk2pdfopt honor it
@@ -100,9 +102,11 @@ function KoptInterface:setDefaultConfigurable(configurable)
     configurable.page_margin = G_defaults:readSetting("DKOPTREADER_CONFIG_PAGE_MARGIN")
     configurable.quality = G_defaults:readSetting("DKOPTREADER_CONFIG_RENDER_QUALITY")
     configurable.contrast = G_defaults:readSetting("DKOPTREADER_CONFIG_CONTRAST")
+    configurable.white_threshold = G_defaults:readSetting("DKOPTREADER_CONFIG_WHITE_THRESHOLD")
     configurable.defect_size = G_defaults:readSetting("DKOPTREADER_CONFIG_DEFECT_SIZE")
     configurable.line_spacing = G_defaults:readSetting("DKOPTREADER_CONFIG_LINE_SPACING")
     configurable.word_spacing = G_defaults:readSetting("DKOPTREADER_CONFIG_DEFAULT_WORD_SPACING")
+    configurable.background_cleanup = 0
 end
 
 function KoptInterface:waitForContext(kc)
@@ -139,6 +143,10 @@ function KoptInterface:createContext(doc, pageno, bbox)
     kc:setLanguage(lang)
     kc:setTrim(doc.configurable.trim_page)
     kc:setWrap(doc.configurable.text_wrap)
+    if doc.configurable.white_threshold ~= 255 then
+        kc:setWhiteThreshold(doc.configurable.white_threshold)
+        kc:setPaintWhiteThreshold(1)
+    end
     kc:setIndent(doc.configurable.detect_indent)
     kc:setColumns(doc.configurable.max_columns)
     kc:setDeviceDim(canvas_size.w, canvas_size.h)
@@ -213,7 +221,7 @@ function KoptInterface:getAutoBBox(doc, pageno)
     if not cached then
         local page = doc._document:openPage(pageno)
         local kc = self:createContext(doc, pageno, bbox)
-        page:getPagePix(kc, doc.render_mode)
+        page:getPagePix(kc, doc.render_mode, doc.configurable.background_cleanup)
         local x0, y0, x1, y1 = kc:getAutoBBox()
         local w, h = native_size.w, native_size.h
         if (x1 - x0)/w > 0.1 or (y1 - y0)/h > 0.1 then
@@ -244,7 +252,7 @@ function KoptInterface:getSemiAutoBBox(doc, pageno)
         local page = doc._document:openPage(pageno)
         local kc = self:createContext(doc, pageno, bbox)
         local auto_bbox = {}
-        page:getPagePix(kc, doc.render_mode)
+        page:getPagePix(kc, doc.render_mode, doc.configurable.background_cleanup)
         auto_bbox.x0, auto_bbox.y0, auto_bbox.x1, auto_bbox.y1 = kc:getAutoBBox()
         auto_bbox.x0 = auto_bbox.x0 + bbox.x0
         auto_bbox.y0 = auto_bbox.y0 + bbox.y0
@@ -285,7 +293,6 @@ local function get_pthread()
     for _, libname in ipairs(candidates) do
         ok, cached_pthread = pcall(ffi.load, libname)
         if ok then
-            require("ffi/pthread_h")
             return cached_pthread
         end
     end
@@ -302,7 +309,7 @@ function KoptInterface:reflowPage(doc, pageno, bbox, background)
     kc.zoom = (1.5 * kc.zoom * kc.quality * kc.dev_width) / bbox.x1
     -- Generate pixmap.
     local page = doc._document:openPage(pageno)
-    page:getPagePix(kc, doc.render_mode)
+    page:getPagePix(kc, doc.render_mode, doc.configurable.background_cleanup)
     page:close()
     -- Reflow.
     if background then
@@ -385,19 +392,23 @@ function KoptInterface:getCoverPageImage(doc)
     local native_size = Document.getNativePageDimensions(doc, 1)
     local canvas_size = CanvasContext:getSize()
     local zoom = math.min(canvas_size.w / native_size.w, canvas_size.h / native_size.h)
-    local tile = Document.renderPage(doc, 1, nil, zoom, 0, 1.0)
+    local tile = Document.renderPage(doc, 1, nil, zoom, 0, 1.0, 1.0, false)
     if tile then
         return tile.bb:copy()
     end
 end
 
-function KoptInterface:renderPage(doc, pageno, rect, zoom, rotation, gamma, hinting)
+function KoptInterface:is_optimizing_page(doc)
+    return doc.configurable.page_opt == 1 or doc.configurable.auto_straighten > 0 or doc.configurable.white_threshold ~= 255
+end
+
+function KoptInterface:renderPage(doc, pageno, rect, zoom, rotation, gamma, saturation, hinting)
     if doc.configurable.text_wrap == 1 then
         return self:renderReflowedPage(doc, pageno, rect, zoom, rotation, hinting)
-    elseif doc.configurable.page_opt == 1 or doc.configurable.auto_straighten > 0 then
+    elseif self:is_optimizing_page(doc) then
         return self:renderOptimizedPage(doc, pageno, rect, zoom, rotation, hinting)
     else
-        return Document.renderPage(doc, pageno, rect, zoom, rotation, gamma, hinting)
+        return Document.renderPage(doc, pageno, rect, zoom, rotation, gamma, saturation, hinting)
     end
 end
 
@@ -445,7 +456,7 @@ function KoptInterface:renderOptimizedPage(doc, pageno, rect, zoom, rotation, hi
         local kc = self:createContext(doc, pageno, bbox)
         local page = doc._document:openPage(pageno)
         kc:setZoom(zoom)
-        page:getPagePix(kc, doc.render_mode)
+        page:getPagePix(kc, doc.render_mode, doc.configurable.background_cleanup)
         page:close()
         logger.dbg("optimizing page", pageno)
         kc:optimizePage()
@@ -478,21 +489,23 @@ function KoptInterface:renderOptimizedPage(doc, pageno, rect, zoom, rotation, hi
         return buildOptimizedTile(full_page_bbox, true)
     end
 
-    local function buildOptimizedPagePartTile()
-        local page_size = Document.getNativePageDimensions(doc, pageno)
-        local x0 = math.max(rect.x, 0)
-        local y0 = math.max(rect.y, 0)
-        local x1 = math.min(rect.x + rect.w, page_size.w)
-        local y1 = math.min(rect.y + rect.h, page_size.h)
-        if x1 <= x0 or y1 <= y0 then
-            return nil
+    local function buildOptimizedPagePartTile(bbox)
+        if not bbox then
+            local page_size = Document.getNativePageDimensions(doc, pageno)
+            local x0 = math.max(rect.x, 0)
+            local y0 = math.max(rect.y, 0)
+            local x1 = math.min(rect.x + rect.w, page_size.w)
+            local y1 = math.min(rect.y + rect.h, page_size.h)
+            if x1 <= x0 or y1 <= y0 then
+                return nil
+            end
+            bbox = {
+                x0 = x0,
+                y0 = y0,
+                x1 = x1,
+                y1 = y1,
+            }
         end
-        local bbox = {
-            x0 = x0,
-            y0 = y0,
-            x1 = x1,
-            y1 = y1,
-        }
         return buildOptimizedTile(bbox, false)
     end
 
@@ -516,35 +529,86 @@ function KoptInterface:renderOptimizedPage(doc, pageno, rect, zoom, rotation, hi
     self:getContextHash(doc, pageno, bbox, hash_list)
     local hash = table.concat(hash_list, "|")
 
+    -- Rendering the whole page at a high zoom can ask for a bitmap far larger than
+    -- the device can allocate: in "content" zoom mode the zoom factor is derived
+    -- from the used bbox, so a page whose content is a small speck gets a huge
+    -- factor, and unlike Document:renderPage we would render the full page instead
+    -- of the visible part. Fall back to the visible part in that case.
+    local page_size = Document.getPageDimensions(doc, pageno, zoom, rotation)
+    local whole_page_fits = DocCache:willAccept(page_size.w * page_size.h * (doc.render_color and 4 or 1) + 512)
+    local hash_excerpt
+    if not whole_page_fits then
+        if not rect then
+            logger.warn("optimized page too large and no render region was specified, we won't render the page at all!")
+            return
+        end
+        logger.dbg("Attempting to render only part of the page:", rect)
+        -- NOTE: The zoom isn't part of the base hash, and the rect alone doesn't
+        -- always disambiguate it (e.g., it's at the page origin right after a zoom
+        -- change), so it has to be part of the excerpt key (c.f., Document:getPagePartHash).
+        hash_excerpt = hash.."|"..tostring(rect).."|"..zoom
+    end
+
     local cached = DocCache:check(hash, TileCacheItem)
-    if not cached then
-        if hinting then
-            CanvasContext:enableCPUCores(2)
-        end
-
-        local tile = buildOptimizedFullPageTile()
-        DocCache:insert(hash, tile)
-
-        if hinting then
-            CanvasContext:enableCPUCores(1)
-        end
-
-        return tile
-    else
+    if not cached and hash_excerpt then
+        cached = DocCache:check(hash_excerpt)
+    end
+    if cached then
         return cached
     end
+
+    if hinting then
+        CanvasContext:enableCPUCores(2)
+    end
+
+    local tile
+    if hash_excerpt then
+        -- rect is in page coordinates already scaled by zoom, while the bbox has
+        -- to be given in unscaled page coordinates.
+        local native_page_size = Document.getNativePageDimensions(doc, pageno)
+        local part_bbox = {
+            x0 = math.max(rect.x / zoom, 0),
+            y0 = math.max(rect.y / zoom, 0),
+            x1 = math.min((rect.x + rect.w) / zoom, native_page_size.w),
+            y1 = math.min((rect.y + rect.h) / zoom, native_page_size.h),
+        }
+        if part_bbox.x0 < part_bbox.x1 and part_bbox.y0 < part_bbox.y1 then
+            tile = buildOptimizedPagePartTile(part_bbox)
+        end
+        if tile then
+            -- Excerpts are in scaled page coordinates too. Use the actual pixel
+            -- origin of the bbox, which may be a pixel off because of rounding.
+            tile.excerpt = Geom:new{
+                x = math.floor(part_bbox.x0 * zoom),
+                y = math.floor(part_bbox.y0 * zoom),
+                w = tile.bb.w,
+                h = tile.bb.h,
+            }
+        end
+    else
+        tile = buildOptimizedFullPageTile()
+    end
+    if tile then
+        DocCache:insert(hash_excerpt or hash, tile)
+    end
+
+    if hinting then
+        CanvasContext:enableCPUCores(1)
+    end
+
+    return tile
 end
 
-function KoptInterface:hintPage(doc, pageno, zoom, rotation, gamma)
+function KoptInterface:hintPage(doc, pageno, zoom, rotation, gamma, saturation)
     --- @note: Crappy safeguard around memory issues like in #7627: if we're eating too much RAM, drop half the cache...
     DocCache:memoryPressureCheck()
 
     if doc.configurable.text_wrap == 1 then
-        self:hintReflowedPage(doc, pageno, zoom, rotation, gamma, true)
-    elseif doc.configurable.page_opt == 1 or doc.configurable.auto_straighten > 0 then
-        self:renderOptimizedPage(doc, pageno, nil, zoom, rotation, gamma, true)
+        self:hintReflowedPage(doc, pageno, zoom, rotation, true)
+    elseif self:is_optimizing_page(doc) then
+        self:renderOptimizedPage(doc, pageno, nil, zoom, rotation, true)
     else
-        Document.hintPage(doc, pageno, zoom, rotation, gamma)
+        Document.hintPage(doc, pageno, zoom, rotation, gamma, saturation)
     end
 end
 
@@ -557,7 +621,7 @@ off by calling self:waitForContext(kctx)
 
 Inherited from common document interface.
 --]]
-function KoptInterface:hintReflowedPage(doc, pageno, zoom, rotation, gamma, hinting)
+function KoptInterface:hintReflowedPage(doc, pageno, zoom, rotation, hinting)
     local bbox = doc:getPageBBox(pageno)
     local hash_list = { "kctx" }
     self:getContextHash(doc, pageno, bbox, hash_list)
@@ -577,16 +641,16 @@ function KoptInterface:hintReflowedPage(doc, pageno, zoom, rotation, gamma, hint
     end
 end
 
-function KoptInterface:drawPage(doc, target, x, y, rect, pageno, zoom, rotation, gamma)
+function KoptInterface:drawPage(doc, target, x, y, rect, pageno, zoom, rotation, gamma, saturation)
     local nightmode_invert = doc.configurable.nightmode_document == 1 and Screen.night_mode
     if doc.configurable.text_wrap == 1 then
         self:drawContextPage(doc, target, x, y, rect, pageno, zoom, rotation, nightmode_invert)
-    elseif doc.configurable.page_opt == 1 or doc.configurable.auto_straighten > 0 then
+    elseif self:is_optimizing_page(doc) then
         self:drawContextPage(doc, target, x, y, rect, pageno, zoom, rotation, nightmode_invert)
     elseif nightmode_invert then
-        Document.drawPageInverted(doc, target, x, y, rect, pageno, zoom, rotation, gamma)
+        Document.drawPageInverted(doc, target, x, y, rect, pageno, zoom, rotation, gamma, saturation)
     else
-        Document.drawPage(doc, target, x, y, rect, pageno, zoom, rotation, gamma)
+        Document.drawPage(doc, target, x, y, rect, pageno, zoom, rotation, gamma, saturation)
     end
 end
 
@@ -596,7 +660,7 @@ Draw cached tile pixels into target blitbuffer.
 Inherited from common document interface.
 --]]
 function KoptInterface:drawContextPage(doc, target, x, y, rect, pageno, zoom, rotation, nightmode_invert)
-    local tile = self:renderPage(doc, pageno, rect, zoom, rotation, 1.0)
+    local tile = self:renderPage(doc, pageno, rect, zoom, rotation, 1.0, 1.0, false)
     target:blitFrom(tile.bb,
         x, y,
         rect.x - tile.excerpt.x,
@@ -740,7 +804,7 @@ function KoptInterface:getPanelFromPage(doc, pageno, ges)
     local kc = self:createContext(doc, pageno, bbox)
     kc:setZoom(1.0)
     local page = doc._document:openPage(pageno)
-    page:getPagePix(kc, doc.render_mode)
+    page:getPagePix(kc, doc.render_mode, doc.configurable.background_cleanup)
     local panel = kc:getPanelFromPage(ges)
     page:close()
     kc:free()
@@ -765,7 +829,7 @@ function KoptInterface:getNativeTextBoxesFromScratch(doc, pageno)
         local kc = self:createContext(doc, pageno, bbox)
         kc:setZoom(1.0)
         local page = doc._document:openPage(pageno)
-        page:getPagePix(kc, doc.render_mode)
+        page:getPagePix(kc, doc.render_mode, doc.configurable.background_cleanup)
         local boxes, nr_word = kc:getNativeWordBoxes("src", 0, 0, page_size.w, page_size.h)
         if boxes then
             DocCache:insert(hash, CacheItem:new{ scratchnativepgboxes = boxes, size = 192 * nr_word }) -- estimation
@@ -799,7 +863,7 @@ function KoptInterface:getPageBlock(doc, pageno, x, y)
         -- leptonica needs a source image of at least 300dpi
         kc:setZoom(CanvasContext:getWidth() / page_size.w * 300 / CanvasContext:getDPI())
         local page = doc._document:openPage(pageno)
-        page:getPagePix(kc, doc.render_mode)
+        page:getPagePix(kc, doc.render_mode, doc.configurable.background_cleanup)
         kc:findPageBlocks()
         DocCache:insert(hash, CacheItem:new{ kctx = kc, size = 3072 }) -- estimation
         page:close()
@@ -878,7 +942,7 @@ function KoptInterface:getNativeOCRWord(doc, pageno, rect)
         local kc = self:createContext(doc, pageno, bbox)
         kc:setZoom(30/rect.h)
         local page = doc._document:openPage(pageno)
-        page:getPagePix(kc, doc.render_mode)
+        page:getPagePix(kc, doc.render_mode, doc.configurable.background_cleanup)
         --kc:exportSrcPNGFile({rect}, nil, "ocr-word.png")
         local word_w, word_h = kc:getPageDim()
         local _, word = pcall(
@@ -930,7 +994,7 @@ function KoptInterface:getClipPageContext(doc, pos0, pos1, pboxes, drawer)
     }
     local kc = self:createContext(doc, pos0.page, bbox)
     local page = doc._document:openPage(pos0.page)
-    page:getPagePix(kc, doc.render_mode)
+    page:getPagePix(kc, doc.render_mode, doc.configurable.background_cleanup)
     page:close()
     return kc, rect
 end
@@ -995,6 +1059,53 @@ local function getWordBoxIndices(boxes, pos)
 end
 
 --[[--
+Get the box of line `lb` from word box `wb_start` to word box `wb_stop`,
+across the whole thickness of the line.
+A nil `wb_start` starts at the beginning of the line, a nil `wb_stop` ends at its end.
+
+Lines are not always left to right: on a page with a /Rotate of 90, 180 or 270,
+MuPDF gives the boxes in display coordinates, so the words run down, left or up.
+--]]
+local function getLineSpanBox(lb, wb_start, wb_stop)
+    local first, last = lb[1], lb[#lb]
+    local dx = (last.x0 + last.x1) - (first.x0 + first.x1)
+    local dy = (last.y0 + last.y1) - (first.y0 + first.y1)
+    local vertical = math.abs(dy) > math.abs(dx)
+    local a0, a1 = "x0", "x1"
+    local c0, c1 = "y0", "y1"
+    if vertical then
+        a0, a1, c0, c1 = c0, c1, a0, a1
+    end
+    -- `from` is the word nearer the low edge of the line, `to` the one nearer its high edge.
+    local from, to = wb_start, wb_stop
+    if (vertical and dy or dx) < 0 then
+        from, to = to, from
+    end
+    local lo = from and from[a0] or lb[a0]
+    local hi = to and to[a1] or lb[a1]
+    if from and to then
+        -- Words inside a line may not follow its overall direction (e.g. a
+        -- left-to-right run in a right-to-left line), so span both word boxes.
+        lo = math.min(from[a0], to[a0])
+        hi = math.max(from[a1], to[a1])
+    end
+    if vertical then
+        return Geom:new{ x = lb[c0], y = lo, w = lb[c1] - lb[c0], h = hi - lo }
+    end
+    return Geom:new{ x = lo, y = lb[c0], w = hi - lo, h = lb[c1] - lb[c0] }
+end
+
+local function compareWordBoxIndices(i1, j1, i2, j2)
+    if i1 == i2 then
+        if j1 == j2 then
+            return 0
+        end
+        return j1 < j2 and 1 or -1
+    end
+    return i1 < i2 and 1 or -1
+end
+
+--[[--
 Get word and word box around `pos`.
 --]]
 function KoptInterface:getWordFromBoxes(boxes, pos)
@@ -1003,11 +1114,7 @@ function KoptInterface:getWordFromBoxes(boxes, pos)
     local lb = boxes[i]
     local wb = boxes[i][j]
     if lb and wb then
-        local box = Geom:new{
-            x = wb.x0, y = lb.y0,
-            w = wb.x1 - wb.x0,
-            h = lb.y1 - lb.y0,
-        }
+        local box = getLineSpanBox(lb, wb, wb)
         return {
             word = wb.word,
             box = box,
@@ -1024,7 +1131,7 @@ function KoptInterface:getTextFromBoxes(boxes, pos0, pos1)
     local line_boxes = {}
     local i_start, j_start = getWordBoxIndices(boxes, pos0)
     local i_stop, j_stop = getWordBoxIndices(boxes, pos1)
-    if i_start == i_stop and j_start > j_stop or i_start > i_stop then
+    if compareWordBoxIndices(i_start, j_start, i_stop, j_stop) == -1 then
         i_start, i_stop = i_stop, i_start
         j_start, j_stop = j_stop, j_start
     end
@@ -1067,12 +1174,12 @@ function KoptInterface:getTextFromBoxes(boxes, pos0, pos1)
                     if prev_word:sub(-1, -1) == " " or word:sub(1, 1) == " " then
                         -- Already a space between these words
                         add_space = false
-                    elseif dist_from_prev_word < box_height * 0.03 then
+                    elseif dist_from_prev_word >= 0 and dist_from_prev_word < box_height * 0.03 then
                         -- If the space between previous word box and this word box
                         -- is smaller than 5% of box height, assume these boxes
                         -- should be stuck
                         add_space = false
-                    elseif dist_from_prev_word < box_height * 0.8 then
+                    elseif dist_from_prev_word >= 0 and dist_from_prev_word < box_height * 0.8 then
                         local prev_word_end = prev_word:match(util.UTF8_CHAR_PATTERN.."$")
                         local word_start = word:match(util.UTF8_CHAR_PATTERN)
                         if util.isCJKChar(prev_word_end) and util.isCJKChar(word_start) then
@@ -1100,30 +1207,11 @@ function KoptInterface:getTextFromBoxes(boxes, pos0, pos1)
             }
             table.insert(line_boxes, line_box)
         elseif i == i_start and i < i_stop then
-            local wb = boxes[i][j_start]
-            local line_box = Geom:new{
-                x = wb.x0, y = lb.y0,
-                w = lb.x1 - wb.x0,
-                h = lb.y1 - lb.y0,
-            }
-            table.insert(line_boxes, line_box)
+            table.insert(line_boxes, getLineSpanBox(lb, boxes[i][j_start], nil))
         elseif i > i_start and i == i_stop then
-            local wb = boxes[i][j_stop]
-            local line_box = Geom:new{
-                x = lb.x0, y = lb.y0,
-                w = wb.x1 - lb.x0,
-                h = lb.y1 - lb.y0,
-            }
-            table.insert(line_boxes, line_box)
+            table.insert(line_boxes, getLineSpanBox(lb, nil, boxes[i][j_stop]))
         elseif i == i_start and i == i_stop then
-            local wb_start = boxes[i][j_start]
-            local wb_stop = boxes[i][j_stop]
-            local line_box = Geom:new{
-                x = wb_start.x0, y = lb.y0,
-                w = wb_stop.x1 - wb_start.x0,
-                h = lb.y1 - lb.y0,
-            }
-            table.insert(line_boxes, line_box)
+            table.insert(line_boxes, getLineSpanBox(lb, boxes[i][j_start], boxes[i][j_stop]))
         end
     end
     return {
@@ -1449,18 +1537,13 @@ function KoptInterface:comparePositions(doc, ppos1, ppos2)
     elseif ppos1.page > ppos2.page then
         return -1
     end
-    local box1 = self:getWordFromPosition(doc, ppos1).pbox
-    local box2 = self:getWordFromPosition(doc, ppos2).pbox
-    if box1.y == box2.y then
-        if box1.x == box2.x then
-            return 0
-        elseif box1.x > box2.x then
-            return -1
-        end
-    elseif box1.y > box2.y then
-        return -1
+    local text_boxes = self:getTextBoxes(doc, ppos1.page)
+    if not text_boxes then
+        return 0
     end
-    return 1
+    local i1, j1 = getWordBoxIndices(text_boxes, ppos1)
+    local i2, j2 = getWordBoxIndices(text_boxes, ppos2)
+    return compareWordBoxIndices(i1, j1, i2, j2)
 end
 
 --[[--
@@ -1523,6 +1606,7 @@ local function all_matches(boxes, plist, case_insensitive)
             local matched
             if pnb == 1 then -- single word in plist
                 if plist.from_start or plist.from_end then
+                    word = util.stripPunctuation(word)
                     if plist.from_start and plist.from_end then
                         matched = word == pword
                     elseif plist.from_start then

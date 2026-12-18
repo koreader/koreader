@@ -10,20 +10,20 @@ local ffiUtil = require("ffi/util")
 local logger = require("logger")
 local util = require("util")
 local _ = require("gettext")
-local T = require("ffi/util").template
+local T = ffiUtil.template
 
 local HttpInspector = WidgetContainer:extend{
     name = "httpinspector",
+    settings_key = "httpinspector",
 }
 
 -- A plugin gets instantiated on each document load and reader/FM switch.
 -- Ensure autostart only on KOReader startup, and keep the running state
 -- across document load and reader/FM switch.
-local should_run = G_reader_settings:isTrue("httpinspector_autostart")
+local settings = G_reader_settings:readSetting(HttpInspector.settings_key, { port = 8080 })
 
 function HttpInspector:init()
-    self.port = G_reader_settings:readSetting("httpinspector_port", "8080")
-    if should_run then
+    if settings.autostart then
         -- Delay this until after all plugins are loaded
         UIManager:nextTick(function()
             self:start()
@@ -66,14 +66,14 @@ end
 
 function HttpInspector:onLeaveStandby()
     logger.dbg("HttpInspector: onLeaveStandby")
-    if should_run and not self:isRunning() then
+    if settings.autostart and not self:isRunning() then
         self:start()
     end
 end
 
 function HttpInspector:onResume()
     logger.dbg("HttpInspector: onResume")
-    if should_run and not self:isRunning() then
+    if settings.autostart and not self:isRunning() then
         self:start()
     end
 end
@@ -84,10 +84,10 @@ function HttpInspector:start()
     -- Make a hole in the Kindle's firewall
     if Device:isKindle() then
         os.execute(string.format("%s %s %s",
-            "iptables -A INPUT -p tcp --dport", self.port,
+            "iptables -A INPUT -p tcp --dport", settings.port,
             "-m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT"))
         os.execute(string.format("%s %s %s",
-            "iptables -A OUTPUT -p tcp --sport", self.port,
+            "iptables -A OUTPUT -p tcp --sport", settings.port,
             "-m conntrack --ctstate ESTABLISHED -j ACCEPT"))
     end
 
@@ -97,19 +97,19 @@ function HttpInspector:start()
     local ServerClass = require("ui/message/simpletcpserver")
     self.http_socket = ServerClass:new{
         host = "*",
-        port = self.port,
+        port = settings.port,
         receiveCallback = function(data, id) return self:onRequest(data, id) end,
     }
     local ok, err = self.http_socket:start()
     if ok then
         self.http_messagequeue = UIManager:insertZMQ(self.http_socket)
-        logger.dbg("HttpInspector: Server listening on port " .. self.port)
+        logger.dbg("HttpInspector: Server listening on port " .. settings.port)
     else
         logger.err("HttpInspector: Failed to start server:", err)
         self.http_socket = nil
         local InfoMessage = require("ui/widget/infomessage")
         UIManager:show(InfoMessage:new{
-            text = T(_("Failed to start HTTP inspector on port %1."), self.port) .. "\n\n" .. err,
+            text = T(_("Failed to start HTTP inspector on port %1."), settings.port) .. "\n\n" .. err,
         })
     end
 end
@@ -120,10 +120,10 @@ function HttpInspector:stop()
     -- Plug the hole in the Kindle's firewall
     if Device:isKindle() then
         os.execute(string.format("%s %s %s",
-            "iptables -D INPUT -p tcp --dport", self.port,
+            "iptables -D INPUT -p tcp --dport", settings.port,
             "-m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT"))
         os.execute(string.format("%s %s %s",
-            "iptables -D OUTPUT -p tcp --sport", self.port,
+            "iptables -D OUTPUT -p tcp --sport", settings.port,
             "-m conntrack --ctstate ESTABLISHED -j ACCEPT"))
     end
 
@@ -155,10 +155,10 @@ function HttpInspector:addToMainMenu(menu_items)
                 keep_menu_open = true,
                 callback = function(touchmenu_instance)
                     if self:isRunning() then
-                        should_run = false
+                        settings.autostart = nil
                         self:stop()
                     else
-                        should_run = true
+                        settings.autostart = true
                         self:start()
                     end
                     touchmenu_instance:updateItems()
@@ -167,7 +167,7 @@ function HttpInspector:addToMainMenu(menu_items)
             {
                 text_func = function()
                     if self:isRunning() then
-                        return T(_("Listening on port %1"), self.port)
+                        return T(_("Listening on port %1"), settings.port)
                     else
                         return _("Not running")
                     end
@@ -180,15 +180,15 @@ function HttpInspector:addToMainMenu(menu_items)
             {
                 text = _("Auto start HTTP server"),
                 checked_func = function()
-                    return G_reader_settings:isTrue("httpinspector_autostart")
+                    return settings.autostart == true
                 end,
                 callback = function()
-                    G_reader_settings:flipNilOrFalse("httpinspector_autostart")
+                    settings.autostart = not settings.autostart or nil
                 end,
             },
             {
                 text_func = function()
-                    return T(_("Port: %1"), self.port)
+                    return T(_("Port: %1"), settings.port)
                 end,
                 keep_menu_open = true,
                 callback = function(touchmenu_instance)
@@ -196,7 +196,7 @@ function HttpInspector:addToMainMenu(menu_items)
                     local port_dialog
                     port_dialog = InputDialog:new{
                         title = _("Set custom port"),
-                        input = self.port,
+                        input = settings.port,
                         input_type = "number",
                         input_hint = _("Port number (default is 8080)"),
                         buttons =  {
@@ -210,13 +210,11 @@ function HttpInspector:addToMainMenu(menu_items)
                                 },
                                 {
                                     text = _("OK"),
-                                    -- keep_menu_open = true,
                                     callback = function()
                                         local port = port_dialog:getInputValue()
                                         logger.warn("port", port)
                                         if port and port >= 1 and port <= 65535 then
-                                            self.port = port
-                                            G_reader_settings:saveSetting("httpinspector_port", port)
+                                            settings.port = port
                                             if self:isRunning() then
                                                 self:stop()
                                                 self:start()
@@ -403,6 +401,19 @@ local getAsJsonString = function(obj)
     return JSON.encode(obj, encoder_options)
 end
 
+local getAsPng = function(bb)
+    local tmpfile = DataStorage:getDataDir() .. "/cache/tmp_bb.png"
+    if pcall(bb.writePNG, bb, tmpfile) then
+        local f = io.open(tmpfile, "rb")
+        if f then
+            local data = f:read("*all")
+            f:close()
+            os.remove(tmpfile)
+            return data
+        end
+    end
+end
+
 -- We cache the results of the next function, to avoid opening and reading
 -- each source file each time
 local _function_info_cache = {}
@@ -566,6 +577,12 @@ function HttpInspector:onRequest(data, request_id)
         fragments = {},
     }
     local method, uri = data:match("^(%u+) ([^\n]*) HTTP/%d%.%d\r?\n.*")
+    if uri == "/koreader/mcp" then
+        if method ~= "POST" or data:lower():find("\norigin:") then
+            return self:sendResponse(reqinfo, 405, CTYPE.TEXT, "Only POST supported")
+        end
+        return self:handleMcp(data:match("\r\n\r\n(.*)$"), reqinfo)
+    end
     -- We only need to support GET, with our special simple URI syntax/grammar
     if method ~= "GET" then
         return self:sendResponse(reqinfo, 405, CTYPE.TEXT, "Only GET supported")
@@ -702,16 +719,9 @@ function HttpInspector:exposeObject(obj, uri, reqinfo)
             -- But try to guess if it's a BlitBuffer, that we can render as PNG !
             local ok, is_bb = pcall(function() return obj.writePNG ~= nil end)
             if ok and is_bb then
-                local tmpfile = DataStorage:getDataDir() .. "/cache/tmp_bb.png"
-                ok = pcall(obj.writePNG, obj, tmpfile)
-                if ok then
-                    local f = io.open(tmpfile, "rb")
-                    if f then
-                        local data = f:read("*all")
-                        f:close()
-                        os.remove(tmpfile)
-                        return self:sendResponse(reqinfo, 200, CTYPE.PNG, data)
-                    end
+                local data = getAsPng(obj)
+                if data then
+                    return self:sendResponse(reqinfo, 200, CTYPE.PNG, data)
                 end
             end
             return self:sendResponse(reqinfo, 403, CTYPE.TEXT, "Can't act on object of type: "..obj_type)
@@ -1024,13 +1034,13 @@ local getOrderedDispatcherActions = function()
         return _dispatcher_actions
     end
     local Dispatcher = require("dispatcher")
-    local settings, order
+    local actions, order
     local n = 1
     while true do
         local name, value = debug.getupvalue(Dispatcher.init, n)
         if not name then break end
         if name == "settingsList" then
-            settings = value
+            actions = value
             break
         end
         n = n + 1
@@ -1059,8 +1069,8 @@ local getOrderedDispatcherActions = function()
         table.insert(_dispatcher_actions, section[2])
         local section_key = section[1]
         for _, k in ipairs(order) do
-            if settings[k][section_key] == true then
-                local t = util.tableDeepCopy(settings[k])
+            if actions[k][section_key] == true then
+                local t = util.tableDeepCopy(actions[k])
                 t.dispatcher_id = k
                 table.insert(_dispatcher_actions, t)
             end
@@ -1298,6 +1308,131 @@ function HttpInspector:exposeBroadcastEvent(uri, reqinfo)
     add_html("</pre>")
     html = table.concat(html, "\n")
     return self:sendResponse(reqinfo, 200, CTYPE.HTML, html)
+end
+
+local MCP_TOOLS = {
+    {
+        name = "eval",
+        description = "Run Lua code inside KOReader and return its return values as JSON, one per line."
+            .. " The current ReaderUI or FileManager instance is passed as `...`.",
+        inputSchema = {
+            type = "object",
+            properties = { code = { type = "string" } },
+            required = { "code" },
+        },
+    },
+    {
+        name = "screenshot",
+        description = "Return the current screen as a PNG image.",
+        inputSchema = { type = "object" },
+    },
+    {
+        name = "key",
+        description = "Press and release a key, e.g. Up, Down, Left, Right, Press, Back, Menu, RPgFwd, RPgBack.",
+        inputSchema = {
+            type = "object",
+            properties = { key = { type = "string" } },
+            required = { "key" },
+        },
+    },
+    {
+        name = "tap",
+        description = "Tap the screen at the given screenshot pixel coordinates.",
+        inputSchema = {
+            type = "object",
+            properties = { x = { type = "number" }, y = { type = "number" } },
+            required = { "x", "y" },
+        },
+    },
+    {
+        name = "type",
+        description = "Type text into the focused input field.",
+        inputSchema = {
+            type = "object",
+            properties = { text = { type = "string" } },
+            required = { "text" },
+        },
+    },
+}
+
+function HttpInspector:callMcpTool(name, args)
+    if name == "screenshot" then
+        UIManager:forceRePaint()
+        local png = getAsPng(Device.screen.bb)
+        if not png then
+            return { type = "text", text = "Screenshot failed" }, true
+        end
+        return { type = "image", data = require("ffi/sha2").bin_to_base64(png), mimeType = "image/png" }
+    elseif name == "eval" then
+        local func, err = loadstring(tostring(args.code))
+        if not func then
+            return { type = "text", text = err }, true
+        end
+        local res = table.pack(xpcall(func, debug.traceback, self.ui))
+        if not res[1] then
+            return { type = "text", text = tostring(res[2]) }, true
+        end
+        local out = {}
+        for i = 2, res.n do
+            local ok, json = pcall(getAsJsonString, res[i])
+            table.insert(out, ok and json or tostring(res[i]))
+        end
+        return { type = "text", text = table.concat(out, "\n") }
+    elseif name == "key" then
+        local key = require("device/key"):new(tostring(args.key), {})
+        UIManager:sendEvent(Event:new("KeyPress", key))
+        UIManager:sendEvent(Event:new("KeyRelease", key))
+    elseif name == "tap" then
+        UIManager:sendEvent(Event:new("Gesture", {
+            ges = "tap",
+            pos = require("ui/geometry"):new{ x = args.x, y = args.y, w = 0, h = 0 },
+            time = require("ui/time").now(),
+        }))
+    elseif name == "type" then
+        UIManager:sendEvent(Event:new("TextInput", tostring(args.text)))
+    else
+        return
+    end
+    return { type = "text", text = "OK" }
+end
+
+-- Minimal MCP server (Streamable HTTP transport, JSON responses only)
+function HttpInspector:handleMcp(body, reqinfo)
+    local JSON = require("json")
+    local ok, req = pcall(JSON.decode, body)
+    if not ok or type(req) ~= "table" then
+        return self:sendResponse(reqinfo, 400, CTYPE.TEXT, "Invalid JSON")
+    end
+    if req.id == nil then -- notification
+        return self:sendResponse(reqinfo, 202)
+    end
+    local params = type(req.params) == "table" and req.params or {}
+    local result, err
+    if req.method == "initialize" then
+        result = {
+            protocolVersion = params.protocolVersion,
+            capabilities = { tools = {} },
+            serverInfo = { name = "koreader", version = require("version"):getCurrentRevision() },
+        }
+    elseif req.method == "ping" then
+        result = {}
+    elseif req.method == "tools/list" then
+        result = { tools = MCP_TOOLS }
+    elseif req.method == "tools/call" then
+        local content, is_error
+        ok, content, is_error = pcall(self.callMcpTool, self, params.name, params.arguments or {})
+        if not ok then
+            content, is_error = { type = "text", text = tostring(content) }, true
+        end
+        if content then
+            result = { content = { content }, isError = is_error or false }
+        else
+            err = { code = -32602, message = "Unknown tool" }
+        end
+    else
+        err = { code = -32601, message = "Method not found" }
+    end
+    return self:sendResponse(reqinfo, 200, CTYPE.JSON, JSON.encode({ jsonrpc = "2.0", id = req.id, result = result, error = err }))
 end
 
 return HttpInspector

@@ -66,13 +66,7 @@ local MovableContainer = InputContainer:extend{
 }
 
 function MovableContainer:init()
-    if Device:hasKeys() and self.is_movable_with_keys then
-        if Device:hasKeyboard() or Device:hasScreenKB() then
-            local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
-            self.key_events.MovePositionTop     = { { modifier, "Up" },    event = "MovePosition", args = true }
-            self.key_events.MovePositionBottom  = { { modifier, "Down" },  event = "MovePosition", args = false }
-        end
-    end
+    self:registerKeyEvents()
     if Device:isTouchDevice() and not self.unmovable then
         local range = Geom:new{
             x = 0, y = 0,
@@ -107,6 +101,17 @@ function MovableContainer:init()
     end
 end
 
+function MovableContainer:registerKeyEvents()
+    if Device:hasKeys() and self.is_movable_with_keys then
+        if Device:hasKeyboard() or Device:hasScreenKB() then
+            local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
+            self.key_events.MovePositionTop     = { { modifier, "Up" },    event = "MovePosition", args = true }
+            self.key_events.MovePositionBottom  = { { modifier, "Down" },  event = "MovePosition", args = false }
+        end
+    end
+end
+MovableContainer.onPhysicalKeyboardConnected = MovableContainer.registerKeyEvents
+
 function MovableContainer:getMovedOffset()
     return Geom:new{
         x = self._moved_offset_x,
@@ -134,6 +139,10 @@ function MovableContainer:ensureAnchor(x, y)
     -- the size of the content and the space available on the screen.
     local content_w, content_h = self.dimen.w, self.dimen.h
     local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+    anchor_dimen.x = anchor_dimen.x or math.floor((screen_w - content_w) / 2) -- center by defualt
+    anchor_dimen.y = anchor_dimen.y or math.floor((screen_h - content_h) / 2)
+    anchor_dimen.w = anchor_dimen.w or 0
+    anchor_dimen.h = anchor_dimen.h or 0
     local left, top
     if BD.mirroredUILayout() then
         left = anchor_dimen.x + anchor_dimen.w - content_w

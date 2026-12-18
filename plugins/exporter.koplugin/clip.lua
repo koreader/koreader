@@ -249,6 +249,7 @@ function MyClipping:getImage(image)
 end
 
 function MyClipping:doesHighlightMatch(item)
+    if not item.drawer then return end
     local filter = self.settings.filter
     if filter then
         if filter.style and not filter.style[item.drawer] then return end
@@ -257,9 +258,9 @@ function MyClipping:doesHighlightMatch(item)
     return true
 end
 
-function MyClipping:parseAnnotations(annotations, book)
+function MyClipping:parseAnnotations(annotations, book, no_filter)
     for _, item in ipairs(annotations) do
-        if self:doesHighlightMatch(item) then
+        if no_filter or self:doesHighlightMatch(item) then
             local clipping = {
                 sort    = "highlight",
                 page    = item.pageref or item.pageno,
@@ -399,6 +400,23 @@ function MyClipping:parseFiles(files)
     for file in pairs(files) do
         if BookList.hasBookBeenOpened(file) then
             self:getClippingsFromBook(clippings, file)
+        end
+    end
+    return clippings
+end
+
+function MyClipping:parseBooks(books)
+    local clippings = {}
+    for book, annotations in pairs(books) do
+        if #annotations > 0 then
+            local title, author = self:getTitleAuthor(book.doc_path or book.file, book.doc_props)
+            clippings[title] = {
+                file = book.file,
+                title = title,
+                author = author,
+                number_of_pages = book.doc_settings:readSetting("doc_pages"),
+            }
+            self:parseAnnotations(annotations, clippings[title], true) -- no filter
         end
     end
     return clippings

@@ -16,9 +16,7 @@ local ScreenSaverWidget = InputContainer:extend{
 function ScreenSaverWidget:init()
     local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
 
-    if Device:hasKeys() then
-        self.key_events.AnyKeyPressed = { { Device.input.group.Any } }
-    end
+    self:registerKeyEvents()
     if Device:isTouchDevice() then
         self.ges_events.Tap = {
             GestureRange:new{ ges = "tap", range = Geom:new{ x = 0, y = 0, w = screen_w, h = screen_h } }
@@ -36,6 +34,13 @@ function ScreenSaverWidget:init()
         self.widget,
     }
 end
+
+function ScreenSaverWidget:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.AnyKeyPressed = { { Device.input.group.Any } }
+    end
+end
+ScreenSaverWidget.onPhysicalKeyboardConnected = ScreenSaverWidget.registerKeyEvents
 
 function ScreenSaverWidget:onShow()
     UIManager:setDirty(self, function()

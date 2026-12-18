@@ -222,7 +222,7 @@ function CreDocument:setAltDocumentProp(prop, value)
 end
 
 function CreDocument:setupDefaultView()
-    if self.loaded then
+    if self._loaded then
         -- Don't apply defaults if the document has already been loaded
         -- as this must be done before calling loadDocument()
         return
@@ -716,6 +716,37 @@ function CreDocument:getScreenBoxesFromPositions(pos0, pos1, get_segments)
     return line_boxes
 end
 
+function CreDocument:getNearestWordAndBoxFromPosition(pos, cpp_direction)
+    local nearest = self._document:getNearestWordFromPosition(pos.x, pos.y, cpp_direction)
+    if not nearest or not nearest.text then return nil end
+    logger.dbg("CreDocument: get nearest word", nearest)
+    local wordbox = {
+        page = self._document:getCurrentPage(),
+        word = nearest.text,
+        pos0 = nearest.pos0,
+        pos1 = nearest.pos1,
+    }
+    if nearest.pos0 and nearest.pos1 then
+        local word_boxes = self._document:getWordBoxesFromPositions(nearest.pos0, nearest.pos1, true)
+        if word_boxes then
+            for i = 1, #word_boxes do
+                local v = word_boxes[i]
+                word_boxes[i] = { x = v.x0,        y = v.y0,
+                                  w = v.x1 - v.x0, h = v.y1 - v.y0 }
+            end
+            wordbox.sbox = Geom.boundingBox(word_boxes)
+            if wordbox.sbox then
+                return wordbox
+            end
+        end
+    end
+    return nil
+end
+
+function CreDocument:getNearestWordFromPosition(pos, direction)
+    return self._document:getNearestWordFromPosition(pos.x, pos.y, direction)
+end
+
 function CreDocument:compareXPointers(xp1, xp2)
     -- Returns 1 if XPointers are ordered (if xp2 is after xp1), -1 if not, 0 if same
     -- Returns nil if any of XPointers are invalid
@@ -744,6 +775,26 @@ end
 
 function CreDocument:getNextVisibleChar(xp)
     return self._document:getNextVisibleChar(xp)
+end
+
+function CreDocument:getLanguageSupportCallbacks()
+    return {
+        get_prev_char_pos = function(pos) return self:getPrevVisibleChar(pos) end,
+        get_next_char_pos = function(pos) return self:getNextVisibleChar(pos) end,
+        get_text_in_range = function(pos0, pos1) return self:getTextFromXPointers(pos0, pos1) end,
+        get_selection = function(pos0, pos1)
+            -- Screen-coordinate round trips lose ruby text and cannot select off-screen ranges.
+            -- Select with XPointers and build the selection boxes from that range.
+            local text = self:getTextFromXPointers(pos0, pos1, true)
+            if not text then return end
+            return {
+                text = text,
+                pos0 = pos0,
+                pos1 = pos1,
+                sboxes = self:getScreenBoxesFromPositions(pos0, pos1, true),
+            }
+        end,
+    }
 end
 
 function CreDocument:getSelectedWordContext(word, nb_words, pos0, pos1, restore_selection)
@@ -858,6 +909,22 @@ function CreDocument:getPageXPointer(page)
     return self._document:getPageXPointer(page)
 end
 
+function CreDocument:getEPubCFI()
+    return self._document:getEPubCFI()
+end
+
+function CreDocument:getPageEPubCFI(page)
+    return self._document:getPageEPubCFI(page)
+end
+
+function CreDocument:getEPubCFIFromXPointer(xp)
+    return self._document:getEPubCFIFromXPointer(xp)
+end
+
+function CreDocument:getEPubCFIRangeFromXPointers(start_xp, end_xp)
+    return self._document:getEPubCFIRangeFromXPointers(start_xp, end_xp)
+end
+
 function CreDocument:isXPointerInDocument(xp)
     return self._document:isXPointerInDocument(xp)
 end
@@ -918,8 +985,8 @@ function CreDocument:getPageLinks(internal_links_only)
     return self._document:getPageLinks(internal_links_only)
 end
 
-function CreDocument:getLinkFromPosition(pos)
-    return self._document:getLinkFromPosition(pos.x, pos.y)
+function CreDocument:getLinkFromPosition(pos, with_forTextSelection)
+    return self._document:getLinkFromPosition(pos.x, pos.y, with_forTextSelection)
 end
 
 function CreDocument:isLinkToFootnote(source_xpointer, target_xpointer, flags, max_text_size)
@@ -1272,6 +1339,11 @@ function CreDocument:setFontKerning(mode)
     self._document:setIntProperty("font.kerning.mode", mode)
 end
 
+function CreDocument:setFontFractionalPositioning(strength)
+    logger.dbg("CreDocument: set font fractionalbpositioning", strength)
+    self._document:setIntProperty("font.fractional.positioning", strength)
+end
+
 function CreDocument:setWordSpacing(values)
     -- values should be a table of 2 numbers (e.g.: { 90, 75 })
     -- - space width scale percent (hard scale the width of each space char in
@@ -1403,14 +1475,14 @@ function CreDocument:getAndClearRegexSearchError()
     return retval
 end
 
-function CreDocument:findText(pattern, origin, direction, case_insensitive, page, regex, max_hits)
-    logger.dbg("CreDocument: find text", pattern, origin, direction == 1, case_insensitive, regex, max_hits)
-    return self._document:findText(pattern, origin, direction == 1, case_insensitive, regex, max_hits)
+function CreDocument:findText(pattern, origin, direction, case_insensitive, page, regex, max_hits, search_flags)
+    logger.dbg("CreDocument: find text", pattern, origin, direction == 1, case_insensitive, regex, max_hits, search_flags)
+    return self._document:findText(pattern, origin, direction == 1, case_insensitive, regex, max_hits, search_flags)
 end
 
-function CreDocument:findAllText(pattern, case_insensitive, nb_context_words, max_hits, regex)
-    logger.dbg("CreDocument: find all text", pattern, case_insensitive, regex, max_hits, true, nb_context_words)
-    return self._document:findAllText(pattern, case_insensitive, regex, max_hits, true, nb_context_words)
+function CreDocument:findAllText(pattern, case_insensitive, nb_context_words, max_hits, regex, search_flags)
+    logger.dbg("CreDocument: find all text", pattern, case_insensitive, regex, max_hits, true, nb_context_words, search_flags)
+    return self._document:findAllText(pattern, case_insensitive, regex, max_hits, true, nb_context_words, search_flags)
 end
 
 function CreDocument:enableInternalHistory(toggle)
@@ -1557,11 +1629,13 @@ function CreDocument:register(registry)
     registry:addProvider("chm", "application/vnd.ms-htmlhelp", self, 90)
     registry:addProvider("doc", "application/msword", self, 90)
     registry:addProvider("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", self, 90)
+    registry:addProvider("docx", "application/docx", self, 90) -- Alternative mimetype for OPDS.
     registry:addProvider("docm", "application/vnd.ms-word.document.macroEnabled.12", self, 90)
     registry:addProvider("epub", "application/epub+zip", self, 100)
     registry:addProvider("epub", "application/epub", self, 100) -- Alternative mimetype for OPDS.
     registry:addProvider("epub3", "application/epub+zip", self, 100)
     registry:addProvider("fb2", "application/fb2", self, 90)
+    registry:addProvider("fb2", "application/x-fictionbook+xml", self, 90) -- Alternative mimetype for OPDS.
     registry:addProvider("fb2", "text/fb2+xml", self, 90) -- Alternative mimetype for OPDS.
     registry:addProvider("fb2.zip", "application/zip", self, 90)
     registry:addProvider("fb2.zip", "application/fb2+zip", self, 90) -- Alternative mimetype for OPDS.
@@ -1709,7 +1783,7 @@ function CreDocument:setupCallCache()
             return time.now()
         end
         addStatMiss = function(name, starttime, not_cached)
-            local duration = time.since(starttime)
+            local duration = time.to_s(time.since(starttime))
             if not self._call_cache_stats[name] then
                 self._call_cache_stats[name] = {0, 0.0, 1, duration, not_cached}
             else
@@ -1719,7 +1793,7 @@ function CreDocument:setupCallCache()
             end
         end
         addStatHit = function(name, starttime)
-            local duration = time.since(starttime)
+            local duration = time.to_s(time.since(starttime))
             if not self._call_cache_stats[name] then
                 self._call_cache_stats[name] = {1, duration, 0, 0.0}
             else
@@ -1893,7 +1967,9 @@ function CreDocument:setupCallCache()
             elseif name == "getPageLinks" then cache_by_tag = true
             elseif name == "getScreenBoxesFromPositions" then cache_by_tag = true
             elseif name == "getScreenPositionFromXPointer" then cache_by_tag = true
+            elseif name == "getNearestWordFromPosition" then cache_by_tag = true
             elseif name == "getXPointer" then cache_by_tag = true
+            elseif name == "getEPubCFI" then cache_by_tag = true
             elseif name == "isXPointerInCurrentPage" then cache_by_tag = true
             elseif name == "getPageMapCurrentPageLabel" then cache_by_tag = true
             elseif name == "getPageMapVisiblePageLabels" then cache_by_tag = true

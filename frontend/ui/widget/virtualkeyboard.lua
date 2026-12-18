@@ -511,6 +511,7 @@ end
 VirtualKeyPopup = FocusManager:extend{
     modal = true,
     disable_double_tap = true,
+    allow_concurrent_taps = true,
     inputbox = nil,
     layout = nil, -- array
 }
@@ -529,6 +530,9 @@ function VirtualKeyPopup:onClose()
 end
 
 function VirtualKeyPopup:onCloseWidget()
+    if self.parent_key.keyboard.virtualkey_popup == self then
+        self.parent_key.keyboard.virtualkey_popup = nil
+    end
     self:free()
     UIManager:setDirty(nil, function()
         return "ui", self.dimen
@@ -537,6 +541,9 @@ end
 
 function VirtualKeyPopup:init()
     local parent_key = self.parent_key
+    if parent_key.keyboard then
+        parent_key.keyboard.virtualkey_popup = self
+    end
     local key_chars = parent_key.key_chars
     local key_char_orig = key_chars[1]
     local key_char_orig_func = parent_key.callback
@@ -727,9 +734,7 @@ function VirtualKeyPopup:init()
     }
     self.tap_interval_override = time.ms(G_reader_settings:readSetting("ges_tap_interval_on_keyboard_ms", 0))
 
-    if Device:hasKeys() then
-        self.key_events.Close = { { Device.input.group.Back } }
-    end
+    self:registerKeyEvents()
 
     local offset_x = 2*keyboard_frame.bordersize + keyboard_frame.padding + parent_key.keyboard.key_padding
     if columns[1] then
@@ -779,6 +784,13 @@ function VirtualKeyPopup:init()
     end)
 end
 
+function VirtualKeyPopup:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+    end
+end
+-- VirtualKeyPopup.onPhysicalKeyboardConnected handled by FocusManager
+
 local VirtualKeyboard = FocusManager:extend{
     name = "VirtualKeyboard",
     visible = false,
@@ -786,6 +798,7 @@ local VirtualKeyboard = FocusManager:extend{
     covers_footer = true,
     modal = true,
     disable_double_tap = true,
+    allow_concurrent_taps = true,
     inputbox = nil,
     KEYS = nil, -- table to store layouts
     shiftmode_keys = nil, -- table
@@ -797,6 +810,8 @@ local VirtualKeyboard = FocusManager:extend{
     symbolmode = false,
     umlautmode = false,
     layout = nil, -- array
+    virtualkey_popup = nil,
+    keyboard_layout_dialog = nil,
 
     height = nil,
     default_label_size = DEFAULT_LABEL_SIZE,
@@ -817,10 +832,12 @@ local VirtualKeyboard = FocusManager:extend{
         fa = "fa_keyboard",
         fr = "fr_keyboard",
         he = "he_keyboard",
+        hr = "hr_keyboard",
         hu = "hu_keyboard",
         ja = "ja_keyboard",
         ka = "ka_keyboard",
         ko_KR = "ko_KR_keyboard",
+        ml = "ml_keyboard",
         nb_NO = "no_keyboard",
         pl = "pl_keyboard",
         pt_BR = "pt_keyboard",
@@ -864,11 +881,15 @@ function VirtualKeyboard:init()
     self.max_layer = keyboard.max_layer
     self:initLayer(self.keyboard_layer)
     self.tap_interval_override = time.ms(G_reader_settings:readSetting("ges_tap_interval_on_keyboard_ms", 0))
-    if Device:hasKeys() then
-        self.key_events.Close = { { "Back" } }
-    end
+    self:registerKeyEvents()
     if keyboard.wrapInputBox then
         self.uwrap_func = keyboard.wrapInputBox(self.inputbox) or self.uwrap_func
+    end
+end
+
+function VirtualKeyboard:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.CloseWithKey = { { "Back" } }
     end
     if Device:hasDPad() and Device:hasKeyboard() then
         -- Use physical keyboard for most characters
@@ -881,6 +902,7 @@ function VirtualKeyboard:init()
         end
     end
 end
+-- VirtualKeyboard.onPhysicalKeyboardConnected handled by FocusManager
 
 function VirtualKeyboard:_isTextKeyWithoutModifier(seq)
     for _, oneseq in ipairs(seq) do
@@ -921,7 +943,26 @@ function VirtualKeyboard:setKeyboardLayout(layout)
 end
 
 function VirtualKeyboard:onClose()
+    if self.virtualkey_popup then
+        UIManager:close(self.virtualkey_popup)
+    end
+    if self.keyboard_layout_dialog then
+        UIManager:close(self.keyboard_layout_dialog)
+    end
     UIManager:close(self)
+    return true
+end
+
+-- A fullscreen dialog reserves screen space for the keyboard, so when a key closes the
+-- keyboard, the dialog has to lay itself out again without it. onClose() cannot carry
+-- that news: the dialog's own re-init closes the keyboard through it, and answering back
+-- there would restart the re-init from inside itself.
+function VirtualKeyboard:onCloseWithKey()
+    self:onClose()
+    local parent = self.inputbox and self.inputbox.parent
+    if parent and parent.onKeyboardClosed then
+        parent:onKeyboardClosed()
+    end
     return true
 end
 

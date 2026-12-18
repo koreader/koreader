@@ -37,6 +37,34 @@ describe("Readerpaging module", function()
             assert.is.truthy(called)
             readerui.onEndOfBook = nil
         end)
+
+        it("should restore the viewport when leaving skim mode on the same page", function()
+            readerui:handleEvent(Event:new("SetScrollMode", false))
+            readerui.zooming:setZoomMode("content")
+            local view = readerui.view
+            local x, y = view.visible_area.x, view.visible_area.y
+            local w, h = view.visible_area.w, view.visible_area.h
+
+            paging:enterSkimMode()
+            assert.is.truthy(paging.skim_backup)
+
+            paging:exitSkimMode()
+            assert.is_nil(paging.skim_backup)
+            assert.is.same(x, view.visible_area.x)
+            assert.is.same(y, view.visible_area.y)
+            assert.is.same(w, view.visible_area.w)
+            assert.is.same(h, view.visible_area.h)
+        end)
+
+        it("should keep the manual zoom factor on page turn", function()
+            G_reader_settings:saveSetting("kopt_zoom_factor", 2)
+            readerui.document.configurable.zoom_mode_genus = 0
+            readerui.document.configurable.zoom_factor = 0.7
+            readerui:handleEvent(Event:new("DefineZoom"))
+            paging:onGotoPage(2)
+            assert.is.near(0.7, readerui.zooming:getNumberOf("columns"), 0.001)
+            G_reader_settings:delSetting("kopt_zoom_factor")
+        end)
     end)
 
     describe("Scroll mode", function()

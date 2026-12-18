@@ -2,6 +2,7 @@ local BD = require("ui/bidi")
 local DataStorage = require("datastorage")
 local Device =  require("device")
 local Dispatcher = require("dispatcher")
+local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")  -- luacheck:ignore
 local InputDialog = require("ui/widget/inputdialog")
 local UIManager = require("ui/uimanager")
@@ -24,6 +25,7 @@ end
 local SSH = WidgetContainer:extend{
     name = "SSH",
     is_doc_only = false,
+    footer_symbol = "ꜱꜱʜ", -- small caps
 }
 
 function SSH:init()
@@ -31,9 +33,28 @@ function SSH:init()
     self.allow_no_password = G_reader_settings:isTrue("SSH_allow_no_password")
     self.key_only_auth = G_reader_settings:isTrue("SSH_key_only_auth")
     self.autostart = G_reader_settings:isTrue("SSH_autostart")
+    -- force close all connections on stop
+    self.force_kill_clients = G_reader_settings:isTrue("SSH_force_kill_clients")
 
     if self.autostart then
         self:start()
+    end
+
+    self.show_in_footer = G_reader_settings:isTrue("SSH_show_in_footer")
+    self.additional_footer_content_func = function()
+        if self:isRunning() then
+            local item_prefix = self.ui.view.footer.settings.item_prefix
+            local insecure = self.allow_no_password and not self.key_only_auth
+            if item_prefix == "letters" then
+                return T(_("%1 on"), self.footer_symbol)
+            else
+                return insecure and "🔓" .. self.footer_symbol or self.footer_symbol
+            end
+        end
+        return
+    end
+    if self.show_in_footer then
+        self:addAdditionalFooterContent()
     end
 
     self.ui.menu:registerToMainMenu(self)
@@ -82,6 +103,7 @@ function SSH:start()
     end
     logger.dbg("[Network] Launching SSH server : ", cmd)
     if os.execute(cmd) == 0 then
+        self:update_footer()
         local info = InfoMessage:new{
                 timeout = 10,
                 -- @translators: %1 is the SSH port, %2 is the network info.
@@ -104,7 +126,7 @@ function SSH:isRunning()
 end
 
 --- Stops the Dropbear process started by this plugin.
---- @param force boolean If true, forces the process to stop if it doesn't exit gracefully.
+--- @param force boolean If true, also terminates child session processes and kills the server if needed.
 --- @return boolean Success, string|nil Error
 function SSH:stopPlugin(force)
     if not self:isRunning() then
@@ -127,21 +149,22 @@ function SSH:stopPlugin(force)
         return p and util.pathExists("/proc/" .. p)
     end
 
-    local function send(sig, p)
-        return os.execute(string.format("kill -%s %d", sig, p)) == 0
+    local function send(sig, p, include_children)
+        local child_command = include_children and string.format("pkill -%s -P %d; ", sig, p) or ""
+        return os.execute(string.format("%skill -%s %d", child_command, sig, p)) == 0
     end
 
-    send("TERM", pid)
+    send("TERM", pid, force)
     for _ = 1, 20 do
         if not isProcAlive(pid) then break end
-        ffiutil.sleep(0.1)
+        ffiutil.usleep(100000)
     end
 
     if isProcAlive(pid) and force then
-        send("KILL", pid)
+        send("KILL", pid, true)
         for _ = 1, 10 do
             if not isProcAlive(pid) then break end
-            ffiutil.sleep(0.1)
+            ffiutil.usleep(100000)
         end
     end
 
@@ -163,21 +186,39 @@ function SSH:stopPlugin(force)
 end
 
 function SSH:stop()
-    local ok, err = self:stopPlugin(false)
+    local ok, err = self:stopPlugin(self.force_kill_clients)
     if not ok then
         logger.warn("SSH: graceful stop failed:", err)
-        ok, err = self:stopPlugin(true)
-        if not ok then
-            logger.err("SSH: force-stop failed:", err)
+        -- If the user chose to force-close all connections, try a forced stop first.
+        if self.force_kill_clients then
+            ok, err = self:stopPlugin(true)
+            if not ok then
+                -- Last resort: kill every dropbear process to close all sessions.
+                logger.warn("SSH: force-stop also failed, using killall:", err)
+                os.execute("killall -9 dropbear 2>/dev/null")
+                os.remove("/tmp/dropbear_koreader.pid")
+                UIManager:show(InfoMessage:new{
+                    text = _("SSH server forcefully stopped."),
+                    timeout = 2,
+                })
+                return
+            end
+        else
+            -- Without force-kill, active connections may remain.
             UIManager:show(InfoMessage:new{
                 icon = "notice-warning",
-                text = _("Failed to stop SSH server."),
+                text = _("SSH server is still shutting down… Active connections may remain until they are closed."),
+                timeout = 3,
             })
+            return
         end
     end
     if ok then
+        self:update_footer()
         UIManager:show(InfoMessage:new{
-            text = _("SSH server stopped."),
+            text = self.force_kill_clients
+                   and _("SSH server stopped.")
+                   or  _("SSH server stopped. Any active connections remain until they are closed."),
             timeout = 2,
         })
     end
@@ -224,6 +265,27 @@ function SSH:show_port_dialog(touchmenu_instance)
     }
     UIManager:show(self.port_dialog)
     self.port_dialog:onShowKeyboard()
+end
+
+function SSH:update_footer()
+    if self.show_in_footer then
+        UIManager:broadcastEvent(Event:new("RefreshAdditionalContent"))
+    end
+end
+
+function SSH:addAdditionalFooterContent()
+    if self.ui.view then
+        self.ui.view.footer:addAdditionalFooterContent(self.additional_footer_content_func)
+        self:update_footer()
+    end
+end
+
+function SSH:removeAdditionalFooterContent()
+    if self.ui.view then
+        self.ui.view.footer:removeAdditionalFooterContent(self.additional_footer_content_func)
+        self:update_footer()
+        UIManager:broadcastEvent(Event:new("UpdateFooter", true))
+    end
 end
 
 function SSH:addToMainMenu(menu_items)
@@ -305,6 +367,30 @@ function SSH:addToMainMenu(menu_items)
                 callback = function()
                     self.autostart = not self.autostart
                     G_reader_settings:flipNilOrFalse("SSH_autostart")
+                end,
+            },
+            -- force-close all connections on stop
+            {
+                text = _("Force close all connections on stop"),
+                help_text = _("When enabled, all active SSH sessions will be terminated immediately when stopping the server. When disabled, active sessions may remain open until they are closed by the client."),
+                checked_func = function() return self.force_kill_clients end,
+                callback = function()
+                    self.force_kill_clients = not self.force_kill_clients
+                    G_reader_settings:flipNilOrFalse("SSH_force_kill_clients")
+                end,
+                separator = true,
+            },
+            {
+                text = _("Show SSH status in status bar"),
+                checked_func = function() return self.show_in_footer end,
+                callback = function()
+                    self.show_in_footer = not self.show_in_footer
+                    G_reader_settings:flipNilOrFalse("SSH_show_in_footer")
+                    if self.show_in_footer then
+                        self:addAdditionalFooterContent()
+                    else
+                        self:removeAdditionalFooterContent()
+                    end
                 end,
             },
        }

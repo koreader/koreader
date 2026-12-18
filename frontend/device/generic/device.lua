@@ -4,10 +4,10 @@ Generic device abstraction.
 This module defines stubs for common methods.
 --]]
 
-local Archiver = require("ffi/archiver")
 local DataStorage = require("datastorage")
 local Event = require("ui/event")
 local Geom = require("ui/geometry")
+local NetInfo = require("ffi/netinfo")
 local UIManager -- Updated on UIManager init
 local logger = require("logger")
 local ffi = require("ffi")
@@ -20,6 +20,52 @@ local T = ffiUtil.template
 
 -- We'll need a bunch of stuff for getifaddrs & co in Device:retrieveNetworkInfo
 require("ffi/posix_h")
+
+ffi.cdef[[
+struct icmp_echo {
+  uint8_t type;
+  uint8_t code;
+  uint16_t checksum;
+  uint16_t id;
+  uint16_t sequence;
+};
+]]
+
+if ffi.abi("le") then
+    ffi.cdef[[
+struct ip_header
+{
+    unsigned int ihl:4;
+    unsigned int version:4;
+    uint8_t tos;
+    uint16_t tot_len;
+    uint16_t id;
+    uint16_t frag_off;
+    uint8_t ttl;
+    uint8_t protocol;
+    uint16_t check;
+    uint32_t saddr;
+    uint32_t daddr;
+  };
+]]
+else
+    ffi.cdef[[
+struct ip_header
+{
+    unsigned int version:4;
+    unsigned int ihl:4;
+    uint8_t tos;
+    uint16_t tot_len;
+    uint16_t id;
+    uint16_t frag_off;
+    uint8_t ttl;
+    uint8_t protocol;
+    uint16_t check;
+    uint32_t saddr;
+    uint32_t daddr;
+  };
+]]
+end
 
 local function yes() return true end
 local function no() return false end
@@ -36,17 +82,22 @@ local Device = {
     -- For Kobo, wait at least 15 seconds before calling suspend script. Otherwise, suspend might
     -- fail and the battery will be drained while we are in screensaver mode
     suspend_wait_timeout = 15,
+    -- The screensaver can opt to add additional time in case of extra anti-ghosting draws.
+    screensaver_suspend_wait_timeout = nil,
 
     -- hardware feature tests: (these are functions!)
     hasBattery = yes,
     hasAuxBattery = no,
     hasKeyboard = no,
+    supportsExternalKeyboard = no,
+    hasOTGManagement = no,
     hasKeys = no,
     hasScreenKB = no, -- in practice only some Kindles
     hasSymKey = no, -- in practice only some Kindles
     canKeyRepeat = no,
     hasDPad = no,
     useDPadAsActionKeys = no,
+    supportsGamepad = no,
     hasExitOptions = yes,
     hasFewKeys = no,
     hasWifiToggle = yes,
@@ -96,6 +147,9 @@ local Device = {
     startTextInput = function() end,
     stopTextInput = function() end,
 
+    getOTGRole = function() end,
+    setOTGRole = function(role) end,
+
     -- use these only as a last resort. We should abstract the functionality
     -- and have device dependent implementations in the corresponding
     -- device/<devicetype>/device.lua file
@@ -106,7 +160,7 @@ local Device = {
     isKobo = no,
     isPocketBook = no,
     isRemarkable = no,
-    isSonyPRSTUX = no,
+    isBookeen = no,
     isSDL = no,
     isEmulator = no,
     isDesktop = no,
@@ -266,6 +320,10 @@ function Device:init()
         end
     end
 
+    if self:hasDPad() and G_reader_settings:isTrue("input_use_dpad_as_action_keys") then
+        self:setUseDPadAsActionKeys(true)
+    end
+
     if self:hasGSensor() then
         -- Setup our standard gyro event handler (EV_MSC:MSC_GYRO)
         if G_reader_settings:nilOrFalse("input_ignore_gsensor") then
@@ -327,6 +385,12 @@ function Device:init()
     end
 end
 
+-- True if the active input layer emits TextInput events for physical keys.
+-- InputText then defers insertion to onTextInput instead of using the key name.
+function Device:hasKeyboardTextInput()
+    return self.input.hw_text_layout ~= nil
+end
+
 function Device:setScreenDPI(dpi_override)
     -- Passing a nil resets to defaults and clears the override flag
     self.screen:setDPI(dpi_override)
@@ -341,9 +405,22 @@ function Device:getPowerDevice()
     return self.powerd
 end
 
-function Device:rescheduleSuspend()
+-- Used for extra anti-ghosting redraws, to account for the time spent
+-- flashing the screen before suspend.
+-- extra_flash_count: number of corrective redraws (0 = none), delay_ms: delay between each redraw.
+function Device:getScreensaverSuspendWaitTimeout(extra_flash_count, delay_ms)
+    local flash_window = (extra_flash_count and extra_flash_count > 0)
+        -- 0.5s initial delay + (count-1)*delay between flashes + 0.5s for final redraw
+        and (0.5 + (extra_flash_count - 1) * (delay_ms / 1000) + 0.5)
+        or 0
+    return self.suspend_wait_timeout + flash_window + 2 -- 2s safety margin
+end
+
+-- Only used on platforms where we handle suspend ourselves.
+-- Pass an optional timeout to override the default (e.g., to account for extra screensaver flashing).
+function Device:rescheduleSuspend(timeout)
     UIManager:unschedule(self.suspend)
-    UIManager:scheduleIn(self.suspend_wait_timeout, self.suspend, self)
+    UIManager:scheduleIn(timeout or self.suspend_wait_timeout, self.suspend, self)
 end
 
 -- Only used on platforms where we handle suspend ourselves.
@@ -425,7 +502,8 @@ function Device:onPowerEvent(ev)
         -- Only turn off the frontlight *after* we've displayed the screensaver and dealt with Wi-Fi,
         -- to prevent that from affecting the smoothness of the frontlight ramp down.
         self.powerd:beforeSuspend()
-        self:rescheduleSuspend()
+        -- When self.screensaver_suspend_wait_timeout is nil the base timeout is used.
+        self:rescheduleSuspend(self.screensaver_suspend_wait_timeout)
     end
 end
 
@@ -521,7 +599,7 @@ function Device:standby(max_duration) end
 
 -- Returns a string, used to determine the platform to fetch OTA updates
 function Device:otaModel()
-    return self.ota_model, "ota"
+    return self.ota_model, "kotasync", self.ota_unpack_dir
 end
 
 --[[--
@@ -590,6 +668,11 @@ function Device:restoreKeyRepeat() end
 -- Device specific method to toggle key repeat
 function Device:toggleKeyRepeat(toggle) end
 
+function Device:setUseDPadAsActionKeys(bool)
+    if bool == nil then bool = false end
+    self.useDPadAsActionKeys = function() return bool end
+end
+
 --[[
 prepare for application shutdown
 --]]
@@ -641,13 +724,16 @@ function Device:ping4(ip)
     -- NOTE: This is disabled by default, barring custom distro setup during init, c.f., sysctl net.ipv4.ping_group_range
     --       It also requires Linux 3.0+ (https://github.com/torvalds/linux/commit/c319b4d76b9e583a5d88d6bf190e079c4e43213d)
     local socket, socket_type
-    socket = C.socket(C.AF_INET, bit.bor(C.SOCK_DGRAM, C.SOCK_NONBLOCK, C.SOCK_CLOEXEC), C.IPPROTO_ICMP)
+    -- NOTE: We deliberately do NOT call socket() with SOCK_NONBLOCK/SOCK_CLOEXEC:
+    --       that form requires Linux 2.6.27+ and fails with EINVAL on older versions.
+    --       We set both flags via fcntl() below instead, which works on every kernel.
+    socket = C.socket(C.AF_INET, C.SOCK_DGRAM, C.IPPROTO_ICMP)
     if socket == -1 then
         local errno = ffi.errno()
         logger.dbg("Device:ping4: unprivileged ICMP socket:", ffi.string(C.strerror(errno)))
 
         -- Try a raw socket
-        socket = C.socket(C.AF_INET, bit.bor(C.SOCK_RAW, C.SOCK_NONBLOCK, C.SOCK_CLOEXEC), C.IPPROTO_ICMP)
+        socket = C.socket(C.AF_INET, C.SOCK_RAW, C.IPPROTO_ICMP)
         if socket == -1 then
             errno = ffi.errno()
             if errno == C.EPERM then
@@ -656,18 +742,24 @@ function Device:ping4(ip)
                 logger.dbg("Device:ping4: raw ICMP socket:", ffi.string(C.strerror(errno)))
             end
             --- Fall-back to the ping CLI tool, in the hope that it's setuid...
-            if self:isKindle() and self:hasDPad() then
-                -- NOTE: No -w flag available in the old busybox build used on Legacy Kindles (K4 included)...
-                return os.execute("ping -q -c1 " .. ip .. " > /dev/null") == 0
-            else
-                return os.execute("ping -q -c1 -w2 " .. ip .. " > /dev/null") == 0
-            end
+            -- NOTE: We can't rely on `ping -w`: it's not available in the old busybox build
+            --       used on Legacy Kindles (K4 included). Bound the runtime ourselves by
+            --       killing the ping after a timeout, which works with any ping implementation.
+            return os.execute(string.format([[ping -q -c1 %s >/dev/null &
+                                              pid=$!
+                                              (sleep 2; kill $pid 2>/dev/null) &
+                                              wait $pid 2>/dev/null
+                                              ]], ip)) == 0
         else
             socket_type = C.SOCK_RAW
         end
     else
         socket_type = C.SOCK_DGRAM
     end
+
+    -- Apply FD_CLOEXEC + O_NONBLOCK now (see the socket() note above).
+    C.fcntl(socket, C.F_SETFD, C.FD_CLOEXEC)
+    C.fcntl(socket, C.F_SETFL, bit.bor(C.fcntl(socket, C.F_GETFL, 0), C.O_NONBLOCK))
 
     -- c.f., busybox's networking/ping.c
     local DEFDATALEN = 56 -- 64 - 8
@@ -680,10 +772,10 @@ function Device:ping4(ip)
 
     -- Setup the packet
     local packet = ffi.new("char[?]", DEFDATALEN + MAXIPLEN + MAXICMPLEN)
-    local pkt = ffi.cast("struct icmphdr *", packet)
+    local pkt = ffi.cast("struct icmp_echo *", packet)
     pkt.type = C.ICMP_ECHO
-    pkt.un.echo.id = myid
-    pkt.un.echo.sequence = C.htons(1)
+    pkt.id = myid
+    pkt.sequence = C.htons(1)
     pkt.checksum = inet_cksum(ffi.cast("const void *", pkt), ffi.sizeof(packet))
 
     -- Set the destination address
@@ -738,7 +830,7 @@ function Device:ping4(ip)
                 -- Do some minimal verification of the reply's validity.
                 -- This is mostly based on busybox's ping,
                 -- with some extra inspiration from iputils's ping, especially as far as SOCK_DGRAM is concerned.
-                local iphdr = ffi.cast("struct iphdr *", packet) -- ip + icmp
+                local iphdr = ffi.cast("struct ip_header *", packet) -- ip + icmp
                 local hlen
                 if socket_type == C.SOCK_RAW then
                     hlen = bit.lshift(iphdr.ihl, 2)
@@ -751,11 +843,11 @@ function Device:ping4(ip)
                     hlen = 0
                 end
                 -- Skip ip hdr to get at the ICMP part
-                local icp = ffi.cast("struct icmphdr *", packet + hlen)
+                local icp = ffi.cast("struct icmp_echo *", packet + hlen)
                 -- Check that we got a *reply* to *our* ping
                 -- NOTE: The reply's ident is defined by the kernel for SOCK_DGRAM, so we can't do anything with it!
                 if icp.type == C.ICMP_ECHOREPLY and
-                   (socket_type == C.SOCK_DGRAM or icp.un.echo.id == myid) then
+                   (socket_type == C.SOCK_DGRAM or icp.id == myid) then
                     break
                 end
             end
@@ -825,129 +917,42 @@ function Device:getDefaultRoute(interface)
 end
 
 function Device:retrieveNetworkInfo()
-    -- We're going to need a random socket for the network & wireless ioctls...
-    local socket = C.socket(C.PF_INET, C.SOCK_DGRAM, C.IPPROTO_IP);
-    if socket == -1 then
-        local errno = ffi.errno()
-        logger.err("Device:retrieveNetworkInfo: socket:", ffi.string(C.strerror(errno)))
-        return
-    end
-
-    local ifaddr = ffi.new("struct ifaddrs *[1]")
-    if C.getifaddrs(ifaddr) == -1 then
-        local errno = ffi.errno()
-        logger.err("Device:retrieveNetworkInfo: getifaddrs:", ffi.string(C.strerror(errno)))
-        return false
-    end
 
     -- Build a string rope to format the results
     local results = {}
-    local interfaces = {}
-    local prev_ifname, default_gw
+    local default_gw
 
-    -- Loop over all the network interfaces
-    local ifa = ifaddr[0]
-    while ifa ~= nil do
-        -- Skip over loopback or downed interfaces
-        if ifa.ifa_addr ~= nil and
-           bit.band(ifa.ifa_flags, C.IFF_UP) ~= 0 and
-           bit.band(ifa.ifa_flags, C.IFF_LOOPBACK) == 0 then
-            local family = ifa.ifa_addr.sa_family
-            if family == C.AF_INET or family == C.AF_INET6 then
-                local host = ffi.new("char[?]", C.NI_MAXHOST)
-                local s = C.getnameinfo(ifa.ifa_addr,
-                                        family == C.AF_INET and ffi.sizeof("struct sockaddr_in") or ffi.sizeof("struct sockaddr_in6"),
-                                        host, C.NI_MAXHOST,
-                                        nil, 0,
-                                        C.NI_NUMERICHOST)
-                if s ~= 0 then
-                    logger.err("Device:retrieveNetworkInfo: getnameinfo:", ffi.string(C.gai_strerror(s)))
-                else
-                    -- Only print the ifname once
-                    local ifname = ffi.string(ifa.ifa_name)
-                    if not interfaces[ifname] then
-                        if prev_ifname and ifname ~= prev_ifname then
-                            -- Add a linebreak between interfaces
-                            table.insert(results, "")
-                        end
-                        prev_ifname = ifname
-                        table.insert(results, T(_("Interface: %1"), ifname))
-                        interfaces[ifname] = true
-                        -- Get its MAC address
-                        local ifr = ffi.new("struct ifreq")
-                        ffi.copy(ifr.ifr_ifrn.ifrn_name, ifa.ifa_name, C.IFNAMSIZ)
-                        if C.ioctl(socket, C.SIOCGIFHWADDR, ifr) == -1 then
-                            local errno = ffi.errno()
-                            logger.err("Device:retrieveNetworkInfo: SIOCGIFHWADDR ioctl:", ffi.string(C.strerror(errno)))
-                        else
-                            local mac = string.format("%02X:%02X:%02X:%02X:%02X:%02X",
-                                                      bit.band(ifr.ifr_ifru.ifru_hwaddr.sa_data[0], 0xFF),
-                                                      bit.band(ifr.ifr_ifru.ifru_hwaddr.sa_data[1], 0xFF),
-                                                      bit.band(ifr.ifr_ifru.ifru_hwaddr.sa_data[2], 0xFF),
-                                                      bit.band(ifr.ifr_ifru.ifru_hwaddr.sa_data[3], 0xFF),
-                                                      bit.band(ifr.ifr_ifru.ifru_hwaddr.sa_data[4], 0xFF),
-                                                      bit.band(ifr.ifr_ifru.ifru_hwaddr.sa_data[5], 0xFF))
-                            table.insert(results, T(_("MAC: %1"), mac))
-                        end
-
-                        -- Check if it's a wireless interface (c.f., wireless-tools)
-                        local iwr = ffi.new("struct iwreq")
-                        ffi.copy(iwr.ifr_ifrn.ifrn_name, ifa.ifa_name, C.IFNAMSIZ)
-                        if C.ioctl(socket, C.SIOCGIWNAME, iwr) ~= -1 then
-                            interfaces[ifname] = "wireless"
-                            -- Get its ESSID
-                            local essid = ffi.new("char[?]", C.IW_ESSID_MAX_SIZE + 1)
-                            iwr.u.essid.pointer = ffi.cast("caddr_t", essid)
-                            iwr.u.essid.length = C.IW_ESSID_MAX_SIZE + 1
-                            iwr.u.essid.flags = 0
-                            if C.ioctl(socket, C.SIOCGIWESSID, iwr) == -1 then
-                                local errno = ffi.errno()
-                                logger.err("Device:retrieveNetworkInfo: SIOCGIWESSID ioctl:", ffi.string(C.strerror(errno)))
-                            else
-                                local essid_on = iwr.u.data.flags
-                                if essid_on ~= 0 then
-                                    -- Knowing the token index may be fun, bit it isn't in fact, super interesting...
-                                    --[[
-                                    local token_index = bit.band(essid_on, C.IW_ENCODE_INDEX)
-                                    if token_index > 1 then
-                                        table.insert(results, T(_("SSID: \"%1\" [%2]"), ffi.string(essid), token_index))
-                                    else
-                                        table.insert(results, T(_("SSID: \"%1\""), ffi.string(essid)))
-                                    end
-                                    --]]
-                                    table.insert(results, T(_("SSID: \"%1\""), ffi.string(essid)))
-                                else
-                                    table.insert(results, _("SSID: off/any"))
-                                end
-                            end
-                        end
-                    end
-
-                    if family == C.AF_INET then
-                        table.insert(results, T(_("IP: %1"), ffi.string(host)))
-                        local gw = self:getDefaultRoute(ifname)
-                        if gw then
-                            table.insert(results, T(_("Default gateway: %1"), gw))
-                            -- If that's a wireless interface, use *that* one for the ping test
-                            if interfaces[ifname] == "wireless" then
-                                default_gw = gw
-                            end
-                        end
-                    else
-                        table.insert(results, T(_("IPv6: %1"), ffi.string(host)))
-                        --- @todo: Build an IPv6 variant of getDefaultRoute that parses /proc/net/ipv6_route
-                    end
+    local ni = NetInfo:new()
+    for __, iface in ipairs(ni:retrieve()) do
+        table.insert(results, T(_("Interface: %1"), iface.name))
+        table.insert(results, T(_("MAC: %1"), iface.mac))
+        if iface.wireless then
+            if iface.ssid then
+                table.insert(results, T(_("SSID: \"%1\""), iface.ssid))
+            else
+                table.insert(results, _("SSID: off/any"))
+            end
+        end
+        if iface.ipv4 then
+            table.insert(results, T(_("IPv4: %1"), iface.ipv4))
+            local gw = self:getDefaultRoute(iface.name)
+            if gw then
+                table.insert(results, T(_("Default gateway: %1"), gw))
+                -- If that's a wireless interface, use *that* one for the ping test
+                if iface.wireless == "wireless" then
+                    default_gw = gw
                 end
             end
         end
-        ifa = ifa.ifa_next
-    end
-    C.freeifaddrs(ifaddr[0])
-    C.close(socket)
-
-    if prev_ifname then
+        if iface.ipv6 then
+            table.insert(results, T(_("IPv6: %1"), iface.ipv6))
+            --- @todo: Build an IPv6 variant of getDefaultRoute that parses /proc/net/ipv6_route
+        end
+        -- Add a linebreak between interfaces
         table.insert(results, "")
     end
+    ni:free()
+
     -- Only ping a single gateway (if we found a wireless interface earlier, we've kept its gateway address around)
     if not default_gw then
         -- If not, we'll simply use the last one in the list...
@@ -1012,46 +1017,6 @@ end
 
 function Device:getDefaultCoverPath()
     return DataStorage:getDataDir() .. "/cover.jpg"
-end
-
---- Unpack an archive.
--- Extract the contents of an archive, detecting its format by
--- filename extension. Inspired by luarocks archive_unpack()
--- @param archive string: Filename of archive.
--- @param extract_to string: Destination directory.
--- @param with_stripped_root boolean: true if root directory in archive should be stripped
--- @return boolean or (boolean, string): true on success, false and an error message on failure.
-function Device:unpackArchive(archive, extract_to, with_stripped_root)
-    require("dbg").dassert(type(archive) == "string")
-    local BD = require("ui/bidi")
-    local arc = Archiver.Reader:new()
-    local ok = arc:open(archive)
-    if ok then
-        for entry in arc:iterate() do
-            local dest_path = entry.path
-            if with_stripped_root then
-                local __, tail = dest_path:match("([^/]*)/*(.*)")
-                if tail then
-                    -- Non-root: strip one level.
-                    dest_path = tail
-                elseif entry.mode == 'directory' then
-                    -- Root directory: ignore.
-                    goto continue
-                else -- luacheck: ignore 542
-                    -- Root non-directory: don't strip.
-                end
-            end
-            if not arc:extractToPath(entry.path, extract_to.."/"..dest_path) then
-                break
-            end
-            ::continue::
-        end
-        ok = not arc.err
-    end
-    if not ok then
-        return false, T(_("Extracting archive failed:\n\n%1"), BD.filepath(archive))..string.format("\n\n(%s)", arc.err)
-    end
-    return true
 end
 
 -- Update our UIManager reference once it's ready

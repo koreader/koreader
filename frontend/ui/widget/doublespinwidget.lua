@@ -66,23 +66,7 @@ function DoubleSpinWidget:init()
         end
         self.width = math.floor(math.min(self.screen_width, self.screen_height) * self.width_factor)
     end
-    if Device:hasKeys() then
-        self.key_events.Close = { { Device.input.group.Back } }
-        if Device:hasDPad() and Device:useDPadAsActionKeys() then
-            self.key_events.LeftWidgetValueUp    = { { "LPgFwd"  }, event = "DoubleSpinButtonPressed", args = { true,   1 } }
-            self.key_events.LeftWidgetValueDown  = { { "LPgBack" }, event = "DoubleSpinButtonPressed", args = { true,  -1 } }
-            self.key_events.RightWidgetValueUp   = { { "RPgFwd"  }, event = "DoubleSpinButtonPressed", args = { false,  1 } }
-            self.key_events.RightWidgetValueDown = { { "RPgBack" }, event = "DoubleSpinButtonPressed", args = { false, -1 } }
-            if Device:hasScreenKB() or Device:hasKeyboard() then
-                local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
-                local HOLD = true -- use hold step value
-                self.key_events.LeftWidgetHoldValueUp    = { { modifier, "LPgFwd"  }, event = "DoubleSpinButtonPressed", args = { true,   1, HOLD } }
-                self.key_events.LeftWidgetHoldValueDown  = { { modifier, "LPgBack" }, event = "DoubleSpinButtonPressed", args = { true,  -1, HOLD } }
-                self.key_events.RightWidgetHoldValueUp   = { { modifier, "RPgFwd"  }, event = "DoubleSpinButtonPressed", args = { false,  1, HOLD } }
-                self.key_events.RightWidgetHoldValueDown = { { modifier, "RPgBack" }, event = "DoubleSpinButtonPressed", args = { false, -1, HOLD } }
-            end
-        end
-    end
+    self:registerKeyEvents()
     if Device:isTouchDevice() then
         self.ges_events.TapClose = {
             GestureRange:new{
@@ -339,6 +323,27 @@ function DoubleSpinWidget:update(numberpicker_left_value, numberpicker_right_val
         return "ui", self.widget_frame.dimen
     end)
 end
+
+function DoubleSpinWidget:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+        if Device:hasDPad() and Device:useDPadAsActionKeys() then
+            self.key_events.LeftWidgetValueUp    = { { "LPgFwd"  }, event = "DoubleSpinButtonPressed", args = { true,   1 } }
+            self.key_events.LeftWidgetValueDown  = { { "LPgBack" }, event = "DoubleSpinButtonPressed", args = { true,  -1 } }
+            self.key_events.RightWidgetValueUp   = { { "RPgFwd"  }, event = "DoubleSpinButtonPressed", args = { false,  1 } }
+            self.key_events.RightWidgetValueDown = { { "RPgBack" }, event = "DoubleSpinButtonPressed", args = { false, -1 } }
+            if Device:hasScreenKB() or Device:hasKeyboard() then
+                local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
+                local HOLD = true -- use hold step value
+                self.key_events.LeftWidgetHoldValueUp    = { { modifier, "LPgFwd"  }, event = "DoubleSpinButtonPressed", args = { true,   1, HOLD } }
+                self.key_events.LeftWidgetHoldValueDown  = { { modifier, "LPgBack" }, event = "DoubleSpinButtonPressed", args = { true,  -1, HOLD } }
+                self.key_events.RightWidgetHoldValueUp   = { { modifier, "RPgFwd"  }, event = "DoubleSpinButtonPressed", args = { false,  1, HOLD } }
+                self.key_events.RightWidgetHoldValueDown = { { modifier, "RPgBack" }, event = "DoubleSpinButtonPressed", args = { false, -1, HOLD } }
+            end
+        end
+    end
+end
+-- DoubleSpinWidget.onPhysicalKeyboardConnected handled by FocusManager
 
 function DoubleSpinWidget:hasMoved()
     local offset = self.movable:getMovedOffset()
