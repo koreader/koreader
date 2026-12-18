@@ -732,14 +732,6 @@ local dictionaries = {
         url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/001/stardict-comn_dsl02_zorko-2.4.2.tar.gz"
     },
     {
-        name = "WordNet (r) 1.7",
-        lang_in = "eng",
-        lang_out = "eng",
-        entries = 136970,
-        license = "http://www.cogsci.princeton.edu/~wn/",
-        url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/001/stardict-comn_dictd03_wn-2.4.2.tar.gz"
-    },
-    {
         name = "Open English Wordnet 2026+",
         lang_in = "eng",
         lang_out = "eng",
