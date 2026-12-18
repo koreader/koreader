@@ -70,8 +70,17 @@ function ReaderSearch:init()
     self.findall_nb_context_words = G_reader_settings:readSetting("fulltext_search_nb_context_words") or 5
     self.findall_results_per_page = G_reader_settings:readSetting("fulltext_search_results_per_page") or 10
     self.findall_results_max_lines = G_reader_settings:readSetting("fulltext_search_results_max_lines")
-
-    self.current_search_type = self.default_search_type
+    local search_type = G_reader_settings:readSetting("fulltext_search_type")
+    if search_type then
+        self.current_search_type = {
+            flags = search_type.flags,
+            regex = search_type.regex,
+        }
+        self.whole_words = search_type.whole_words
+        self.case_insensitive = search_type.case_insensitive
+    else
+        self.current_search_type = self.default_search_type
+    end
 
     self.ui.menu:registerToMainMenu(self)
     self.mirrored_ui = BD.mirroredUILayout()
@@ -246,19 +255,15 @@ function ReaderSearch:searchText(text) -- from highlight dialog
     end
 end
 
--- if reverse == 1 search backwards
 function ReaderSearch:searchCallback(reverse, text)
+    -- reverse == 1 search backwards; 0 - forward; nil - all results
+    -- text is provided when called from the highlight popup dialog
     local search_text = text or self.input_dialog:getInputText()
     if search_text == nil or search_text == "" then return end
     self.ui.doc_settings:saveSetting("fulltext_search_last_search_text", search_text)
     self.last_search_text = search_text
     self.start_page = self.ui.paging and self.view.state.page or self.ui.document:getXPointer()
-
-    if text then -- from highlight dialog
-        self.case_insensitive = true
-        self.whole_words = false
-        self.current_search_type = self.default_search_type
-    else -- from input dialog
+    if not text then -- from input dialog
         -- search_text comes from our keyboard, and may contain multiple diacritics ordered
         -- in any order: we'd rather have them normalized, and expect the book content to
         -- be proper and normalized text.
@@ -268,7 +273,6 @@ function ReaderSearch:searchCallback(reverse, text)
     end
     local use_regex = self.current_search_type.regex
     local regex_error = use_regex and self.ui.document:checkRegex(search_text)
-
     if use_regex and regex_error ~= 0 then
         logger.dbg("ReaderSearch: regex error", regex_error, SRELL_ERROR_CODES[regex_error])
         local error_message
@@ -280,6 +284,20 @@ function ReaderSearch:searchCallback(reverse, text)
         UIManager:show(InfoMessage:new{ text = error_message })
     else
         UIManager:close(self.input_dialog)
+        if self.current_search_type.flags == ReaderSearch.default_search_type.flags
+            and self.current_search_type.regex == ReaderSearch.default_search_type.regex
+            and self.whole_words == ReaderSearch.whole_words
+            and self.case_insensitive == ReaderSearch.case_insensitive
+        then -- default
+            G_reader_settings:delSetting("fulltext_search_type")
+        else
+            G_reader_settings:saveSetting("fulltext_search_type", {
+                    flags = self.current_search_type.flags,
+                    regex = self.current_search_type.regex,
+                    whole_words = self.whole_words,
+                    case_insensitive = self.case_insensitive,
+                })
+        end
         if reverse then -- provided as 0 or 1
             self.last_search_hash = nil
             self:onShowSearchDialog(search_text, reverse, self.current_search_type, self.case_insensitive)
@@ -375,12 +393,14 @@ function ReaderSearch:onShowFulltextSearchInput(search_string)
             local button = CheckButton:new{
                 text = search_type.text,
                 checked_func = function()
-                    return search_type == self.current_search_type
+                    return self.current_search_type.flags == search_type.flags
+                        and self.current_search_type.regex == search_type.regex
                 end,
                 callback = function()
                     -- Our buttons are mutually exclusive, but we can have
                     -- none of them checked
-                    if self.current_search_type == search_type then
+                    if self.current_search_type.flags == search_type.flags
+                            and self.current_search_type.regex == search_type.regex then
                         -- All unchecked: back to default search type
                         self.current_search_type = self.default_search_type
                     else
@@ -435,7 +455,7 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
                         current_page = self.ui.paging.current_page
                     end
                     no_results = false
-                    self.ui.link:onGotoLink({page = res.page - 1}, neglect_current_location)
+                    self.ui.link:onGotoLink({page = res.page - 1}, neglect_current_location, nil, true) -- no notification
                     self.view.highlight.temp[res.page] = res
                 else
                     -- Was previously just:
@@ -593,7 +613,7 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
             vsync = true,
             key_bindings = has_keys and { { "LPgBack", "RPgBack" } } or nil,
             callback = function()
-                self:askForPageTurnRelative(-1)
+                (self.ui.rolling or self.ui.paging):onGotoViewRel(-1)
             end,
         },
         {
@@ -621,7 +641,7 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
             vsync = true,
             key_bindings = has_keys and { { "LPgFwd", "RPgFwd" } } or nil,
             callback = function()
-                self:askForPageTurnRelative(1)
+                (self.ui.rolling or self.ui.paging):onGotoViewRel(1)
             end,
         },
         {
@@ -957,10 +977,11 @@ end
 function ReaderSearch:gotoResultsItem(start_index, save_current_location)
     local current_index = start_index
     local max_items = #self.result_menu.item_table
+    local max_pages = self.ui.document:getPageCount()
 
     -- Decoupled navigation logic
-    local function navigateTo(index, save_loc)
-        local item = self.result_menu.item_table[index]
+    local function navigateTo(save_loc)
+        local item = self.result_menu.item_table[current_index]
         if self.ui.rolling then
             if save_loc then
                 self.ui.link:addCurrentLocationToStack()
@@ -977,12 +998,12 @@ function ReaderSearch:gotoResultsItem(start_index, save_current_location)
             for i, box in ipairs(item.boxes) do
                 boxes[i] = self.ui.document:nativeToPageRectTransform(page, box)
             end
-            self.ui.link:onGotoLink({ page = page - 1 }, not save_loc)
+            self.ui.link:onGotoLink({ page = page - 1 }, not save_loc, nil, true) -- no notification
             self.view.highlight.temp[page] = boxes
         end
         UIManager:setDirty(nil, "ui")
     end
-    navigateTo(current_index, save_current_location)
+    navigateTo(save_current_location)
 
     local chevron_left, chevron_right = "chevron.left", "chevron.right"
     local _mirrored_ui = self.mirrored_ui
@@ -994,29 +1015,13 @@ function ReaderSearch:gotoResultsItem(start_index, save_current_location)
         chevron_left, chevron_right = chevron_right, chevron_left
     end
 
-    local dialog, btn_left, btn_right, btn_text
-    -- Closure to handle state mutation and UI updates
+    local dialog
+    local buttons_to_refresh = {}
     local function updateInPlace(new_index)
         current_index = new_index
-        navigateTo(current_index, nil)
-
-        if btn_left then
-            local should_enable = current_index > 1
-            if btn_left.enabled ~= should_enable then
-                btn_left:enableDisable(should_enable)
-                btn_left:refresh()
-            end
-        end
-        if btn_right then
-            local should_enable = current_index < max_items
-            if btn_right.enabled ~= should_enable then
-                btn_right:enableDisable(should_enable)
-                btn_right:refresh()
-            end
-        end
-        if btn_text then
-            btn_text:setText(T("%1 / %2", current_index, max_items), btn_text.width)
-            btn_text:refresh()
+        navigateTo()
+        for button in pairs(buttons_to_refresh) do
+            button:refresh()
         end
         if dialog.refocusWidget then
             -- will draw focus on NT only
@@ -1043,11 +1048,15 @@ function ReaderSearch:gotoResultsItem(start_index, save_current_location)
             end,
         },
         {
+            id = "prev_page",
             text = "-1",
             font_bold = false,
+            enabled_func = function()
+                return self.ui:getCurrentPage() > 1
+            end,
             key_bindings = has_keys and { { "LPgBack", "RPgBack" } } or nil,
             callback = function()
-                self:askForPageTurnRelative(-1)
+                (self.ui.rolling or self.ui.paging):onGotoViewRel(-1)
             end,
         },
         {
@@ -1055,22 +1064,22 @@ function ReaderSearch:gotoResultsItem(start_index, save_current_location)
             icon = chevron_left,
             icon_width = icon_size,
             icon_height = icon_size,
-            enabled = current_index > 1,
+            enabled_func = function()
+                return current_index > 1
+            end,
             key_bindings = has_modifier and { modifier, direction_left } or nil,
             callback = function()
-                if current_index > 1 then
-                    updateInPlace(current_index - 1)
-                end
+                updateInPlace(current_index - 1)
             end,
             hold_callback = function()
-                if current_index > 1 then
-                    updateInPlace(1)
-                end
+                updateInPlace(1)
             end,
         },
         {
             id = "result_counter",
-            text = T("%1 / %2", current_index, max_items),
+            text_func = function()
+                return T(_("%1 / %2"), current_index, max_items)
+            end,
             font_bold = false,
             width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.25),
             callback = function()
@@ -1084,25 +1093,27 @@ function ReaderSearch:gotoResultsItem(start_index, save_current_location)
             icon = chevron_right,
             icon_width = icon_size,
             icon_height = icon_size,
+            enabled_func = function()
+                return current_index < max_items
+            end,
             key_bindings = has_keys and { modifier, direction_right } or nil,
-            enabled = current_index < max_items,
             callback = function()
-                if current_index < max_items then
-                    updateInPlace(current_index + 1)
-                end
+                updateInPlace(current_index + 1)
             end,
             hold_callback = function()
-                if current_index < max_items then
-                    updateInPlace(max_items)
-                end
+                updateInPlace(max_items)
             end,
         },
         {
+            id = "next_page",
             text = "+1",
-            key_bindings = has_keys and { { "LPgFwd", "RPgFwd" } } or nil,
             font_bold = false,
+            enabled_func = function()
+                return self.ui:getCurrentPage() < max_pages
+            end,
+            key_bindings = has_keys and { { "LPgFwd", "RPgFwd" } } or nil,
             callback = function()
-                self:askForPageTurnRelative(1)
+                (self.ui.rolling or self.ui.paging):onGotoViewRel(1)
             end,
         },
         {
@@ -1133,9 +1144,11 @@ function ReaderSearch:gotoResultsItem(start_index, save_current_location)
     -- One-time widget lookup by id, cached for updateInPlace. Reversal above
     -- changes button_row's order, not each widget's own fields, so matching
     -- on id is unaffected by _mirrored_ui either way.
-    btn_left = dialog:getButtonById("prev_result")
-    btn_right = dialog:getButtonById("next_result")
-    btn_text = dialog:getButtonById("result_counter")
+    for _, button in ipairs(button_row) do
+        if button.id then
+            buttons_to_refresh[dialog:getButtonById(button.id)] = true
+        end
+    end
 end
 
 function ReaderSearch:onGoToStartPage()
@@ -1156,14 +1169,6 @@ function ReaderSearch:restorePageView()
         self.ui.paging:exitSkimMode()
     end
     UIManager:setDirty(self.dialog, "ui")
-end
-
-function ReaderSearch:askForPageTurnRelative(direction)
-    if self.ui.rolling then
-        self.ui.rolling:onGotoViewRel(direction)
-    elseif self.ui.paging then
-        self.ui.paging:onGotoViewRel(direction)
-    end
 end
 
 return ReaderSearch
