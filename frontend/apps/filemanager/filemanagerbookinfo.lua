@@ -1140,8 +1140,14 @@ function BookInfo:expandString(str, file, timestamp)
 
     file = file or G_reader_settings:readSetting("lastfile")
     if file then
+        local doc_settings, props
+        local is_archived = file:sub(-3) == "lua"
+        if is_archived then
+            doc_settings = DocSettings.openSettingsFile(file)
+            file = doc_settings:readSetting("doc_path")
+            is_doc_required = file -- break if invalid settings file
+        end
         if is_doc_required then
-            local props
             local doc = self.document and self.document.file == file and self.document
             if doc then -- Reader, currently opened file
                 props = self.ui.doc_props
@@ -1194,11 +1200,14 @@ function BookInfo:expandString(str, file, timestamp)
                         end
                     end
                 end
-            elseif BookList.hasBookBeenOpened(file) then -- do not open book, use sdr only
-                local doc_settings = BookList.getDocSettings(file)
+            elseif is_archived or BookList.hasBookBeenOpened(file) then -- do not open book, use sdr only
+                doc_settings = doc_settings or BookList.getDocSettings(file)
                 props = BookInfo.extendProps(doc_settings:readSetting("doc_props"), file)
                 if patterns["%t"] or patterns["%c"] or patterns["%s"] or patterns["%u"] or patterns["%p"] then
-                    local book_info = BookList.getBookInfo(file)
+                    local book_info = is_archived and {
+                            percent_finished = doc_settings:readSetting("percent_finished"),
+                            pages = BookList.getBookPages(doc_settings),
+                        } or BookList.getBookInfo(file)
                     local percent = book_info.percent_finished
                     if patterns["%p"] and percent then
                         patterns["%p"] = Math.round(percent * 100)
@@ -1228,7 +1237,7 @@ function BookInfo:expandString(str, file, timestamp)
         end
 
         patterns["%F"] = patterns["%F"] and file
-        patterns["%f"] = patterns["%f"] and file:gsub(".*/", "")
+        patterns["%f"] = patterns["%f"] and file and file:gsub(".*/", "")
     end
 
     if (patterns["%b"] or patterns["%B"]) and Device:hasBattery() then

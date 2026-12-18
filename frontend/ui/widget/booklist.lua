@@ -395,7 +395,7 @@ function BookList.setBookInfoCache(file, doc_settings)
         been_opened      = true,
         status           = nil,
         rating           = nil,
-        pages            = nil,
+        pages            = BookList.getBookPages(doc_settings),
         has_annotations  = nil,
         percent_finished = doc_settings:readSetting("percent_finished"),
     }
@@ -405,16 +405,6 @@ function BookList.setBookInfoCache(file, doc_settings)
         book_info.status = "reading"
     end
     book_info.rating = summary and summary.rating or 0
-    local pages = doc_settings:isTrue("pagemap_use_page_labels")
-        and doc_settings:readSetting("pagemap_doc_pages")
-         or doc_settings:readSetting("doc_pages")
-    if pages == nil then
-        local stats = doc_settings:readSetting("stats")
-        if stats and stats.pages and stats.pages ~= 0 then -- crengine with statistics disabled stores 0
-            pages = stats.pages
-        end
-    end
-    book_info.pages = pages
     local annotations = doc_settings:readSetting("annotations")
     if annotations then
         book_info.has_annotations = #annotations > 0
@@ -442,6 +432,19 @@ end
 function BookList.hasBookInfoCache(file)
     local book_info = BookList.book_info_cache[file]
     return book_info ~= nil and (book_info.been_opened == false or book_info.status ~= nil)
+end
+
+function BookList.getBookPages(doc_settings)
+    local pages = doc_settings:isTrue("pagemap_use_page_labels")
+        and doc_settings:readSetting("pagemap_doc_pages")
+         or doc_settings:readSetting("doc_pages")
+    if pages then
+        return pages
+    end
+    local stats = doc_settings:readSetting("stats")
+    if stats and stats.pages and stats.pages ~= 0 then -- crengine with statistics disabled stores 0
+        return stats.pages
+    end
 end
 
 function BookList.getBookInfo(file)

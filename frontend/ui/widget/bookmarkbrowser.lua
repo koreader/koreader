@@ -71,6 +71,24 @@ local function makeBold(str)
     return str and TextBoxWidget.PTF_BOLD_START .. str .. TextBoxWidget.PTF_BOLD_END or ""
 end
 
+local function tableValueSize(t)
+    if type(t) == "table" then
+        local key = next(t)
+        if next(t, key) then
+            return nil, util.tableSize(t)
+        end
+        return key, 1
+    end
+    return t
+end
+
+local function tableMatch(t, str)
+    if type(t) == "table" then
+        return t[str]
+    end
+    return t == str
+end
+
 local function getBookmarkType(bookmark)
     if bookmark.drawer then
         if bookmark.note then
@@ -460,9 +478,9 @@ function BookmarkBrowser:getBookmarkListSubtitle()
                 elseif self.filter_table.current_chapter and self.is_single then
                     return _("Filtered by current chapter")
                 elseif self.filter_table.style then
-                    return T(_("Style: %1"), ReaderHighlight:getHighlightStyleString(self.filter_table.style))
+                    return self:getFilterStyleColorString("style")
                 elseif self.filter_table.color then
-                    return T(_("Color: %1"), ReaderHighlight:getHighlightColorString(self.filter_table.color))
+                    return self:getFilterStyleColorString("color")
                 end
             end
         else -- no filters
@@ -554,8 +572,8 @@ function BookmarkBrowser:doesBookmarkMatch(a, a_type)
         if self.filter_table.current_chapter_idx and a_toc_idx
             and self.filter_table.current_chapter_idx ~= a_toc_idx then return end
     end
-    if self.filter_table.style and self.filter_table.style ~= a.drawer then return end
-    if self.filter_table.color and self.filter_table.color ~= a.color then return end
+    if self.filter_table.style and not tableMatch(self.filter_table.style, a.drawer) then return end
+    if self.filter_table.color and not tableMatch(self.filter_table.color, a.color) then return end
     if self.filter_table.search_string then
         local text = a.text or ""
         if a.note then
@@ -839,32 +857,39 @@ function BookmarkBrowser:showSelectDialog()
             },
         },
         {}, -- separator
-        {
-            {
-                text = _("Deselect all"),
-                enabled = actions_enabled,
-                callback = function()
-                    selectAll()
-                end,
-            },
-            {
-                text = _("Select all"),
-                enabled = self.select_count < bookmarks_nb,
-                callback = function()
-                    selectAll(true)
-                end,
-            },
-        },
-        {
-            {
-                text = _("Exit select mode"),
-                callback = function()
-                    UIManager:close(select_dialog)
-                    self:toggleSelectMode()
-                end,
-            },
-        },
     }
+    if self.ui.exporter then
+        table.insert(buttons, self:genExportHighlightsButton(function()
+                UIManager:close(select_dialog)
+                self:toggleSelectMode()
+            end))
+        table.insert(buttons, {}) -- separator
+    end
+    table.insert(buttons, {
+        {
+            text = _("Deselect all"),
+            enabled = actions_enabled,
+            callback = function()
+                selectAll()
+            end,
+        },
+        {
+            text = _("Select all"),
+            enabled = self.select_count < bookmarks_nb,
+            callback = function()
+                selectAll(true)
+            end,
+        },
+    })
+    table.insert(buttons, {
+        {
+            text = _("Exit select mode"),
+            callback = function()
+                UIManager:close(select_dialog)
+                self:toggleSelectMode()
+            end,
+        },
+    })
     select_dialog = ButtonDialog:new{
         title = actions_enabled
             and T(N_("1 bookmark selected", "%1 bookmarks selected", self.select_count), self.select_count)
@@ -1022,6 +1047,25 @@ function BookmarkBrowser:showBookDialog(item)
     UIManager:show(book_dialog)
 end
 
+function BookmarkBrowser:getFilterStyleColorString(mode)
+    local filter, count = tableValueSize(self.filter_table[mode])
+    if mode == "style" then
+        if filter then
+            return T(_("Style: %1"), ReaderHighlight:getHighlightStyleString(filter))
+        elseif count then
+            return T(_("Styles: %1"), count)
+        end
+        return _("Style")
+    else -- "color"
+        if filter then
+            return T(_("Color: %1"), ReaderHighlight:getHighlightColorString(filter))
+        elseif count then
+            return T(_("Colors: %1"), count)
+        end
+        return _("Color")
+    end
+end
+
 function BookmarkBrowser:showBookmarkListMenu()
     local are_disabled_books = self.filter_table.enabled_books_nb < #self.books
     local bm_list_menu
@@ -1044,13 +1088,42 @@ function BookmarkBrowser:showBookmarkListMenu()
             end,
         }
     end
-    local function resetFilter(filter)
-        if self.filter_table[filter] then
-            UIManager:close(bm_list_menu)
-            self.filter_table[filter] = nil
-            self:updateBookmarkList()
-        end
+    local function setFilter(mode, value)
+        UIManager:close(bm_list_menu)
+        self.filter_table[mode] = value
+        self:updateBookmarkList()
     end
+    local function genColorStyleButton(mode)
+        local values = mode == "style" and ReaderHighlight.getHighlightStyles()
+                                        or ReaderHighlight:getHighlightColorList()
+        return {
+            text = self:getFilterStyleColorString(mode),
+            callback = function()
+                UIManager:show(ButtonSelector:new{
+                    current_value = self.filter_table[mode],
+                    values = values,
+                    multi_choice = select(2, tableValueSize(self.filter_table[mode])),
+                    callback = function(value)
+                        setFilter(mode, value)
+                    end,
+                })
+            end,
+            hold_callback = function()
+                if self.filter_table[mode] then
+                    setFilter(mode) -- reset
+                else
+                    UIManager:show(ButtonSelector:new{
+                        values = values,
+                        multi_choice = true,
+                        callback = function(value)
+                            setFilter(mode, value)
+                        end,
+                    })
+                end
+            end,
+        }
+    end
+
     local chapter_or_books_button = self.is_single and
         {
             text = _("Current chapter"),
@@ -1118,45 +1191,11 @@ function BookmarkBrowser:showBookmarkListMenu()
                     self:updateBookmarkList()
                 end,
             },
-            {
-                text = self.filter_table.style
-                    and T(_("Style: %1"), ReaderHighlight:getHighlightStyleString(self.filter_table.style)) or _("Style"),
-                callback = function()
-                    UIManager:show(ButtonSelector:new{
-                        current_value = self.filter_table.style,
-                        values = ReaderHighlight.getHighlightStyles(),
-                        callback = function(value)
-                            UIManager:close(bm_list_menu)
-                            self.filter_table.style = value
-                            self:updateBookmarkList()
-                        end,
-                    })
-                end,
-                hold_callback = function()
-                    resetFilter("style")
-                end,
-            },
+            genColorStyleButton("style"),
         },
         {
             chapter_or_books_button,
-            {
-                text = self.filter_table.color
-                    and T(_("Color: %1"), ReaderHighlight:getHighlightColorString(self.filter_table.color)) or _("Color"),
-                callback = function()
-                    UIManager:show(ButtonSelector:new{
-                        current_value = self.filter_table.color,
-                        values = ReaderHighlight:getHighlightColorList(),
-                        callback = function(selected_color_name)
-                            UIManager:close(bm_list_menu)
-                            self.filter_table.color = selected_color_name
-                            self:updateBookmarkList()
-                        end,
-                    })
-                end,
-                hold_callback = function()
-                    resetFilter("color")
-                end,
-            },
+            genColorStyleButton("color"),
         },
         {}, -- separator
         {
@@ -1238,6 +1277,12 @@ function BookmarkBrowser:showBookmarkListMenu()
         },
         {}, -- separator
     }
+    if self.ui.exporter then
+        table.insert(buttons, self:genExportHighlightsButton(function() UIManager:close(bm_list_menu) end))
+        if not self.is_single then
+            table.insert(buttons, {}) -- separator
+        end
+    end
     if self.is_single then -- Reader
         table.insert(buttons, {
             {
@@ -1362,6 +1407,50 @@ function BookmarkBrowser:showSearchDialog(search_string)
     search_dialog:addWidget(check_button_case)
     UIManager:show(search_dialog)
     search_dialog:onShowKeyboard()
+end
+
+function BookmarkBrowser:genExportHighlightsButton(caller_callback)
+    return {{
+        text = _("Export highlights and notes"),
+        enabled = self.ui.exporter:isReady(),
+        callback = function()
+            self:exportHighlights()
+            caller_callback()
+        end,
+    }}
+end
+
+function BookmarkBrowser:exportHighlights()
+    local function genBookKey(book_arg)
+        return {
+            file         = book_arg.file,
+            doc_path     = book_arg.doc_path,
+            doc_settings = book_arg.doc_settings,
+            doc_props    = book_arg.doc_props,
+        }
+    end
+    local book, books, book_annotations
+    if self.is_single then
+        book = self.books[1]
+        local book_key = genBookKey(book)
+        books = { [book_key] = {} }
+        book_annotations = books[book_key]
+    else
+        books = {}
+    end
+    for _, item in ipairs(self.bm_list.item_table) do
+        if item.self_books_idx then -- book
+            book = self.books[item.self_books_idx]
+            local book_key = genBookKey(book)
+            books[book_key] = {}
+            book_annotations = books[book_key]
+        else -- bookmark
+            if not self.select_count or item.dim then
+                table.insert(book_annotations, book.annotations[item.anno_idx])
+            end
+        end
+    end
+    self.ui.exporter:exportBooksNotes(books)
 end
 
 function BookmarkBrowser:importEmbeddedAnnotations()
@@ -1949,7 +2038,8 @@ function BookmarkBrowser:removeBookmark(item, textviewer)
                 self.books_updated[book] = (self.books_updated[book] or 0) + 1
             end
             -- bookmark browser
-            textviewer:onClose()
+--            textviewer:onClose()
+UIManager:close(textviewer)
             if self.bm_list then
                 self:updateBookmarkList(-1)
             end
