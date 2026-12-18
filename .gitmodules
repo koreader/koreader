@@ -1,9 +1,9 @@
 [submodule "koreader-base"]
 	path = base
-	url = https://github.com/koreader/koreader-base.git
+	url = https://github.com/makeit2008/koreader-base.git
 [submodule "platform/android/luajit-launcher"]
 	path = platform/android/luajit-launcher
-	url = https://github.com/koreader/android-luajit-launcher.git
+	url = https://github.com/makeit2008/android-luajit-launcher.git
 [submodule "test"]
 	path = test
 	url = https://github.com/koreader/test-data.git
@@ -14,5 +14,5 @@
 	shallow = true
 [submodule "l10n"]
 	path = l10n
-	url = https://github.com/koreader/koreader-translations.git
+	url = https://github.com/makeit2008/koreader-translations.git
 	shallow = true
