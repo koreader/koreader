@@ -14,7 +14,6 @@ local A, android = pcall(require, "android")  -- luacheck: ignore
 local Blitbuffer = require("ffi/blitbuffer")
 local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
-local DocSettings = require("docsettings")
 local FileManagerBookInfo = require("apps/filemanager/filemanagerbookinfo")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
@@ -96,53 +95,8 @@ function CoverImage:init()
     self.ui.menu:registerToMainMenu(self)
 end
 
-function CoverImage:clearAppliedCover()
-    G_reader_settings:delSetting("cover_image_last_applied")
-end
-
-function CoverImage:isCoverUpToDate(cache_file)
-    local applied = G_reader_settings:readSetting("cover_image_last_applied")
-    if not applied
-        or applied.cache_file ~= cache_file
-        or applied.cover_image_path ~= self.cover_image_path then
-        return false
-    end
-    local mtime = lfs.attributes(self.cover_image_path, "modification")
-    -- FAT32 stores mtime at 2-second granularity (sec >> 1), so odd in-RAM mtime truncates down by 1s after remount.
-    return mtime ~= nil and math.floor(mtime / 2) == math.floor(applied.modification / 2)
-end
-
-function CoverImage:recordAppliedCover(cache_file)
-    local mtime = lfs.attributes(self.cover_image_path, "modification")
-    if mtime then
-        G_reader_settings:saveSetting("cover_image_last_applied", {
-            cache_file = cache_file,
-            cover_image_path = self.cover_image_path,
-            modification = mtime,
-        })
-    else
-        self:clearAppliedCover()
-    end
-end
-
-function CoverImage:applyCachedCover(cache_file)
-    if lfs.attributes(cache_file, "mode") ~= "file" then
-        return false
-    end
-    logger.dbg("CoverImage: cache file already exists")
-    lfs.touch(cache_file) -- update date
-    if self:isCoverUpToDate(cache_file) then
-        logger.dbg("CoverImage: cover image is already up to date")
-        return true
-    end
-    ffiutil.copyFile(cache_file, self.cover_image_path)
-    self:recordAppliedCover(cache_file)
-    self:updatePocketBookBootLogo()
-    return true
-end
-
 function CoverImage:cleanUpImage()
-    self:clearAppliedCover()
+    G_reader_settings:delSetting("cover_image_last_applied")
     if self.cover_image_fallback_path == "" or not self:fallbackEnabled() then
         os.remove(self.cover_image_path)
     elseif lfs.attributes(self.cover_image_fallback_path, "mode") ~= "file" then
@@ -167,27 +121,30 @@ function CoverImage:updatePocketBookBootLogo()
 end
 
 function CoverImage:createCoverImage(doc_settings)
-    if not (self.ui.document and self:coverEnabled() and doc_settings:nilOrFalse("exclude_cover_image")) then
-        return
+    if not (self:coverEnabled() and doc_settings:nilOrFalse("exclude_cover_image")) then
+      return
     end
 
-    local custom_cover = DocSettings:findCustomCoverFile(self.ui.document.file)
-    local cache_file = self:getCacheFile(custom_cover)
-    if self:applyCachedCover(cache_file) then
+    -- Check the cache before decoding the cover.
+    local cache_file = self:getCacheFile(doc_settings:getCustomCoverFile())
+    if lfs.attributes(cache_file, "mode") == "file" then
+        logger.dbg("CoverImage: cache file already exists")
+        lfs.touch(cache_file) -- update date
+        -- Nothing to do if this is the cover we applied last time (e.g., when reopening the same book).
+        if G_reader_settings:readSetting("cover_image_last_applied") ~= cache_file
+            or lfs.attributes(self.cover_image_path, "mode") ~= "file" then
+            ffiutil.copyFile(cache_file, self.cover_image_path)
+            G_reader_settings:saveSetting("cover_image_last_applied", cache_file)
+            self:updatePocketBookBootLogo()
+        end
         return
     end
+    -- Will be set when the newly generated cover is next applied from the cache.
+    G_reader_settings:delSetting("cover_image_last_applied")
 
-    local cover_image, resolved_custom_cover = FileManagerBookInfo:getCoverImage(self.ui.document)
+    local cover_image = FileManagerBookInfo:getCoverImage(self.ui.document)
     if not cover_image then
         return
-    end
-
-    if resolved_custom_cover ~= custom_cover then
-        cache_file = self:getCacheFile(resolved_custom_cover)
-        if self:applyCachedCover(cache_file) then
-            cover_image:free()
-            return
-        end
     end
 
     -- On PocketBook, Screen:getWidth/getHeight returns dimensions that iv2sh
@@ -218,13 +175,9 @@ function CoverImage:createCoverImage(doc_settings)
                 text = _("Error writing file") .. "\n" .. self.cover_image_path,
                 show_icon = true,
             })
-            cover_image:free()
-            self:clearAppliedCover()
-            return
         end
         cover_image:free()
         ffiutil.copyFile(self.cover_image_path, cache_file)
-        self:recordAppliedCover(cache_file)
         self:updatePocketBookBootLogo()
         self:cleanCache()
         return
@@ -263,17 +216,13 @@ function CoverImage:createCoverImage(doc_settings)
         UIManager:show(InfoMessage:new{
             text = _("Error writing file") .. "\n" .. self.cover_image_path,
             show_icon = true,
-        })
-        image:free()
-        self:clearAppliedCover()
-        return
+            })
     end
 
     image:free()
     logger.dbg("CoverImage: image written to " .. self.cover_image_path)
 
     ffiutil.copyFile(self.cover_image_path, cache_file)
-    self:recordAppliedCover(cache_file)
     self:updatePocketBookBootLogo()
     self:cleanCache()
 end
@@ -287,7 +236,7 @@ end
 
 function CoverImage:onReaderReady(doc_settings)
     logger.dbg("CoverImage: onReaderReady")
-    UIManager:tickAfterNext(self.createCoverImage, self, doc_settings)
+    self:createCoverImage(doc_settings)
 end
 
 function CoverImage:onSetRotationMode(rotation)
@@ -415,7 +364,6 @@ end
 function CoverImage:migrateCover(old_file, new_file)
     if old_file ~= new_file then
         os.rename(old_file, new_file)
-        self:clearAppliedCover()
     end
 end
 

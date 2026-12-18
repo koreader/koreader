@@ -1,300 +1,76 @@
 describe("CoverImage plugin", function()
-    local CoverImage
-    local DocSettings
-    local FileManagerBookInfo
-    local G_reader_settings_backup
-    local UIManager
-    local ffiutil
-    local lfs
-    local util
-
-    local temp_dir
-    local cover_path
-    local cache_dir
-    local fallback_path
-    local book_path
-
-    local plugin
-    local doc_settings
-    local cache_file
-    local custom_stub
-    local get_cover_stub
-    local boot_spy
-    local copy_spy
-
-    local function writeFile(path, content)
-        local dir = path:match("^(.*)/[^/]+$")
-        if dir and lfs.attributes(dir, "mode") ~= "directory" then
-            util.makePath(dir)
-        end
-        local fh = assert(io.open(path, "wb"))
-        fh:write(content)
-        fh:close()
-    end
-
-    local function readFile(path)
-        local fh = assert(io.open(path, "rb"))
-        local content = fh:read("*a")
-        fh:close()
-        return content
-    end
-
-    local function makeDocSettings(excluded)
-        return {
-            nilOrFalse = function(_, key)
-                if key == "exclude_cover_image" then
-                    return not excluded
-                end
-                return true
-            end,
-        }
-    end
-
-    local function createPlugin(doc_path)
-        return CoverImage:new{
-            ui = {
-                document = {
-                    file = doc_path or book_path,
-                },
-                doc_settings = doc_settings,
-                menu = {
-                    registerToMainMenu = function() end,
-                },
-            },
-        }
-    end
+    local CoverImage, FileManagerBookInfo, ffiutil, lfs
+    local temp_dir, cover_path
+    local plugin, doc_settings, cache_file
 
     setup(function()
         require("commonrequire")
-        DocSettings = require("docsettings")
         FileManagerBookInfo = require("apps/filemanager/filemanagerbookinfo")
-        UIManager = require("ui/uimanager")
         ffiutil = require("ffi/util")
         lfs = require("libs/libkoreader-lfs")
-        util = require("util")
         CoverImage = dofile("plugins/coverimage.koplugin/main.lua")
     end)
 
     before_each(function()
-        temp_dir = "/tmp/koreader_coverimage_spec_" .. tostring(os.time()) .. "_" .. tostring(math.random(100000, 999999))
+        temp_dir = os.tmpname()
+        os.remove(temp_dir)
+        lfs.mkdir(temp_dir)
         cover_path = temp_dir .. "/cover.png"
-        cache_dir = temp_dir .. "/cache/"
-        fallback_path = temp_dir .. "/fallback.png"
-        book_path = temp_dir .. "/books/sample.epub"
-        util.makePath(temp_dir .. "/books")
-        util.makePath(cache_dir)
-        writeFile(book_path, "dummy-book")
-        writeFile(fallback_path, "fallback-bytes")
-
-        G_reader_settings_backup = {
-            cover_image_enabled = G_reader_settings:readSetting("cover_image_enabled"),
-            cover_image_path = G_reader_settings:readSetting("cover_image_path"),
-            cover_image_cache_path = G_reader_settings:readSetting("cover_image_cache_path"),
-            cover_image_fallback = G_reader_settings:readSetting("cover_image_fallback"),
-            cover_image_fallback_path = G_reader_settings:readSetting("cover_image_fallback_path"),
-            cover_image_background = G_reader_settings:readSetting("cover_image_background"),
-            cover_image_format = G_reader_settings:readSetting("cover_image_format"),
-            cover_image_last_applied = G_reader_settings:readSetting("cover_image_last_applied"),
-        }
 
         G_reader_settings:makeTrue("cover_image_enabled")
         G_reader_settings:saveSetting("cover_image_path", cover_path)
-        G_reader_settings:saveSetting("cover_image_cache_path", cache_dir)
-        G_reader_settings:makeFalse("cover_image_fallback")
-        G_reader_settings:saveSetting("cover_image_fallback_path", fallback_path)
-        G_reader_settings:saveSetting("cover_image_background", "none")
-        G_reader_settings:saveSetting("cover_image_format", "auto")
+        G_reader_settings:saveSetting("cover_image_cache_path", temp_dir .. "/cache/")
         G_reader_settings:delSetting("cover_image_last_applied")
 
-        doc_settings = makeDocSettings(false)
-        plugin = createPlugin()
-        cache_file = plugin:getCacheFile(nil)
+        doc_settings = {
+            nilOrFalse = function() return true end,
+            getCustomCoverFile = function() return false end,
+        }
+        plugin = CoverImage:new{
+            ui = {
+                document = { file = temp_dir .. "/sample.epub" },
+                doc_settings = doc_settings,
+                menu = { registerToMainMenu = function() end },
+            },
+        }
+        cache_file = plugin:getCacheFile()
+        local fh = assert(io.open(cache_file, "wb"))
+        fh:write("cached-cover")
+        fh:close()
 
-        custom_stub = stub(DocSettings, "findCustomCoverFile")
-        custom_stub.returns(nil)
-        get_cover_stub = stub(FileManagerBookInfo, "getCoverImage")
-        get_cover_stub.invokes(function()
-            error("getCoverImage should not be called on cache hit")
-        end)
-        boot_spy = stub(plugin, "updatePocketBookBootLogo")
-        copy_spy = spy.on(ffiutil, "copyFile")
+        stub(FileManagerBookInfo, "getCoverImage")
+        stub(plugin, "updatePocketBookBootLogo")
+        spy.on(ffiutil, "copyFile")
     end)
 
     after_each(function()
-        copy_spy:revert()
-        boot_spy:revert()
-        get_cover_stub:revert()
-        custom_stub:revert()
-
-        for k, v in pairs(G_reader_settings_backup) do
-            if v == nil then
-                G_reader_settings:delSetting(k)
-            else
-                G_reader_settings:saveSetting(k, v)
-            end
-        end
-        if temp_dir and lfs.attributes(temp_dir, "mode") == "directory" then
-            ffiutil.purgeDir(temp_dir)
-        end
+        FileManagerBookInfo.getCoverImage:revert()
+        ffiutil.copyFile:revert()
+        ffiutil.purgeDir(temp_dir)
     end)
 
-    it("should copy from cache without decoding when cover is cached and not yet applied", function()
-        writeFile(cache_file, "cached-cover-payload")
-
+    it("should apply a cached cover without decoding", function()
         plugin:createCoverImage(doc_settings)
 
-        assert.spy(get_cover_stub).was_not_called()
-        assert.spy(copy_spy).was_called_with(cache_file, cover_path)
-        assert.spy(boot_spy).was_called(1)
-        assert.are.same("cached-cover-payload", readFile(cover_path))
-        assert.is_true(plugin:isCoverUpToDate(cache_file))
+        assert.stub(FileManagerBookInfo.getCoverImage).was_not_called()
+        assert.spy(ffiutil.copyFile).was_called_with(cache_file, cover_path)
+        assert.stub(plugin.updatePocketBookBootLogo).was_called(1)
     end)
 
-    it("should skip copy and boot logo update when applied cover matches cache and stat", function()
-        local touch_spy = spy.on(lfs, "touch")
-        finally(function()
-            touch_spy:revert()
-        end)
-
-        writeFile(cache_file, "cached-cover-payload")
-
-        -- First application populates cover_path and cover_image_last_applied.
+    it("should not reapply the cover it applied last", function()
         plugin:createCoverImage(doc_settings)
-        assert.spy(boot_spy).was_called(1)
-        assert.spy(get_cover_stub).was_not_called()
-
-        copy_spy:clear()
-        boot_spy:clear()
-        touch_spy:clear()
-
-        -- Second run on same book should touch cache but skip copy and boot logo update.
         plugin:createCoverImage(doc_settings)
-        assert.spy(get_cover_stub).was_not_called()
-        assert.spy(touch_spy).was_called_with(cache_file)
-        assert.spy(copy_spy).was_not_called()
-        assert.spy(boot_spy).was_not_called()
+
+        assert.spy(ffiutil.copyFile).was_called(1)
+        assert.stub(plugin.updatePocketBookBootLogo).was_called(1)
     end)
 
-    it("should tolerate FAT32 2-second mtime truncation across remount", function()
-        writeFile(cache_file, "cached-cover-payload")
+    it("should reapply the cover after cleanup", function()
         plugin:createCoverImage(doc_settings)
-        assert.spy(boot_spy).was_called(1)
-
-        local mtime = lfs.attributes(cover_path, "modification")
-        local even_mtime = mtime - (mtime % 2)
-        lfs.touch(cover_path, even_mtime, even_mtime)
-        G_reader_settings:saveSetting("cover_image_last_applied", {
-            cache_file = cache_file,
-            cover_image_path = cover_path,
-            modification = even_mtime + 1,
-        })
-
-        copy_spy:clear()
-        boot_spy:clear()
-
-        assert.is_true(plugin:isCoverUpToDate(cache_file))
-        plugin:createCoverImage(doc_settings)
-        assert.spy(copy_spy).was_not_called()
-        assert.spy(boot_spy).was_not_called()
-
-        lfs.touch(cover_path, even_mtime + 2, even_mtime + 2)
-        assert.is_false(plugin:isCoverUpToDate(cache_file))
-    end)
-
-    it("should re-apply cached cover when cover file is externally modified or removed", function()
-        writeFile(cache_file, "cached-cover-payload")
-        plugin:createCoverImage(doc_settings)
-        assert.spy(boot_spy).was_called(1)
-
-        -- Modify cover file externally.
-        local orig_mtime = lfs.attributes(cover_path, "modification")
-        writeFile(cover_path, "changed")
-        lfs.touch(cover_path, orig_mtime - 60, orig_mtime - 60)
-        assert.is_false(plugin:isCoverUpToDate(cache_file))
-        plugin:createCoverImage(doc_settings)
-        assert.spy(boot_spy).was_called(2)
-        assert.are.same("cached-cover-payload", readFile(cover_path))
-
-        -- Remove cover file externally.
-        os.remove(cover_path)
-        assert.is_false(plugin:isCoverUpToDate(cache_file))
-        plugin:createCoverImage(doc_settings)
-        assert.spy(boot_spy).was_called(3)
-        assert.are.same("cached-cover-payload", readFile(cover_path))
-    end)
-
-    it("should clear applied cover tracking on cleanup, migrate, and write error", function()
-        local show_stub = stub(UIManager, "show")
-        finally(function()
-            show_stub:revert()
-        end)
-
-        writeFile(cache_file, "cached-cover-payload")
-        plugin:createCoverImage(doc_settings)
-        assert.is_table(G_reader_settings:readSetting("cover_image_last_applied"))
-
-        -- Cleanup removes cover_path (when fallback disabled) and clears applied cover state.
         plugin:cleanUpImage()
-        assert.is_nil(G_reader_settings:readSetting("cover_image_last_applied"))
-        assert.is_nil(lfs.attributes(cover_path, "mode"))
-
-        -- Re-apply then migrate clears applied cover state.
-        plugin:createCoverImage(doc_settings)
-        assert.is_table(G_reader_settings:readSetting("cover_image_last_applied"))
-        local migrated_path = temp_dir .. "/migrated_cover.png"
-        plugin:migrateCover(cover_path, migrated_path)
-        assert.is_nil(G_reader_settings:readSetting("cover_image_last_applied"))
-        assert.are.same("cached-cover-payload", readFile(migrated_path))
-
-        -- Write failure clears applied cover state and does not populate cache or update boot logo.
-        G_reader_settings:saveSetting("cover_image_last_applied", {
-            cache_file = cache_file,
-            cover_image_path = cover_path,
-            modification = 1,
-        })
-        os.remove(cache_file)
-        plugin.cover_image_path = cover_path
-        local mock_bb = {
-            getWidth = function() return 120 end,
-            getHeight = function() return 160 end,
-            writeToFile = function() return false end,
-            free = spy.new(function() end),
-        }
-        get_cover_stub.invokes(function()
-            return mock_bb, nil
-        end)
-
-        boot_spy:clear()
-        plugin:createCoverImage(doc_settings)
-        assert.spy(show_stub).was_called(1)
-        assert.spy(mock_bb.free).was_called(1)
-        assert.is_nil(G_reader_settings:readSetting("cover_image_last_applied"))
-        assert.is_nil(lfs.attributes(cache_file, "mode"))
-        assert.spy(boot_spy).was_not_called()
-    end)
-
-    it("should reuse embedded cache and free decoded image when custom cover falls back", function()
-        local custom_cover = temp_dir .. "/books/cover.jpg"
-        writeFile(custom_cover, "corrupt-custom-cover")
-
-        local embedded_cache = plugin:getCacheFile(nil)
-        writeFile(embedded_cache, "embedded-cached-bytes")
-
-        local fake_bb = {
-            free = spy.new(function() end),
-        }
-        custom_stub.returns(custom_cover)
-        get_cover_stub.invokes(function()
-            return fake_bb, nil
-        end)
-
         plugin:createCoverImage(doc_settings)
 
-        assert.spy(get_cover_stub).was_called(1)
-        assert.spy(fake_bb.free).was_called(1)
-        assert.spy(copy_spy).was_called_with(embedded_cache, cover_path)
-        assert.spy(boot_spy).was_called(1)
-        assert.are.same("embedded-cached-bytes", readFile(cover_path))
-        assert.is_true(plugin:isCoverUpToDate(embedded_cache))
+        assert.spy(ffiutil.copyFile).was_called(2)
+        assert.stub(plugin.updatePocketBookBootLogo).was_called(2)
     end)
 end)
