@@ -1,0 +1,314 @@
+diff --git a/crengine/include/lvfntman.h b/crengine/include/lvfntman.h
+index c79a4a0..80ceb5b 100644
+--- a/crengine/include/lvfntman.h
++++ b/crengine/include/lvfntman.h
+@@ -1296,6 +1296,12 @@ LVFontRef LVCreateFontTransform( LVFontRef baseFont, int transformFlags );
+ /// current font manager pointer
+ extern LVFontManager * fontMan;
+ 
++/// Vertical writing (CJK tategaki) support: when enabled, glyphs are
++/// rasterized rotated 90° counter-clockwise, so that a page buffer rotated
++/// 90° clockwise shows upright characters in vertical columns.
++void SetVerticalWritingMode(bool enable);
++bool GetVerticalWritingMode();
++
+ /// initializes font manager
+ bool InitFontManager( lString8 path );
+ 
+diff --git a/crengine/src/lvfntman.cpp b/crengine/src/lvfntman.cpp
+index 8fbde75..27bda0e 100644
+--- a/crengine/src/lvfntman.cpp
++++ b/crengine/src/lvfntman.cpp
+@@ -81,6 +81,53 @@
+ #endif
+ 
+ #if USE_FREETYPE==1
++// CJK vertical writing support. When enabled, every glyph is rasterized
++// rotated 90° counter-clockwise (see LVFreeTypeFace::updateTransform and
++// the glyph origin adjustments below). The page is then rotated 90°
++// clockwise when blitted, which brings glyphs back upright and turns
++// horizontal lines into top-to-bottom, right-to-left columns.
++static bool g_vertical_writing = false;
++
++void SetVerticalWritingMode(bool enable) {
++    g_vertical_writing = enable;
++}
++
++bool GetVerticalWritingMode() {
++    return g_vertical_writing;
++}
++
++// In vertical writing, halfwidth ASCII (letters, digits, punctuation) is NOT
++// rotated: the 90° clockwise rotation of the whole page then lays those
++// glyphs on their side, the usual way Latin text appears in vertical CJK
++// books. This also avoids upright digits being cramped together, as their
++// horizontal advance (much smaller than their height) would become their
++// vertical pitch.
++static inline bool verticalKeepSideways(lChar32 ch) {
++    return ch >= 0x0020 && ch <= 0x007E;
++}
++
++// Traditional CJK vertical typesetting draws ，。、etc. in the upper-right
++// corner of their em square, while in horizontal text they sit at the lower
++// left. Glyphs are laid out on a horizontal page that is later rotated 90°
++// clockwise, so "upper right" corresponds to moving the glyph up within its
++// line box (i.e. towards the right edge of the resulting column).
++// Returns the logical y offset to apply when drawing the glyph.
++static inline int verticalPunctOffset(lChar32 ch, int em) {
++    switch (ch) {
++        case 0x3001: // 、
++        case 0x3002: // 。
++        case 0xFF0C: // ，
++        case 0xFF0E: // ．
++        case 0xFF1A: // ：
++        case 0xFF1B: // ；
++        case 0xFF01: // ！
++        case 0xFF1F: // ？
++            return -(em / 2);
++        default:
++            return 0;
++    }
++}
++
+ // These svg path helpers are for use by LVFreeTypeFace->collectGlyphSVGPath()
+ 
+ #if USE_HARFBUZZ!=1
+@@ -1149,14 +1196,19 @@ static LVFontGlyphCacheItem * newItem( LVFontLocalGlyphCache * local_cache, lCha
+                 cr_correct_gamma_buf(item->bmp, w*h, gammaIndex);
+         }
+     }
+-    item->origin_x =   (lInt16)slot->bitmap_left;
++    // In vertical writing mode the glyph is rotated 90° CCW, so its left
++    // bearing points along the vertical (column) direction: reset it so that
++    // each glyph starts at its pen position and stays inside its cell.
++    // (Not done for halfwidth ASCII, which is kept unrotated and ends up
++    // sideways after the page rotation.)
++    item->origin_x =   (lInt16)( g_vertical_writing && !verticalKeepSideways(ch) ? 0 : slot->bitmap_left );
+     item->origin_y =   (lInt16)slot->bitmap_top;
+     item->advance =    (lUInt16)(FONT_METRIC_TO_PX( myabs(slot->metrics.horiAdvance) ));
+     return item;
+ }
+ 
+ #if USE_HARFBUZZ==1
+-static LVFontGlyphCacheItem * newItem(LVFontLocalGlyphCache *local_cache, lUInt32 index, FT_GlyphSlot slot )
++static LVFontGlyphCacheItem * newItem(LVFontLocalGlyphCache *local_cache, lUInt32 index, FT_GlyphSlot slot, lChar32 ch )
+ {
+     FONT_LOCAL_GLYPH_CACHE_GUARD
+     FT_Bitmap*  bitmap = &slot->bitmap;
+@@ -1200,7 +1252,12 @@ static LVFontGlyphCacheItem * newItem(LVFontLocalGlyphCache *local_cache, lUInt3
+                 cr_correct_gamma_buf(item->bmp, w*h, gammaIndex);
+         }
+     }
+-    item->origin_x =   (lInt16)slot->bitmap_left;
++    // In vertical writing mode the glyph is rotated 90° CCW, so its left
++    // bearing points along the vertical (column) direction: reset it so that
++    // each glyph starts at its pen position and stays inside its cell.
++    // (Not done for halfwidth ASCII, which is kept unrotated and ends up
++    // sideways after the page rotation.)
++    item->origin_x =   (lInt16)( g_vertical_writing && !verticalKeepSideways(ch) ? 0 : slot->bitmap_left );
+     item->origin_y =   (lInt16)slot->bitmap_top;
+     item->advance =    (lUInt16)(FONT_METRIC_TO_PX( myabs(slot->metrics.horiAdvance) ));
+     return item;
+@@ -2631,7 +2688,7 @@ public:
+             // But it feels this is now fine after switching to FT_LOAD_TARGET_LIGHT.
+             // flags |= FT_LOAD_NO_AUTOHINT | FT_LOAD_NO_HINTING;
+         }
+-        updateTransform(); // no-op
++        updateTransform(code); // rotate for vertical writing (except halfwidth ASCII)
+         int error = FT_Load_Glyph(
+             _face,          /* handle to face object */
+             glyph_index,   /* glyph index           */
+@@ -2707,7 +2764,7 @@ public:
+ 
+         glyph->blackBoxX = (lUInt16)( FONT_METRIC_TO_PX( _slot->metrics.width ) );
+         glyph->blackBoxY = (lUInt16)( FONT_METRIC_TO_PX( _slot->metrics.height ) );
+-        glyph->originX =   (lInt16)( FONT_METRIC_TO_PX( _slot->metrics.horiBearingX ) );
++        glyph->originX =   (lInt16)( g_vertical_writing && !verticalKeepSideways(code) ? 0 : FONT_METRIC_TO_PX( _slot->metrics.horiBearingX ) );
+         glyph->originY =   (lInt16)( FONT_METRIC_TO_PX( _slot->metrics.horiBearingY ) );
+         glyph->width =     (lUInt16)( FONT_METRIC_TO_PX( myabs(_slot->metrics.horiAdvance) ) );
+         if (glyph->blackBoxX == 0) // If a glyph has no blackbox (a spacing
+@@ -3620,12 +3677,24 @@ public:
+         return 0;
+     }
+ 
+-    void updateTransform() { // called, but no-op
+-        // static void * transformOwner = NULL;
+-        // if ( transformOwner!=this ) {
+-        //     FT_Set_Transform(_face, &_matrix, NULL);
+-        //     transformOwner = this;
+-        // }
++    void updateTransform(lChar32 ch = 0x4E00) {
++        // For vertical writing, rasterize glyphs rotated 90° counter-clockwise.
++        // Combined with the 90° clockwise rotation of the page done in
++        // drawCurrentPage(), this keeps CJK glyphs upright while they are
++        // laid out in top-to-bottom columns.
++        // Halfwidth ASCII is left unrotated, and ends up sideways after the
++        // page rotation (see verticalKeepSideways()).
++        if ( g_vertical_writing && !verticalKeepSideways(ch) ) {
++            FT_Matrix m;
++            m.xx = 0;
++            m.xy = -(1<<16);
++            m.yx = (1<<16);
++            m.yy = 0;
++            FT_Set_Transform(_face, &m, NULL);
++        }
++        else {
++            FT_Set_Transform(_face, NULL, NULL);
++        }
+     }
+ 
+     /** \brief get glyph item
+@@ -3674,7 +3743,7 @@ public:
+             }
+ 
+             /* load glyph image into the slot (erase previous one) */
+-            updateTransform(); // no-op
++            updateTransform(ch);
+             int error = FT_Load_Glyph( _face, /* handle to face object */
+                     ch_glyph_index,           /* glyph index           */
+                     rend_flags );             /* load flags, see below */
+@@ -3727,7 +3796,7 @@ public:
+     }
+ 
+ #if USE_HARFBUZZ==1
+-    LVFontGlyphCacheItem * getGlyphByIndex(lUInt32 index) {
++    LVFontGlyphCacheItem * getGlyphByIndex(lUInt32 index, lChar32 ch = 0) {
+         //FONT_GUARD
+         LVFontGlyphCacheItem *item = _glyph_cache2.getByIndex(index);
+         if (!item) {
+@@ -3754,7 +3823,7 @@ public:
+             }
+ 
+             /* load glyph image into the slot (erase previous one) */
+-            updateTransform(); // no-op
++            updateTransform(ch);
+             int error = FT_Load_Glyph( _face, /* handle to face object */
+                     index,                    /* glyph index           */
+                     rend_flags );             /* load flags, see below */
+@@ -3801,19 +3870,19 @@ public:
+                 }
+             }
+ 
+-            item = newItem(&_glyph_cache2, index, _slot);
++            item = newItem(&_glyph_cache2, index, _slot, ch);
+             if (item)
+                 _glyph_cache2.put(item);
+         }
+         return item;
+     }
+ 
+-    LVFontGlyphCacheItem * getGlyphByIndexSubpixel(lUInt32 index, int phase_step, int phase_count) {
++    LVFontGlyphCacheItem * getGlyphByIndexSubpixel(lUInt32 index, int phase_step, int phase_count, lChar32 ch = 0) {
+         if (phase_count <= 1 || _drawMonochrome )
+             return NULL;
+         // Phase zero has no outline translation, so reuse the normal bitmap.
+         if (phase_step == 0)
+-            return getGlyphByIndex(index);
++            return getGlyphByIndex(index, ch);
+         if (phase_step < 0)
+             return NULL;
+ 
+@@ -3852,7 +3921,7 @@ public:
+             if ( FT_HAS_COLOR(_face) && _hintingMode != HINTING_MODE_DISABLED )
+                 rend_flags |= FT_LOAD_COLOR;
+ 
+-            updateTransform();
++            updateTransform(ch);
+             int error = FT_Load_Glyph( _face, index, rend_flags );
+             if ( error == FT_Err_Execution_Too_Long && _hintingMode == HINTING_MODE_BYTECODE_INTERPRETOR ) {
+                 rend_flags |= FT_LOAD_NO_HINTING;
+@@ -3888,7 +3957,7 @@ public:
+                 }
+             }
+ 
+-            item = newItem(&_glyph_cache2, cache_index, _slot);
++            item = newItem(&_glyph_cache2, cache_index, _slot, ch);
+             if (item)
+                 _glyph_cache2.put(item);
+         }
+@@ -4677,8 +4746,12 @@ public:
+                             continue;
+                         }
+                         LVFontGlyphCacheItem *item = NULL;
++                        // Source char of this glyph, needed for the vertical
++                        // writing per-char rotation decision.
++                        lChar32 glyph_ch = glyph_info[i].cluster < (unsigned)len
++                                ? text[glyph_info[i].cluster] : (lChar32)0;
+                         if ( transform_stretch ) {
+-                            item = getGlyphByIndex(glyph_info[i].codepoint);
++                            item = getGlyphByIndex(glyph_info[i].codepoint, glyph_ch);
+                             if (item) {
+                                 // Stretched drawing of glyph to the x/y/w/h provided (used with MathML)
+                                 // Split the targeted width to each glyph in case we have more than one
+@@ -4702,12 +4775,12 @@ public:
+                             int phase_step = FONT_METRIC_SUBPIXEL_PHASE_STEP(x_64 + glyph_pos[i].x_offset,
+                                                             fractional_positioning_granularity, draw_x);
+                             item = getGlyphByIndexSubpixel(glyph_info[i].codepoint,
+-                                                            phase_step, fractional_positioning_granularity);
++                                                            phase_step, fractional_positioning_granularity, glyph_ch);
+                         }
+                         if (!item) {
+                             // Bitmap/color/monochrome glyphs cannot represent a phase,
+                             // so use the normal cache entry and rounded placement.
+-                            item = getGlyphByIndex(glyph_info[i].codepoint);
++                            item = getGlyphByIndex(glyph_info[i].codepoint, glyph_ch);
+                             use_subpixel_glyph = false;
+                             draw_x = x;
+                         }
+@@ -4789,10 +4862,15 @@ public:
+                                 }
+                                 draw_x = x;
+                         }
++                        // Vertical writing: nudge CJK punctuation towards the
++                        // upper-right corner of its cell (right edge of the column).
++                        int voff = 0;
++                        if ( g_vertical_writing && glyph_info[i].cluster < (unsigned)len )
++                            voff = verticalPunctOffset( text[glyph_info[i].cluster], _size );
+                         if (!use_subpixel_glyph) {
+                             drawGlyphItem(buf,
+                                       draw_x + item->origin_x + FONT_METRIC_TO_PX(glyph_pos[i].x_offset),
+-                                      y + _baseline - item->origin_y - FONT_METRIC_TO_PX(glyph_pos[i].y_offset),
++                                      y + _baseline - item->origin_y - FONT_METRIC_TO_PX(glyph_pos[i].y_offset) + voff,
+                                       item, palette);
+                             x += w;
+                             x_64 = x * 64;
+@@ -4802,7 +4880,7 @@ public:
+                             // (x_offset was already accounted for when computing phase_step)
+                             drawGlyphItem(buf,
+                                       draw_x + item->origin_x,
+-                                      y + _baseline - item->origin_y - FONT_METRIC_TO_PX(glyph_pos[i].y_offset),
++                                      y + _baseline - item->origin_y - FONT_METRIC_TO_PX(glyph_pos[i].y_offset) + voff,
+                                       item, palette);
+                             x_64 += w_64;
+                             x = FONT_METRIC_TO_PX(x_64);
+@@ -4846,7 +4924,7 @@ public:
+                         int phase_step = FONT_METRIC_SUBPIXEL_PHASE_STEP(x_64,
+                                                 fractional_positioning_granularity, draw_x);
+                         item = getGlyphByIndexSubpixel(hyphen_index,
+-                                                phase_step, fractional_positioning_granularity);
++                                                phase_step, fractional_positioning_granularity, ch);
+                     }
+                 }
+                 if (!item) {
+@@ -4966,8 +5044,9 @@ public:
+                             x += (posInfo.width * cjk_width_scale_percent / 100 - posInfo.width) / 2;
+                             cjk_dx = x0 + width - x - posInfo.width;
+                         }
++                        int voff = g_vertical_writing ? verticalPunctOffset(ch, _size) : 0;
+                         drawGlyphItem(buf, x + item->origin_x + posInfo.offset,
+-                            y + _baseline - item->origin_y,
++                            y + _baseline - item->origin_y + voff,
+                             item, palette);
+                         // Assume zero advance means it's a diacritic, and we should not apply
+                         // any letter spacing on this char (now, and when justifying)
+@@ -5091,8 +5170,9 @@ public:
+                         x += (w * cjk_width_scale_percent / 100 - w) / 2;
+                         w = x0 + width - x;
+                     }
++                    int voff = g_vertical_writing ? verticalPunctOffset(ch, _size) : 0;
+                     drawGlyphItem(buf, x + FONT_METRIC_TO_PX(kerning) + item->origin_x,
+-                        y + _baseline - item->origin_y,
++                        y + _baseline - item->origin_y + voff,
+                         item, palette);
+ 
+                     // Assume zero advance means it's a diacritic, and we should not apply
