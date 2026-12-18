@@ -20,6 +20,32 @@ local Screen = Device.screen
 local Keyboard -- Conditional instantiation
 local FocusManagerInstance -- Delayed instantiation
 
+-- Android system (IME) keyboard, used instead of the built-in virtual keyboard
+-- when the "android_system_keyboard" setting is enabled.
+local android_bridge
+local android_bridge_checked = false
+local SYSTEM_KEYBOARD_POLL_INTERVAL = 0.15
+
+local function getAndroidBridge()
+    if not android_bridge_checked then
+        android_bridge_checked = true
+        if Device:isAndroid() then
+            local ok, mod = pcall(require, "android")
+            if ok and mod and mod.showSystemKeyboard then
+                android_bridge = mod
+            end
+        end
+    end
+    return android_bridge
+end
+
+local function useSystemKeyboard()
+    if not G_reader_settings:isTrue("android_system_keyboard") then
+        return false
+    end
+    return getAndroidBridge() ~= nil
+end
+
 local InputText = InputContainer:extend{
     text = "",
     hint = "",
@@ -981,19 +1007,83 @@ dbg:guard(InputText, "onTextInput",
     end)
 
 function InputText:onShowKeyboard(ignore_first_hold_release)
+    if useSystemKeyboard() then
+        self:showSystemKeyboard()
+        return true
+    end
     if self.keyboard then
         self.keyboard:showKeyboard(ignore_first_hold_release)
     end
     return true
 end
 
+-- Hand the text entry over to the Android system keyboard (IME).
+function InputText:showSystemKeyboard()
+    -- The built-in keyboard would cover the page, so hide it.
+    if self.keyboard then
+        self.keyboard:hideKeyboard()
+    end
+    self._system_keyboard_token = (self._system_keyboard_token or 0) + 1
+    local token = self._system_keyboard_token
+    self._system_keyboard_active = true
+    local multiline = true
+    if self.parent and self.parent.allow_newline ~= nil then
+        multiline = self.parent.allow_newline and true or false
+    end
+    android_bridge.showSystemKeyboard(self:getText() or "", self.hint or "", multiline)
+    self:scheduleSystemKeyboardPoll(token)
+end
+
+function InputText:scheduleSystemKeyboardPoll(token)
+    UIManager:scheduleIn(SYSTEM_KEYBOARD_POLL_INTERVAL, function()
+        self:pollSystemKeyboard(token)
+    end)
+end
+
+function InputText:pollSystemKeyboard(token)
+    if not self._system_keyboard_active or token ~= self._system_keyboard_token then
+        return -- widget closed or keyboard re-shown in the meantime
+    end
+    if android_bridge.hasSystemKeyboardChanged() then
+        local text = android_bridge.getSystemKeyboardText() or ""
+        if text ~= (self:getText() or "") then
+            self.charpos = nil -- let the cursor go to the end of the new text
+            self:setText(text, true)
+            self.is_text_edited = true
+            self:checkTextEditability()
+            -- The system keyboard keeps its own cursor, mirror it at the end.
+            self.charpos = #self.charlist + 1
+        end
+    end
+    if android_bridge.hasSystemKeyboardClosed() then
+        self._system_keyboard_active = false
+        return
+    end
+    self:scheduleSystemKeyboardPoll(token)
+end
+
 function InputText:onCloseKeyboard()
+    if self._system_keyboard_active then
+        self:closeSystemKeyboard()
+        return
+    end
     if self.keyboard then
         self.keyboard:hideKeyboard()
     end
 end
 
+function InputText:closeSystemKeyboard()
+    self._system_keyboard_active = false
+    self._system_keyboard_token = (self._system_keyboard_token or 0) + 1
+    if android_bridge then
+        android_bridge.hideSystemKeyboard()
+    end
+end
+
 function InputText:isKeyboardVisible()
+    if self._system_keyboard_active then
+        return android_bridge.isSystemKeyboardOpen() and true or false
+    end
     if self.keyboard then
         return self.keyboard:isVisible()
     end
@@ -1021,6 +1111,9 @@ function InputText:lockKeyboard(toggle)
 end
 
 function InputText:onCloseWidget()
+    if self._system_keyboard_active then
+        self:closeSystemKeyboard()
+    end
     if self.keyboard then
         self.keyboard:free()
     end
@@ -1037,7 +1130,15 @@ function InputText:getLineHeight()
 end
 
 function InputText:getKeyboardDimen()
-    return self.readonly and Geom:new{w = 0, h = 0} or self.keyboard.dimen
+    if self.readonly then
+        return Geom:new{w = 0, h = 0}
+    end
+    if self._system_keyboard_active then
+        -- The system keyboard is drawn by Android on top of our window,
+        -- don't reserve any space for it in our own layout.
+        return Geom:new{w = 0, h = 0}
+    end
+    return self.keyboard.dimen
 end
 
 -- calculate current and last (original) line numbers

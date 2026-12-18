@@ -1,0 +1,312 @@
+diff --git a/cre.cpp b/cre.cpp
+index bec0e5c..825732e 100644
+--- a/cre.cpp
++++ b/cre.cpp
+@@ -415,8 +415,44 @@ CreCallbackForwarder * cre_callback_forwarder = NULL;
+ typedef struct CreDocument {
+ 	LVDocView *text_view;
+ 	ldomDocument *dom_doc;
++	bool vertical_writing; // Chinese/Japanese vertical writing (tategaki)
+ } CreDocument;
+ 
++// Vertical writing (tategaki) coordinate mapping.
++// In vertical mode, the text view is sized to a "logical page" rotated 90°
++// (logical width = screen height, logical height = screen width) and rendered,
++// then the whole page is rotated 90° clockwise into the screen buffer (see
++// drawCurrentPage: dest = (w - 1 - logicalY, logicalX)).
++// Points and boxes exchanged with the frontend are in screen coordinates,
++// while the document lives in logical coordinates:
++//   screen.x = screenWidth - 1 - logical.y ; screen.y = logical.x
++// The logical page height equals the screen (buffer) width.
++static inline int vertScreenWidth(CreDocument *doc) {
++	return doc->text_view->GetHeight();
++}
++
++// Map a point from screen/view coordinates to logical window coordinates.
++static inline void vertScreenToLogical(CreDocument *doc, int &x, int &y) {
++	if ( doc->vertical_writing ) {
++		int lx = y;
++		y = vertScreenWidth(doc) - 1 - x;
++		x = lx;
++	}
++}
++
++// Map a rect (x0,y0,x1,y1) from logical window coordinates to screen coords.
++static inline void vertLogicalRectToScreen(CreDocument *doc, int &x0, int &y0, int &x1, int &y1) {
++	if ( doc->vertical_writing ) {
++		int w = vertScreenWidth(doc);
++		int nx0 = w - 1 - y1;
++		int nx1 = w - 1 - y0;
++		y0 = x0;
++		y1 = x1;
++		x0 = nx0;
++		x1 = nx1;
++	}
++}
++
+ static int setCallback(lua_State *L) {
+     CreDocument *doc = (CreDocument*) luaL_checkudata(L, 1, "credocument");
+     if ( cre_callback_forwarder == NULL ) {
+@@ -472,6 +508,7 @@ static int newDocView(lua_State *L) {
+ 	luaL_getmetatable(L, "credocument");
+ 	lua_setmetatable(L, -2);
+ 
++	doc->vertical_writing = false;
+ 	doc->text_view = new LVDocView(-1, true); // bitsPerPixel=-1, noDefaultDocument=true
+ 	//doc->text_view->setBackgroundColor(0xFFFFFF);
+ 	//doc->text_view->setTextColor(0x000000);
+@@ -1660,6 +1697,25 @@ static int setViewDimen(lua_State *L) {
+ 	return 0;
+ }
+ 
++// Toggle CJK vertical writing (tategaki) for this document.
++// Glyphs are rendered rotated 90° CCW by crengine, and drawCurrentPage()
++// rotates the whole page buffer 90° CW into the real (portrait) buffer, so
++// characters end up upright in top-to-bottom, right-to-left columns.
++static int setVerticalWriting(lua_State *L) {
++	CreDocument *doc = (CreDocument*) luaL_checkudata(L, 1, "credocument");
++	bool enable = lua_toboolean(L, 2);
++
++	doc->vertical_writing = enable;
++	SetVerticalWritingMode(enable);
++	// Glyph bitmaps are cached rotated/unrotated: drop them so that the
++	// new mode is honored.
++	if (fontMan != NULL) {
++		fontMan->clearGlyphCache();
++	}
++	doc->text_view->setPageHeaderInfo(0); // no rotated page header
++	return 0;
++}
++
+ static int setHeaderInfo(lua_State *L) {
+ 	CreDocument *doc = (CreDocument*) luaL_checkudata(L, 1, "credocument");
+ 	int info = luaL_checkint(L, 2);
+@@ -2013,6 +2069,8 @@ static int getLinkFromPosition(lua_State *L) {
+ 		forTextSelection = lua_toboolean(L, 4);
+ 	}
+ 
++	// Map screen coordinates to logical layout coordinates in vertical mode
++	vertScreenToLogical(doc, x, y);
+ 	lvPoint pt(x, y);
+ 	ldomXPointer p = doc->text_view->getNodeByPoint(pt, true, forTextSelection);
+ 	ldomXPointer a_p;
+@@ -2035,6 +2093,8 @@ static int getWordFromPosition(lua_State *L) {
+ 	int x_offset = margin.left;
+ 	int y_offset = tv->GetPos() - (tv->getPageHeaderHeight() + margin.top) * (tv->getViewMode()==DVM_PAGES);
+ 
++	// Map screen coordinates to logical layout coordinates in vertical mode
++	vertScreenToLogical(doc, x, y);
+ 	LVPageWordSelector sel(tv);
+ 	sel.selectWord(x - x_offset, y + y_offset);
+ 
+@@ -2045,20 +2105,27 @@ static int getWordFromPosition(lua_State *L) {
+ 		if (range.getRectEx(rect)) {
+ 			lua_createtable(L, 0, 5); // new word box
+ 
++			int bx0 = rect.left + x_offset;
++			int by0 = rect.top - y_offset;
++			int bx1 = rect.right + x_offset;
++			int by1 = rect.bottom - y_offset;
++			// Map logical layout box back to screen coordinates in vertical mode
++			vertLogicalRectToScreen(doc, bx0, by0, bx1, by1);
++
+ 			lua_pushstring(L, "word");
+ 			lua_pushstring(L, UnicodeToLocal(word->getText()).c_str());
+ 			lua_rawset(L, -3);
+ 			lua_pushstring(L, "x0");
+-			lua_pushinteger(L, rect.left + x_offset);
++			lua_pushinteger(L, bx0);
+ 			lua_rawset(L, -3);
+ 			lua_pushstring(L, "y0");
+-			lua_pushinteger(L, rect.top - y_offset);
++			lua_pushinteger(L, by0);
+ 			lua_rawset(L, -3);
+ 			lua_pushstring(L, "x1");
+-			lua_pushinteger(L, rect.right + x_offset);
++			lua_pushinteger(L, bx1);
+ 			lua_rawset(L, -3);
+ 			lua_pushstring(L, "y1");
+-			lua_pushinteger(L, rect.bottom - y_offset);
++			lua_pushinteger(L, by1);
+ 			lua_rawset(L, -3);
+ 		} else {
+ 			lua_newtable(L); // {}
+@@ -2170,6 +2237,9 @@ static int getTextFromPositions(lua_State *L) {
+ 
+     LVDocView *tv = doc->text_view;
+ 
++    // Map screen coordinates to logical layout coordinates in vertical mode
++    vertScreenToLogical(doc, x0, y0);
++    vertScreenToLogical(doc, x1, y1);
+     lvPoint startpt(x0, y0);
+     lvPoint endpt(x1, y1);
+     ldomXPointer startp = tv->getNodeByPoint(startpt, false, true);
+@@ -2465,7 +2535,9 @@ static int extendXPointersToSentenceSegment(lua_State *L) {
+     return 1;
+ }
+ 
+-void lua_pushLineRect(lua_State *L, int left, int top, int right, int bottom, int lcount) {
++void lua_pushLineRect(lua_State *L, CreDocument *doc, int left, int top, int right, int bottom, int lcount) {
++	// Map from logical layout coordinates to screen coordinates in vertical mode
++	vertLogicalRectToScreen(doc, left, top, right, bottom);
+ 	lua_pushstring(L, "x0");
+ 	lua_pushinteger(L, left);
+ 	lua_rawset(L, -3);
+@@ -2545,7 +2617,7 @@ void lua_pushSegmentsFromRange(lua_State *L, CreDocument *doc, ldomXRange *range
+         if (! r.isEmpty()) {
+             if (docToWindowRect(tv, r)) { // it is in current showing page
+                 lua_createtable(L, 0, 4); // new segment
+-                lua_pushLineRect(L, r.left, r.top, r.right, r.bottom, lcount++);
++                lua_pushLineRect(L, doc, r.left, r.top, r.right, r.bottom, lcount++);
+             }
+         }
+     }
+@@ -2719,7 +2791,7 @@ static int getWordBoxesFromPositions(lua_State *L) {
+ 			if (ldomXRange(words[i]).getRectEx(wordRect)) {
+ 				if (!docToWindowRect(tv, wordRect)) continue;//docToWindowRect returns false means it is not on current showing page.
+ 				if (wordRect.left < lastx) {
+-					lua_pushLineRect(L, lineRect.left, lineRect.top,
++					lua_pushLineRect(L, doc, lineRect.left, lineRect.top,
+ 									    lineRect.right, lineRect.bottom, lcount++);
+ 					lua_createtable(L, 0, 4); // new line box
+ 					lineRect.clear();
+@@ -2749,7 +2821,7 @@ static int getWordBoxesFromPositions(lua_State *L) {
+ 						// When charRect.left < lastx, we are on next line and lineRect
+ 						// is ready to be pushed.
+ 						if (charRect.left < lastx) {
+-							lua_pushLineRect(L, lineRect.left, lineRect.top,
++							lua_pushLineRect(L, doc, lineRect.left, lineRect.top,
+ 												lineRect.right, lineRect.bottom, lcount++);
+ 							lua_createtable(L, 0, 4); // new line box
+ 							lineRect.clear();
+@@ -2760,7 +2832,7 @@ static int getWordBoxesFromPositions(lua_State *L) {
+ 				}
+ 			}
+ 		}
+-		lua_pushLineRect(L, lineRect.left, lineRect.top,
++		lua_pushLineRect(L, doc, lineRect.left, lineRect.top,
+ 							lineRect.right, lineRect.bottom, lcount);
+ 	} else {
+ 		lua_newtable(L); // {}
+@@ -2774,6 +2846,20 @@ static int getNearestWordFromPosition(lua_State *L) {
+     int y = luaL_checkint(L, 3);
+     int direction = (int)luaL_optint(L, 4, DIR_ANY);
+ 
++    // Map screen coordinates to logical layout coordinates in vertical mode
++    vertScreenToLogical(doc, x, y);
++    if ( doc->vertical_writing ) {
++        // Directions arrive in screen space; convert to logical space.
++        // screen right = logical up, screen down = logical right, etc.
++        if ( direction == DIR_LEFT )
++            direction = DIR_DOWN;
++        else if ( direction == DIR_RIGHT )
++            direction = DIR_UP;
++        else if ( direction == DIR_UP )
++            direction = DIR_LEFT;
++        else if ( direction == DIR_DOWN )
++            direction = DIR_RIGHT;
++    }
+     LVDocView *tv = doc->text_view;
+     // ldomDocument *dv = doc->dom_doc;
+ 
+@@ -2819,6 +2905,8 @@ static int getLangTagForTextFromPosition(lua_State *L) {
+     int x = luaL_checkint(L, 2);
+     int y = luaL_checkint(L, 3);
+ 
++    // Map screen coordinates to logical layout coordinates in vertical mode
++    vertScreenToLogical(doc, x, y);
+     lvPoint pt(x, y);
+     ldomXPointer p = doc->text_view->getNodeByPoint(pt, true, true);
+     if ( p.isNull() )
+@@ -3890,6 +3978,68 @@ static int drawCurrentPage(lua_State *L) {
+ 	int drawn_images_count;
+ 	int drawn_images_surface;
+ 
++	if (doc->vertical_writing && w > 0 && h > 0) {
++		/* Vertical writing (tategaki).
++		 * Lay the text out on a page that is rotated 90°: columns are laid
++		 * out as horizontal "lines" running down the screen, then the whole
++		 * rendered page is rotated 90° clockwise into the real buffer.
++		 * Glyphs are pre-rotated 90° CCW by the font engine, so they end up
++		 * upright. Lines advance right-to-left, like traditional CJK books. */
++		int lw = h; // logical page width  (becomes the screen height)
++		int lh = w; // logical page height (becomes the screen width)
++		doc->text_view->Resize(lw, lh);
++		doc->text_view->Render();
++		if (color) {
++			uint8_t *tmp = (uint8_t*)malloc((size_t)lw * lh * 4);
++			if (!tmp) return 0;
++			LVColorDrawBuf drawBuf(lw, lh, tmp, 32);
++			drawBuf.setInvertImages(invert_images);
++			drawBuf.setInvertColors(invert_colors);
++			drawBuf.setSmoothScalingImages(smooth_scaling);
++			doc->text_view->Draw(drawBuf, false);
++			drawn_images_count = drawBuf.getDrawnImagesCount();
++			drawn_images_surface = drawBuf.getDrawnImagesSurface();
++
++			/* Rotate 90° CW into the target buffer, and fix up CRe's
++			 * inverted alpha / BGRA pixel order. */
++			for (int y = 0; y < lh; y++) {
++				for (int x = 0; x < lw; x++) {
++					const uint8_t *s = tmp + ((size_t)y * lw + x) * 4;
++					uint8_t *d = bb->data + ((size_t)x * w + (w - 1 - y)) * 4;
++					d[0] = s[2];
++					d[1] = s[1];
++					d[2] = s[0];
++					d[3] = s[3] ^ 0xFFu;
++				}
++			}
++			free(tmp);
++		}
++		else {
++			uint8_t *tmp = (uint8_t*)malloc((size_t)lw * lh);
++			if (!tmp) return 0;
++			memset(tmp, 0xFF, (size_t)lw * lh);
++			LVGrayDrawBuf drawBuf(lw, lh, 8, tmp);
++			drawBuf.setInvertImages(invert_images);
++			drawBuf.setSmoothScalingImages(smooth_scaling);
++			drawBuf.setDitherImages(dithering);
++			doc->text_view->Draw(drawBuf, false);
++			drawn_images_count = drawBuf.getDrawnImagesCount();
++			drawn_images_surface = drawBuf.getDrawnImagesSurface();
++
++			/* Rotate 90° CW into the target buffer. */
++			for (int y = 0; y < lh; y++) {
++				for (int x = 0; x < lw; x++) {
++					bb->data[(size_t)x * w + (w - 1 - y)] = tmp[(size_t)y * lw + x];
++				}
++			}
++			free(tmp);
++		}
++
++		lua_pushinteger(L, drawn_images_count);
++		lua_pushnumber(L, (float)drawn_images_surface/(w*h));
++		return 2;
++	}
++
+ 	doc->text_view->Resize(w, h);
+ 	doc->text_view->Render();
+ 	if (color) {
+@@ -4261,6 +4411,8 @@ static int getImageDataFromPosition(lua_State *L) {
+     if (lua_isboolean(L, 4)) {
+             accept_cre_scalable_image = lua_toboolean(L, 4);
+     }
++    // Map screen coordinates to logical layout coordinates in vertical mode
++    vertScreenToLogical(doc, x, y);
+     lvPoint pt(x, y);
+     ldomXPointer ptr = doc->text_view->getNodeByPoint(pt);
+     if (ptr.isNull())
+@@ -4501,6 +4653,7 @@ static const struct luaL_Reg credocument_meth[] = {
+     {"setViewMode", setViewMode},
+     {"setViewDimen", setViewDimen},
+     {"setHeaderInfo", setHeaderInfo},
++    {"setVerticalWriting", setVerticalWriting},
+     {"setPageInfoOverride", setPageInfoOverride},
+     {"setHeaderFont", setHeaderFont},
+     {"setHeaderProgressMarks", setHeaderProgressMarks},
+diff --git a/thirdparty/kpvcrlib/crengine b/thirdparty/kpvcrlib/crengine
+--- a/thirdparty/kpvcrlib/crengine
++++ b/thirdparty/kpvcrlib/crengine
+@@ -1 +1 @@
+-Subproject commit f335f7a97e240f505bb8a0dfb721fcb7912a7824
++Subproject commit f335f7a97e240f505bb8a0dfb721fcb7912a7824-dirty

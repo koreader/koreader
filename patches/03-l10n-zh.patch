@@ -1,0 +1,60 @@
+diff --git a/zh_CN/koreader.po b/zh_CN/koreader.po
+index 61f7ba4..0c531fd 100644
+--- a/zh_CN/koreader.po
++++ b/zh_CN/koreader.po
+@@ -13338,6 +13338,12 @@ msgstr "‘Shift’ + ‘Home’"
+ msgid "Show virtual keyboard"
+ msgstr "显示虚拟键盘"
+ 
++msgid "Use system keyboard"
++msgstr "使用系统键盘"
++
++msgid "Type with the Android system keyboard (IME) instead of KOReader's built-in one. Handy for Chinese input methods with candidates and for hardware keyboards."
++msgstr "使用 Android 系统键盘（输入法）代替 KOReader 内置键盘，便于使用带候选词的拼音输入法和外接键盘。"
++
+ #: frontend/ui/elements/menu_keyboard_layout.lua:244
+ msgid ""
+ "Enable this setting to always display the virtual keyboard within a text "
+@@ -24030,6 +24036,12 @@ msgstr "Wallabag"
+ msgid "annotations"
+ msgstr "标注"
+ 
++msgid "Vertical writing (experimental)"
++msgstr "竖排排版（实验）"
++
++msgid "Toggle vertical writing"
++msgstr "切换竖排排版"
++
+ #~ msgid "Double flash sleep screen"
+ #~ msgstr "闪烁两次让屏幕进入休眠"
+ 
+diff --git a/zh_TW/koreader.po b/zh_TW/koreader.po
+index 3432683..94ba1d2 100644
+--- a/zh_TW/koreader.po
++++ b/zh_TW/koreader.po
+@@ -13430,6 +13430,12 @@ msgstr "Shift + 功能表"
+ msgid "Show virtual keyboard"
+ msgstr "顯示虛擬鍵盤"
+ 
++msgid "Use system keyboard"
++msgstr "使用系統鍵盤"
++
++msgid "Type with the Android system keyboard (IME) instead of KOReader's built-in one. Handy for Chinese input methods with candidates and for hardware keyboards."
++msgstr "使用 Android 系統鍵盤（輸入法）取代 KOReader 內建鍵盤，便於使用帶候選詞的拼音輸入法與外接鍵盤。"
++
+ #: frontend/ui/elements/menu_keyboard_layout.lua:244
+ #, fuzzy
+ msgid ""
+@@ -24199,6 +24205,12 @@ msgstr "Wallabag"
+ msgid "annotations"
+ msgstr "註解"
+ 
++msgid "Vertical writing (experimental)"
++msgstr "直排排版（實驗）"
++
++msgid "Toggle vertical writing"
++msgstr "切換直排排版"
++
+ #, fuzzy
+ #~ msgid "Double flash sleep screen"
+ #~ msgstr "在休眠畫面顯示書籍狀態"

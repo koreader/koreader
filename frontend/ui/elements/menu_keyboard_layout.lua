@@ -257,4 +257,19 @@ if Device:isTouchDevice() then
     })
 end
 
+if Device:isAndroid() then
+    -- Use the Android system keyboard (IME) instead of KOReader's own one.
+    -- Placed last so the more specific appearance settings stay on top.
+    table.insert(sub_item_table, {
+        text = _("Use system keyboard"),
+        help_text = _("Type with the Android system keyboard (IME) instead of KOReader's built-in one. Handy for Chinese input methods with candidates and for hardware keyboards."),
+        checked_func = function()
+            return G_reader_settings:isTrue("android_system_keyboard")
+        end,
+        callback = function()
+            G_reader_settings:flipNilOrFalse("android_system_keyboard")
+        end,
+    })
+end
+
 return sub_item_table

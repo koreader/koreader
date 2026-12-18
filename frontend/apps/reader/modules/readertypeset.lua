@@ -25,6 +25,11 @@ function ReaderTypeset:init()
 end
 
 function ReaderTypeset:onReadSettings(config)
+    -- Vertical (tategaki) writing, for CJK books
+    if self.ui.document.setVerticalWriting then
+        self:setVerticalWriting(config:readSetting("vertical_writing") or false)
+    end
+
     self.css = config:readSetting("css")
     if not self.css then
         if self.ui.document.is_fb2 then
@@ -453,6 +458,31 @@ function ReaderTypeset:addToMainMenu(menu_items)
         text = self.css_menu_title,
         sub_item_table = self:genStyleSheetMenu(),
     }
+    -- CJK vertical writing (tategaki): upright characters, top-to-bottom
+    -- columns laid out from right to left, like 静读天下/Moon+ Reader.
+    menu_items.vertical_writing = {
+        text = _("Vertical writing (experimental)"),
+        checked_func = function()
+            return self.vertical_writing
+        end,
+        callback = function()
+            self:onToggleVerticalWriting()
+        end,
+    }
+end
+
+function ReaderTypeset:onToggleVerticalWriting()
+    self:setVerticalWriting(not self.vertical_writing)
+    self.ui.doc_settings:saveSetting("vertical_writing", self.vertical_writing)
+    self.ui:handleEvent(Event:new("UpdatePos"))
+    return true
+end
+
+function ReaderTypeset:setVerticalWriting(enable)
+    self.vertical_writing = enable and true or false
+    if self.ui.document.setVerticalWriting then
+        self.ui.document:setVerticalWriting(self.vertical_writing)
+    end
 end
 
 function ReaderTypeset:makeDefaultStyleSheet(css, name, description, touchmenu_instance)
