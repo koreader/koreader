@@ -1015,14 +1015,11 @@ function ReaderSearch:gotoResultsItem(start_index, save_current_location)
         chevron_left, chevron_right = chevron_right, chevron_left
     end
 
-    local dialog
-    local buttons_to_refresh = {}
+    local dialog, result_counter_button
     local function updateInPlace(new_index)
         current_index = new_index
         navigateTo()
-        for button in pairs(buttons_to_refresh) do
-            button:refresh()
-        end
+        result_counter_button:refresh()
         if dialog.refocusWidget then
             -- will draw focus on NT only
             dialog:refocusWidget(dialog.RENDER_IN_NEXT_TICK)
@@ -1048,7 +1045,6 @@ function ReaderSearch:gotoResultsItem(start_index, save_current_location)
             end,
         },
         {
-            id = "prev_page",
             text = "-1",
             font_bold = false,
             enabled_func = function()
@@ -1060,7 +1056,6 @@ function ReaderSearch:gotoResultsItem(start_index, save_current_location)
             end,
         },
         {
-            id = "prev_result",
             icon = chevron_left,
             icon_width = icon_size,
             icon_height = icon_size,
@@ -1089,7 +1084,6 @@ function ReaderSearch:gotoResultsItem(start_index, save_current_location)
             end,
         },
         {
-            id = "next_result",
             icon = chevron_right,
             icon_width = icon_size,
             icon_height = icon_size,
@@ -1105,7 +1099,6 @@ function ReaderSearch:gotoResultsItem(start_index, save_current_location)
             end,
         },
         {
-            id = "next_page",
             text = "+1",
             font_bold = false,
             enabled_func = function()
@@ -1141,14 +1134,7 @@ function ReaderSearch:gotoResultsItem(start_index, save_current_location)
         end,
     }
     UIManager:show(dialog)
-    -- One-time widget lookup by id, cached for updateInPlace. Reversal above
-    -- changes button_row's order, not each widget's own fields, so matching
-    -- on id is unaffected by _mirrored_ui either way.
-    for _, button in ipairs(button_row) do
-        if button.id then
-            buttons_to_refresh[dialog:getButtonById(button.id)] = true
-        end
-    end
+    result_counter_button = dialog:getButtonById("result_counter") -- to refresh
 end
 
 function ReaderSearch:onGoToStartPage()
