@@ -18,6 +18,7 @@ local T = ffiutil.template
 -- reads the authorized_keys file from the relative path: settings/SSH/authorized_keys
 
 local path = DataStorage:getFullDataDir()
+local pid_path = "/tmp/dropbear_koreader.pid"
 if not util.pathExists("dropbear") then
     return { disabled = true, }
 end
@@ -67,12 +68,18 @@ function SSH:start()
         return
     end
 
-    local cmd = string.format("%s %s %s %s%s %s",
+    -- Clean up after a server that died without being stopped.
+    if util.pathExists(pid_path) then
+        self:closeFirewall()
+        os.remove(pid_path)
+    end
+
+    local cmd = string.format("%s %s %s %s%s %s %s",
         "./dropbear",
         "-E",
         "-R",
         "-p", self.SSH_port,
-        "-P /tmp/dropbear_koreader.pid")
+        "-P", pid_path)
     -- prevent login without public key (discourage allow_no_password option)
     if self.key_only_auth then
         cmd = string.format("%s %s", cmd, "-s")
@@ -121,8 +128,28 @@ function SSH:start()
     end
 end
 
+local function readPID()
+    local pid = util.readFromFile(pid_path, "r")
+    return pid and tonumber(pid)
+end
+
 function SSH:isRunning()
-    return util.pathExists("/tmp/dropbear_koreader.pid")
+    -- The PID file is left behind if dropbear gets killed, and its PID may then be reused by another process.
+    local pid = readPID()
+    local cmdline = pid and util.readFromFile("/proc/" .. pid .. "/cmdline", "rb")
+    return cmdline ~= nil and cmdline:find("dropbear", 1, true) ~= nil
+end
+
+function SSH:closeFirewall()
+    -- Plug the hole in the Kindle's firewall
+    if Device:isKindle() then
+        os.execute(string.format("%s %s %s",
+            "iptables -D INPUT -p tcp --dport", self.SSH_port,
+            "-m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT"))
+        os.execute(string.format("%s %s %s",
+            "iptables -D OUTPUT -p tcp --sport", self.SSH_port,
+            "-m conntrack --ctstate ESTABLISHED -j ACCEPT"))
+    end
 end
 
 --- Stops the Dropbear process started by this plugin.
@@ -131,16 +158,6 @@ end
 function SSH:stopPlugin(force)
     if not self:isRunning() then
         return true
-    end
-
-    local pid_path = "/tmp/dropbear_koreader.pid"
-
-    local function readPID()
-        local f = io.open(pid_path, "r")
-        if not f then return nil end
-        local s = f:read("*l")
-        f:close()
-        return s and tonumber(s) or nil
     end
 
     local pid = readPID()
@@ -168,15 +185,7 @@ function SSH:stopPlugin(force)
         end
     end
 
-    -- Plug the hole in the Kindle's firewall
-    if Device:isKindle() then
-        os.execute(string.format("%s %s %s",
-            "iptables -D INPUT -p tcp --dport", self.SSH_port,
-            "-m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT"))
-        os.execute(string.format("%s %s %s",
-            "iptables -D OUTPUT -p tcp --sport", self.SSH_port,
-            "-m conntrack --ctstate ESTABLISHED -j ACCEPT"))
-    end
+    self:closeFirewall()
 
     if not isProcAlive(pid) then
         os.remove(pid_path)
@@ -196,7 +205,7 @@ function SSH:stop()
                 -- Last resort: kill every dropbear process to close all sessions.
                 logger.warn("SSH: force-stop also failed, using killall:", err)
                 os.execute("killall -9 dropbear 2>/dev/null")
-                os.remove("/tmp/dropbear_koreader.pid")
+                os.remove(pid_path)
                 UIManager:show(InfoMessage:new{
                     text = _("SSH server forcefully stopped."),
                     timeout = 2,
