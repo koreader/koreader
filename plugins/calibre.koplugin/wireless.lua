@@ -770,15 +770,14 @@ function CalibreWireless:sendBook(arg)
                 -- Update book status
                 if G_reader_settings:isTrue("calibre_wireless_remove_complete") then
                     if BookList.hasBookBeenOpened(filename) then
-                        local doc_settings = DocSettings:open(filename)
+                        local doc_settings = BookList.getDocSettings(filename)
                         local summary = doc_settings:readSetting("summary")
                         if summary.status == "complete" then
                             summary.status = "reading"
+                            BookList.setBookInfoCacheProperty(filename, "status", "reading")
                         end
                         summary.modified = os.date("%Y-%m-%d", os.time())
-                        doc_settings:saveSetting("summary", summary)
                         doc_settings:flush()
-                        BookList.setBookInfoCacheProperty(filename, "status", summary.status)
                     end
                 end
                 updateDir(inbox_dir)

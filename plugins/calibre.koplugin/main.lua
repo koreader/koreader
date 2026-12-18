@@ -369,7 +369,7 @@ function Calibre:getWirelessMenuTable()
                 return G_reader_settings:isTrue("calibre_wireless_remove_complete")
             end,
             callback = function()
-                G_reader_settings:toggle("calibre_wireless_remove_complete")
+                G_reader_settings:flipTrue("calibre_wireless_remove_complete")
             end,
         },
     }
