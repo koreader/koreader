@@ -522,82 +522,25 @@ function Wallabag:addToMainMenu(menu_items)
                         keep_menu_open = true,
                         callback = function(touchmenu_instance)
                             self.buttondlg = BD:new{
+                            local buttons = {}
+                            for i = 5, 0, -1 do
+                                buttons[6 - i] = {{
+                                    text = i > 0 and string.rep("★", i) or _("Disable"),
+                                    align = "left",
+                                    callback = function()
+                                        self.sync_star_status = i > 0
+                                        self.remote_star_threshold = i
+                                        self:saveSettings()
+                                        touchmenu_instance:updateItems()
+                                        UIManager:close(self.buttondlg)
+                                    end,
+                                }}
+                            end
                                 title = "Threshold",
                                 title_align = "center",
                                 -- shrink_unneeded_width = true,
                                 width_factor = 0.33,
-                                buttons = {
-                                       { {
-                                            text = "★★★★★",
-                                            align = "left",
-                                            callback = function()
-                                                self.sync_star_status = true
-                                                self.remote_star_threshold = 5
-                                                self:saveSettings()
-                                                touchmenu_instance:updateItems()
-                                                UIManager:close(self.buttondlg)
-                                            end,
-                                        }},
-                                       { {
-                                            text = "★★★★",
-                                            align = "left",
-                                            callback = function()
-                                                self.sync_star_status = true
-                                                self.remote_star_threshold = 4
-                                                self:saveSettings()
-                                                touchmenu_instance:updateItems()
-                                                UIManager:close(self.buttondlg)
-                                            end,
-                                        }},
-                                       { {
-                                            text = "★★★",
-                                            align = "left",
-                                            callback = function()
-                                                self.sync_star_status = true
-                                                self.remote_star_threshold = 3
-                                                self:saveSettings()
-                                                touchmenu_instance:updateItems()
-                                                UIManager:close(self.buttondlg)
-                                            end,
-                                        }},
-                                       { {
-                                            text = "★★",
-                                            align = "left",
-                                            callback = function()
-                                                self.sync_star_status = true
-                                                self.remote_star_threshold = 2
-                                                self:saveSettings()
-                                                touchmenu_instance:updateItems()
-                                                UIManager:close(self.buttondlg)
-                                            end,
-
-                                        }},
-                                        {{
-                                            text = "★",
-                                            align = "left",
-                                            callback = function()
-                                                self.sync_star_status = true
-                                                self.remote_star_threshold = 1
-                                                self:saveSettings()
-                                                touchmenu_instance:updateItems()
-                                                UIManager:close(self.buttondlg)
-                                            end,
-
-                                        }},
-                                        {{
-                                            text_func = function()
-                                                return T(_("Disable"), self.remote_star_threshold)
-                                            end,
-                                            align = "left",
-                                            callback = function()
-                                                self.sync_star_status = false
-                                                self.remote_star_threshold = 0
-                                                self:saveSettings()
-                                                touchmenu_instance:updateItems()
-                                                UIManager:close(self.buttondlg)
-                                            end,
-                                        }}
-                                    }
+                                buttons = buttons
                                }
                                 UIManager:show(self.buttondlg)
                             end,
