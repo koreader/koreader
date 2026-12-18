@@ -96,6 +96,7 @@ function CoverImage:init()
 end
 
 function CoverImage:cleanUpImage()
+    G_reader_settings:delSetting("cover_image_last_applied")
     if self.cover_image_fallback_path == "" or not self:fallbackEnabled() then
         os.remove(self.cover_image_path)
     elseif lfs.attributes(self.cover_image_fallback_path, "mode") ~= "file" then
@@ -124,17 +125,25 @@ function CoverImage:createCoverImage(doc_settings)
       return
     end
 
-    local cover_image, custom_cover = FileManagerBookInfo:getCoverImage(self.ui.document)
-    if not cover_image then
-        return
-    end
-
-    local cache_file = self:getCacheFile(custom_cover)
+    -- Check the cache before decoding the cover.
+    local cache_file = self:getCacheFile(doc_settings:getCustomCoverFile())
     if lfs.attributes(cache_file, "mode") == "file" then
         logger.dbg("CoverImage: cache file already exists")
-        ffiutil.copyFile(cache_file, self.cover_image_path)
         lfs.touch(cache_file) -- update date
-        self:updatePocketBookBootLogo()
+        -- Nothing to do if this is the cover we applied last time (e.g., when reopening the same book).
+        if G_reader_settings:readSetting("cover_image_last_applied") ~= cache_file
+            or lfs.attributes(self.cover_image_path, "mode") ~= "file" then
+            ffiutil.copyFile(cache_file, self.cover_image_path)
+            G_reader_settings:saveSetting("cover_image_last_applied", cache_file)
+            self:updatePocketBookBootLogo()
+        end
+        return
+    end
+    -- Will be set when the newly generated cover is next applied from the cache.
+    G_reader_settings:delSetting("cover_image_last_applied")
+
+    local cover_image = FileManagerBookInfo:getCoverImage(self.ui.document)
+    if not cover_image then
         return
     end
 
