@@ -22,7 +22,7 @@ local OPDS = WidgetContainer:extend{
     default_servers = {
         {
             title = "Project Gutenberg",
-            url = "https://m.gutenberg.org/ebooks.opds/?format=opds",
+            url = "https://gutenberg.org/ebooks.opds/",
         },
         {
             title = "Standard Ebooks",

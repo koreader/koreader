@@ -535,7 +535,7 @@ function OPDSBrowser:getConditionalFeedHeaders(cached_feed)
     return headers
 end
 
-function OPDSBrowser:fetchFeed(item_url, headers_only, extra_headers)
+function OPDSBrowser:fetchFeed(item_url, headers_only, extra_headers, no_error_message)
     local sink = {}
     local block_timeout, total_timeout = socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT, socketutil.LARGE_TOTAL_TIMEOUT)
     local request = {
@@ -591,14 +591,16 @@ function OPDSBrowser:fetchFeed(item_url, headers_only, extra_headers)
             text = code and error_message[tostring(code)] or T(_("Cannot get catalog. Server response status: %1."), status or code)
         end
     end
-    UIManager:show(InfoMessage:new{
-        text = text,
-        icon = icon,
-    })
+    if not no_error_message then
+        UIManager:show(InfoMessage:new{
+            text = text,
+            icon = icon,
+        })
+    end
     logger.dbg(string.format("OPDS: Failed to fetch catalog `%s`: %s", item_url, text))
 end
 
-function OPDSBrowser:parseFeed(item_url)
+function OPDSBrowser:parseFeed(item_url, no_error_message)
     local cache_key = "opds|catalog|" .. item_url
     local cache = self:getCatalogCache()
     local cached_feed = cache:check(cache_key)
@@ -607,7 +609,7 @@ function OPDSBrowser:parseFeed(item_url)
         logger.dbg("Revalidating cache entry for", cache_key)
     end
 
-    local feed, headers, code = self:fetchFeed(item_url, false, conditional_headers)
+    local feed, headers, code = self:fetchFeed(item_url, false, conditional_headers, no_error_message)
     if code == 304 and cached_feed then
         feed = cached_feed.content
         logger.dbg("Cache hit for", cache_key)
@@ -634,7 +636,7 @@ function OPDSBrowser:parseFeed(item_url)
 end
 
 function OPDSBrowser:getServerFileName(item_url, filetype)
-    local headers = self:fetchFeed(item_url, true)
+    local headers = self:fetchFeed(item_url, true, nil, true) -- no error message
     local filename
 
     if headers then
@@ -673,7 +675,7 @@ end
 
 function OPDSBrowser:getSearchTemplate(osd_url)
     -- parse search descriptor
-    local search_descriptor = self:parseFeed(osd_url)
+    local search_descriptor = self:parseFeed(osd_url, true) -- no error message
     if search_descriptor and search_descriptor.OpenSearchDescription and search_descriptor.OpenSearchDescription.Url then
         for _, candidate in ipairs(search_descriptor.OpenSearchDescription.Url) do
             if candidate.type and candidate.template and candidate.type:find(self.search_template_type) then
