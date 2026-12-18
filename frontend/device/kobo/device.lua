@@ -214,7 +214,7 @@ local Kobo = Generic:extend{
     isSMP = no,
     -- Device supports "eclipse" waveform modes (i.e., optimized for nightmode).
     hasEclipseWfm = no,
-    -- Device ships with various hardware revisions under the same device code, requiring automatic hardware detection (PMIC & FL)...
+    -- Device ships with various hardware revisions under the same device code, requiring automatic hardware detection (FL; the battery is always probed)...
     automagic_sysfs = false,
     -- The standard "standby" power state
     standby_state = "standby",
@@ -830,18 +830,20 @@ function Kobo:init()
     -- Just to be safe, we absolutely don't want to call open on this, so just use stat
     self.has_wakeup_count = util.pathExists("/sys/power/wakeup_count")
 
+    -- The battery's power_supply name depends on the PMIC driver, which varies across
+    -- hardware revisions and firmware versions (e.g., FW 6.x renamed bd71827_bat to battery).
+    if not util.pathExists(self.battery_sysfs) then
+        for _, name in ipairs({ "battery", "bd71827_bat", "mc13892_bat" }) do
+            local path = "/sys/class/power_supply/" .. name
+            if util.pathExists(path) then
+                self.battery_sysfs = path
+                break
+            end
+        end
+    end
+
     -- Automagic sysfs discovery
     if self.automagic_sysfs then
-        -- Battery
-        if util.pathExists("/sys/class/power_supply/battery") then
-            -- Newer devices (circa sunxi)
-            self.battery_sysfs = "/sys/class/power_supply/battery"
-        elseif util.fileExists("/sys/class/power_supply/bd71827_bat") then
-            self.battery_sysfs = "/sys/class/power_supply/bd71827_bat"
-        else
-            self.battery_sysfs = "/sys/class/power_supply/mc13892_bat"
-        end
-
         -- Frontlight
         if self:hasNaturalLight() then
             if util.fileExists("/sys/class/leds/aw99703-bl_FL1/color") then
@@ -855,13 +857,6 @@ function Kobo:init()
                 self.frontlight_settings.frontlight_mixer = "/sys/class/backlight/tlc5947_bl/color"
             end
         end
-    end
-
-    -- NOTE: Newer firmware on MTK devices (e.g., 6.0.279225 on a Libra Colour) renamed the bd71827_bat
-    --       power_supply node to battery. A missing status file means isCharging() is always true,
-    --       which shows 0% and makes suspend refuse to run (we never suspend while charging on MTK).
-    if not util.pathExists(self.battery_sysfs) and util.pathExists("/sys/class/power_supply/battery") then
-        self.battery_sysfs = "/sys/class/power_supply/battery"
     end
 
     -- NOTE: i.MX5 devices have a wonky RTC that doesn't like alarms set further away that UINT16_MAX seconds from now...
