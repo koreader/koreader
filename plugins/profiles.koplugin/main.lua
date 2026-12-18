@@ -298,7 +298,7 @@ end
 
 function Profiles:getProfileMenuText(profile_name)
     local profile = self.data[profile_name]
-    if not profile then
+    if profile == nil then
         return profile_name
     end
     local prefix
