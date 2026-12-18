@@ -1,6 +1,6 @@
 local _ = require("gettext")
 
--- largely thanks to https://tuxor1337.github.io/firedict/dictionaries.html
+-- largely thanks to https://tuxor1337.frama.io/firedict/dictionaries.html
 local dictionaries = {
     {
         name = "CIA World Factbook 2014",
@@ -732,12 +732,12 @@ local dictionaries = {
         url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/001/stardict-comn_dsl02_zorko-2.4.2.tar.gz"
     },
     {
-        name = "WordNet (r) 1.7",
+        name = "Open English Wordnet 2026+",
         lang_in = "eng",
         lang_out = "eng",
-        entries = 136970,
-        license = "http://www.cogsci.princeton.edu/~wn/",
-        url = "https://gitlab.com/avsej/dicts-stardict-form-xdxf/raw/d636cc5e8d4a47e22ac7466f4af6d435a8a3f650/001/stardict-comn_dictd03_wn-2.4.2.tar.gz"
+        entries = 161925,
+        license = "CC BY 4.0 and Princeton WordNet License https://github.com/globalwordnet/english-wordnet/blob/main/LICENSE.md",
+        url = "https://github.com/globalwordnet/english-wordnet/releases/download/2026-edition/english-wordnet-2026-plus-stardict.zip"
     },
     {
         name = "eng-rus_computer",
