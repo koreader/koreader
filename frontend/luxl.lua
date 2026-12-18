@@ -197,14 +197,14 @@ local LEXER_STATES = {
   { state = ST_ATTR_VAL,      cclass = CCLASS_SPACE,        next_state = ST_ATTR_VAL,          event = EVENT_NONE },        -- initial spaces before quoted attribute value
 
   -- handle double-quoted attribute values
+  -- (anything up to the closing quote is part of the value, so the value starts at its first
+  -- character, whatever it is: e.g. the '%' of a percent-encoded title, or a leading '_')
   { state = ST_ATTR_VAL2,     cclass = CCLASS_QUOTE,        next_state = ST_START_TAGNAME_END, event = EVENT_ATTR_VAL },
-  { state = ST_ATTR_VAL2,     cclass = CCLASS_LETTERS,      next_state = ST_ATTR_VAL2,         event = EVENT_MARK },
-  { state = ST_ATTR_VAL2,     cclass = CCLASS_SLASH,        next_state = ST_ATTR_VAL2,         event = EVENT_MARK },
+  { state = ST_ATTR_VAL2,     cclass = CCLASS_ANY,          next_state = ST_ATTR_VAL2,         event = EVENT_MARK },
 
   -- handle single-quoted attribute values
   { state = ST_ATTR_VAL_SQ,   cclass = CCLASS_SQUOTE,       next_state = ST_START_TAGNAME_END, event = EVENT_ATTR_VAL },
-  { state = ST_ATTR_VAL_SQ,   cclass = CCLASS_LETTERS,      next_state = ST_ATTR_VAL_SQ,       event = EVENT_MARK },
-  { state = ST_ATTR_VAL_SQ,   cclass = CCLASS_SLASH,        next_state = ST_ATTR_VAL_SQ,       event = EVENT_MARK },
+  { state = ST_ATTR_VAL_SQ,   cclass = CCLASS_ANY,          next_state = ST_ATTR_VAL_SQ,       event = EVENT_MARK },
 
   -- End of table marker
   { state = ST_ERROR,         cclass = CCLASS_NONE,         next_state = ST_ERROR,             event = EVENT_NONE }
