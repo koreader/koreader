@@ -12,6 +12,7 @@ in KOReader. And it will delete or archive them locally when you finish them els
 ]]
 
 local BD = require("ui/bidi")
+local ButtonDialog = require("ui/widget/buttondialog")
 local DataStorage = require("datastorage")
 local Dispatcher = require("dispatcher")
 local DocSettings = require("docsettings")
@@ -521,7 +522,6 @@ function Wallabag:addToMainMenu(menu_items)
                         help_text = _("Favorite articles on the server when syncing if they have at least this rating."),
                         keep_menu_open = true,
                         callback = function(touchmenu_instance)
-                            self.buttondlg = BD:new{
                             local buttons = {}
                             for i = 5, 0, -1 do
                                 buttons[6 - i] = {{
@@ -536,6 +536,7 @@ function Wallabag:addToMainMenu(menu_items)
                                     end,
                                 }}
                             end
+                            self.buttondlg = ButtonDialog:new{
                                 title = "Threshold",
                                 title_align = "center",
                                 -- shrink_unneeded_width = true,
