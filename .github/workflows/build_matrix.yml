@@ -75,6 +75,7 @@ jobs:
         env:
           CCACHE_VERSION: '4.14'
           NINJATRACING_VERSION: '084212eaf68f25c70579958a2ed67fb4ec2a9ca4'
+          MACPORTS_VERSION: '2.12.7'
         run: |
           . ./.ci/common.sh
           # python packages
@@ -84,7 +85,17 @@ jobs:
           run unzip -j ninjatracing.zip '*/ninjatracing'
           run install -m755 ninjatracing /usr/local/bin/
           run rm ninjatracing*
-          # brew packages
+          # macports
+          case '${{ matrix.runs-on }}' in
+            macos-15*) MACPORTS_FLAVOR='15-Sequoia' ;;
+            macos-26*) MACPORTS_FLAVOR='26-Tahoe' ;;
+            *) die 'unsupported macOS version: ${{ matrix.runs-on }}' ;;
+          esac
+          run wget -qO macports.pkg "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}-${MACPORTS_FLAVOR}.pkg"
+          run sudo installer -pkg macports.pkg -target /
+          run export PATH="/opt/local/bin:$PATH"
+          run printf '%s\n' /opt/local/sbin /opt/local/bin /opt/local/libexec/gnubin >>"${GITHUB_PATH}"
+          # macports packages
           packages=(
               autoconf
               automake
@@ -92,27 +103,16 @@ jobs:
               binutils
               coreutils
               findutils
+              flock
+              gmake
               libtool
-              make
               nasm
               ninja
-              pkg-config
+              pkgconf
               util-linux
           )
-          # Don't auto-update.
-          run export HOMEBREW_NO_AUTO_UPDATE=1
-          # Don't upgrade already installed formulas.
-          run export HOMEBREW_NO_INSTALL_UPGRADE=1
-          # Remove some installed packages to prevent brew
-          # from attempting (and failing) to upgrade them.
-          run brew uninstall gradle maven
-          run brew install --formula --overwrite --quiet "${packages[@]}"
-          brew_paths=(
-              "$(brew --prefix)/opt/findutils/libexec/gnubin"
-              "$(brew --prefix)/opt/make/libexec/gnubin"
-              "$(brew --prefix)/opt/util-linux/bin"
-          )
-          run printf '%s\n' "${brew_paths[@]}" >>"${GITHUB_PATH}"
+          run sudo port install "${packages[@]}"
+          run bash --version
           # ccache
           run wget -qO ccache.tar.gz "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/ccache-${CCACHE_VERSION}-darwin.tar.gz"
           run tar xf ccache.tar.gz -C /usr/local/bin --strip-components=1 "ccache-${CCACHE_VERSION}-darwin/ccache"
