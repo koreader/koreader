@@ -12,7 +12,6 @@ local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local util = require("util")
 
--- Sidecar files are plain data: load them as text, with an empty environment.
 local function loadSidecar(path)
     local func, err = loadfile(path, "t", {})
     if not func then
