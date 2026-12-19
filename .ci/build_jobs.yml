@@ -21,7 +21,6 @@ pull_request: &PR [
   cervantes,
   kindlepw2,
   kobo,
-  linux-armhf,
   macos-arm64,
   pocketbook,
   remarkable-aarch64,
