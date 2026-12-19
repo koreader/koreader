@@ -12,6 +12,19 @@ local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local util = require("util")
 
+-- Sidecar files are plain data: load them as text, with an empty environment.
+local function loadSidecar(path)
+    local func, err = loadfile(path, "t", {})
+    if not func then
+        return false, err
+    end
+    local ok, stored = pcall(func)
+    if ok and type(stored) ~= "table" then
+        return false, "not a table"
+    end
+    return ok, stored
+end
+
 local DocSettings = LuaSettings:extend{}
 
 local HISTORY_DIR = DataStorage:getHistoryDir()
@@ -273,7 +286,7 @@ function DocSettings:open(doc_path)
         candidate_path = t.path
         -- Ignore empty files
         if lfs.attributes(candidate_path, "size") > 0 then
-            ok, stored = pcall(dofile, candidate_path)
+            ok, stored = loadSidecar(candidate_path)
             -- Ignore empty tables
             if ok and next(stored) ~= nil then
                 logger.dbg("DocSettings: data is read from", candidate_path)
@@ -302,7 +315,7 @@ function DocSettings.openSettingsFile(sidecar_file)
     local new = DocSettings:extend{}
     local ok, stored
     if sidecar_file then
-        ok, stored = pcall(dofile, sidecar_file)
+        ok, stored = loadSidecar(sidecar_file)
     end
     if ok and next(stored) ~= nil then
         new.data = stored
