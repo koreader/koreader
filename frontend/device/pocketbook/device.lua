@@ -6,6 +6,7 @@ local ffi = require("ffi")
 local C = ffi.C
 local inkview = require("ffi/inkview")
 local band = require("bit").band
+local lfs = require("libs/libkoreader-lfs")
 local util = require("util")
 local _ = require("gettext")
 
@@ -362,21 +363,73 @@ function PocketBook:reboot()
 end
 
 function PocketBook:initNetworkManager(NetworkMgr)
+    -- NetMgrPing() "updates the wifi poweroff timeout" (inkview.h): the firmware turns Wi-Fi off
+    -- a few minutes after the last ping, regardless of what we're doing with it.
+    -- We only keep pinging while the connection carries traffic, so an idle one is left to the firmware.
+    local idle_tx_packets = 2 -- sent per 30s, i.e., background noise
+    local net_if
+    local keepalive_running = false
+    local last_tx_packets
+
+    --- Returns the number of packets sent over the Wi-Fi interface, or nil if unavailable.
+    ---- @treturn number|nil
+    local function getTxPackets()
+        if not net_if then
+            -- The interface only shows up while Wi-Fi is up (and isn't necessarily called wlan0).
+            for name in lfs.dir("/sys/class/net") do
+                if name ~= "." and name ~= ".." and
+                   lfs.attributes("/sys/class/net/" .. name .. "/wireless", "mode") == "directory" then
+                    net_if = name
+                    logger.dbg("PocketBook: Wi-Fi interface is", net_if)
+                    break
+                end
+            end
+            if not net_if then return end
+        end
+
+        local file = io.open("/sys/class/net/" .. net_if .. "/statistics/tx_packets", "re")
+        if not file then
+            -- The interface may have gone away (or come back under another name): look it up again next time.
+            net_if = nil
+            return
+        end
+
+        local tx_packets = file:read("*number")
+        file:close()
+
+        return tx_packets
+    end
+
     local function keepWifiAlive()
         -- Make sure only one wifiKeepAlive is scheduled
         UIManager:unschedule(keepWifiAlive)
+        keepalive_running = false
 
-        if NetworkMgr:isWifiOn() then
-            if C.POCKETBOOK_VERSION >= 508 then
-                logger.dbg("ping wifi keep alive and reschedule")
-                inkview.NetMgrPing()
-                UIManager:scheduleIn(30, keepWifiAlive)
-            else
-                logger.info("device does not support NetMgrPing(), no wifi keepalive")
-            end
-        else
-            logger.dbg("wifi is disabled do not reschedule")
+        if not NetworkMgr:isWifiOn() then
+            logger.dbg("PocketBook: Wi-Fi is off, stopping keepalive")
+            last_tx_packets = nil
+            return
         end
+        if C.POCKETBOOK_VERSION < 508 then
+            logger.info("device does not support NetMgrPing(), no wifi keepalive")
+            return
+        end
+
+        -- If we can't read the stats, keep pinging, like we always did.
+        local tx_packets = getTxPackets()
+        -- A negative delta means the counter was reset (e.g., reconnect), which isn't idleness.
+        local tx_delta = tx_packets and last_tx_packets and tx_packets - last_tx_packets
+        if tx_delta and tx_delta >= 0 and tx_delta <= idle_tx_packets then
+            logger.dbg("PocketBook: Wi-Fi is idle (tx delta:", tx_delta, "), stopping keepalive")
+            last_tx_packets = nil
+            return
+        end
+
+        logger.dbg("PocketBook: Wi-Fi is in use (tx_packets:", tx_packets, "), ping wifi keep alive and reschedule")
+        inkview.NetMgrPing()
+        last_tx_packets = tx_packets
+        keepalive_running = true
+        UIManager:scheduleIn(30, keepWifiAlive)
     end
 
     function NetworkMgr:turnOnWifi(complete_callback)
@@ -407,6 +460,11 @@ function PocketBook:initNetworkManager(NetworkMgr)
         local is_connected = self:isWifiOn() and self:hasDefaultRoute()
 
         if is_connected then
+            -- We're about to use the network: make sure the firmware doesn't drop it from under us.
+            if UIManager and not keepalive_running then
+                keepWifiAlive()
+            end
+
             if not res_init_done then
                 -- Re-init resolver once connected
                 -- Workaround for glibc bug where /etc/resolv.conf is parsed
@@ -480,6 +538,18 @@ function PocketBook:setEventHandlers(uimgr)
         self.powerd:beforeSuspend()
     end
     UIManager.event_handlers.Resume = function()
+        -- The firmware may have dropped Wi-Fi while we were in the background (e.g., keylock): resync.
+        -- NOTE: Don't use isConnected() here, that would count as network use (keepalive).
+        local NetworkMgr = require("ui/network/manager")
+        local was_on, is_on = NetworkMgr:getWifiState(), NetworkMgr:isWifiOn()
+        logger.dbg("PocketBook: resume, Wi-Fi was", was_on, "is now", is_on)
+        if was_on and not is_on then
+            NetworkMgr:setWifiState(false)
+            NetworkMgr:setConnectionState(false)
+            local Event = require("ui/event")
+            UIManager:broadcastEvent(Event:new("NetworkDisconnected"))
+        end
+
         self.powerd:afterResume()
     end
     UIManager.event_handlers.Exit = function()
