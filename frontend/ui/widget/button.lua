@@ -579,6 +579,9 @@ function Button:refresh()
         logger.dbg("Button:", tostring(self), "attempted a repaint in an unpainted frame!")
         return
     end
+    if self.text_func then
+        self:setText(self.text_func(), self.width)
+    end
     UIManager:widgetRepaint(self[1], self[1].dimen.x, self.dimen.y)
 
     UIManager:setDirty(nil, function()

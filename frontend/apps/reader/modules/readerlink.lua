@@ -839,7 +839,7 @@ end
 --- Goes to link.
 -- (This is called by other modules (highlight, search) to jump to a xpointer,
 -- they should not provide allow_footnote_popup=true)
-function ReaderLink:onGotoLink(link, neglect_current_location, allow_footnote_popup)
+function ReaderLink:onGotoLink(link, neglect_current_location, allow_footnote_popup, no_notification)
     local link_url
     if self.ui.paging then
         -- internal pdf links have a "page" attribute, while external ones have an "uri" attribute
@@ -850,7 +850,9 @@ function ReaderLink:onGotoLink(link, neglect_current_location, allow_footnote_po
             end
             local page = self.ui.paging.current_page
             self.ui:handleEvent(Event:new("GotoPage", link.page + 1, link.pos))
-            Notification:notify(T(_("Link from page %1"), page), Notification.SOURCE_OTHER)
+            if not no_notification then
+                Notification:notify(T(_("Link from page %1"), page), Notification.SOURCE_OTHER)
+            end
             return true
         end
         link_url = link.uri -- external link
