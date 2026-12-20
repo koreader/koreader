@@ -366,29 +366,37 @@ ko_usbms() {
 
     # Let volumd do its thing...
     killall -CONT volumd
-    # It may still have a usbConfigured event queued from while it was stopped (e.g., if the cable was plugged in while we were running),
-    # in which case, it's already starting drive mode: leave it a bit of time to catch up.
-    sleep 1
-    # Otherwise (e.g., the cable was plugged in long before), replay what the hal sends when a host configures us.
-    # NOTE: volumd only switches to drive mode on usbConfigured (as relayed by powerd), usbPlugIn alone does nothing.
-    #       driveModeState is 0 when off (1: on, 2: starting, 3: stopping).
-    if [ "$(lipc-get-prop com.lab126.volumd driveModeState 2>/dev/null)" = "0" ]; then
-        logmsg "Replaying usbConfigured for volumd . . ."
-        lipc-send-event com.lab126.hal usbPlugIn
-        lipc-send-event com.lab126.hal usbConfigured
-    fi
-
     /var/tmp/fbink -q -c -f
     eips_print_bottom_centered "USB storage is active" 3
     eips_print_bottom_centered "Eject the device from your computer" 2
     eips_print_bottom_centered "to go back to KOReader" 1
 
     # Wait (up to 30s) for volumd to unmount the userstore.
+    # volumd only switches to drive mode on usbConfigured (as relayed by powerd), usbPlugIn alone does nothing,
+    # and it may have missed it while it was stopped. So, whenever it sits idle, replay what the hal sends when a host configures us.
+    # It may also drop out of drive mode on its own if the host was still settling (e.g., the cable was plugged in a few seconds earlier),
+    # which is why we keep checking instead of trying only once.
+    # NOTE: driveModeState is 0 when off (1: on, 2: starting, 3: stopping).
+    #       Wait 1s before the first replay, in case volumd still has an event queued from while it was stopped.
     usbms_wait=0
+    usbms_last_replay=-8
+    usbms_last_state=""
     while userstore_available; do
         if [ ${usbms_wait} -ge 60 ]; then
             logmsg "volumd didn't export the userstore, aborting the USBMS session"
             break
+        fi
+        usbms_state="$(lipc-get-prop com.lab126.volumd driveModeState 2>/dev/null)"
+        if [ "${usbms_state}" != "${usbms_last_state}" ]; then
+            logmsg "volumd driveModeState: ${usbms_state}"
+            usbms_last_state="${usbms_state}"
+        fi
+        # Replay at most every 5s, to leave volumd time to act on the previous one.
+        if [ "${usbms_state}" = "0" ] && [ $((usbms_wait - usbms_last_replay)) -ge 10 ]; then
+            logmsg "Replaying usbConfigured for volumd . . ."
+            lipc-send-event com.lab126.hal usbPlugIn
+            lipc-send-event com.lab126.hal usbConfigured
+            usbms_last_replay=${usbms_wait}
         fi
         usleep 500000
         usbms_wait=$((usbms_wait + 1))
