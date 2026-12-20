@@ -1291,6 +1291,13 @@ function CreDocument:setViewDimen(dimen)
     self._document:setViewDimen(dimen.w, dimen.h)
 end
 
+function CreDocument:setVerticalWriting(enable)
+    logger.dbg("CreDocument: set vertical writing", enable)
+    if self._document then
+        self._document:setVerticalWriting(enable and true or false)
+    end
+end
+
 function CreDocument:setHeaderProgressMarks(pages, ticks)
     self._document:setHeaderProgressMarks(pages, ticks)
 end
