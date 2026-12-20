@@ -1019,6 +1019,10 @@ end
 
 -- Hand the text entry over to the Android system keyboard (IME).
 function InputText:showSystemKeyboard()
+    -- This can be triggered from the keyboard's "IME" key, i.e. without the
+    -- "android_system_keyboard" setting, so make sure the bridge is loaded.
+    local bridge = getAndroidBridge()
+    if not bridge then return end
     -- The built-in keyboard would cover the page, so hide it.
     if self.keyboard then
         self.keyboard:hideKeyboard()
@@ -1030,7 +1034,7 @@ function InputText:showSystemKeyboard()
     if self.parent and self.parent.allow_newline ~= nil then
         multiline = self.parent.allow_newline and true or false
     end
-    android_bridge.showSystemKeyboard(self:getText() or "", self.hint or "", multiline)
+    bridge.showSystemKeyboard(self:getText() or "", self.hint or "", multiline)
     self:scheduleSystemKeyboardPoll(token)
 end
 
@@ -1043,6 +1047,10 @@ end
 function InputText:pollSystemKeyboard(token)
     if not self._system_keyboard_active or token ~= self._system_keyboard_token then
         return -- widget closed or keyboard re-shown in the meantime
+    end
+    if not android_bridge then
+        self._system_keyboard_active = false
+        return
     end
     if android_bridge.hasSystemKeyboardChanged() then
         local text = android_bridge.getSystemKeyboardText() or ""
@@ -1082,7 +1090,7 @@ end
 
 function InputText:isKeyboardVisible()
     if self._system_keyboard_active then
-        return android_bridge.isSystemKeyboardOpen() and true or false
+        return android_bridge ~= nil and android_bridge.isSystemKeyboardOpen() and true or false
     end
     if self.keyboard then
         return self.keyboard:isVisible()
