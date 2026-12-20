@@ -183,6 +183,7 @@ function ReaderMenu:setUpdateItemTable()
         sub_item_table = {
             {
                 text = _("Reset document settings to default"),
+                enabled = not self.ui.no_trace,
                 keep_menu_open = true,
                 callback = function()
                     UIManager:show(ConfirmBox:new{

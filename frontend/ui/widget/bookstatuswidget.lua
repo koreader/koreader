@@ -49,6 +49,10 @@ local BookStatusWidget = FocusManager:extend{
 }
 
 function BookStatusWidget:init()
+    self.called_readonly = self.readonly
+    if self.ui.no_trace then
+        self.readonly = true
+    end
     self.updated = nil
     self.layout = {}
     self.summary = self.ui.doc_settings:readSetting("summary")
@@ -135,7 +139,7 @@ function BookStatusWidget:getStatusContent(width)
     local title_bar = TitleBar:new{
         width = width,
         bottom_v_padding = 0,
-        close_callback = not self.readonly and function() self:onClose() end,
+        close_callback = not self.called_readonly and function() self:onClose() end,
         show_parent = self,
     }
     local content = VerticalGroup:new{
@@ -463,12 +467,12 @@ function BookStatusWidget:genSummaryGroup(width)
         focusable = true,
         focus_border_size = Size.border.thick,
         focus_inner_border = true,
-        enabled   = not self.readonly,
-        parent    = self,
+        parent = self,
         self.note_widget,
     }
     self.note_frame.onGesture = function(frame, ev)
-        if ev and ev.ges == "tap"
+        if not self.readonly
+            and ev and ev.ges == "tap"
             and ev.pos
             and self.note_frame
             and self.note_frame.dimen

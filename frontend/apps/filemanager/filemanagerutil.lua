@@ -70,7 +70,6 @@ function filemanagerutil.getRandomFile(dir, match_func, max_files)
     end
 end
 
--- Purge doc settings except kept
 function filemanagerutil.resetDocumentSettings(file)
     local settings_to_keep = {
         annotations = true,
@@ -115,8 +114,7 @@ function filemanagerutil.saveSummary(doc_settings_or_file, summary)
     return doc_settings_or_file
 end
 
--- Generate all book status file dialog buttons in a row
-function filemanagerutil.genStatusButtonsRow(doc_settings_or_file, caller_callback)
+function filemanagerutil.genStatusButtonsRow(doc_settings_or_file, caller_callback, button_disabled)
     local file, summary, status
     if type(doc_settings_or_file) == "table" then
         file = doc_settings_or_file:readSetting("doc_path")
@@ -130,7 +128,7 @@ function filemanagerutil.genStatusButtonsRow(doc_settings_or_file, caller_callba
     local function genStatusButton(to_status)
         return {
             text = BookList.getBookStatusString(to_status, false, true) .. (status == to_status and "  ✓" or ""),
-            enabled = status ~= to_status,
+            enabled = not button_disabled and status ~= to_status,
             callback = function()
                 summary.status = to_status
                 filemanagerutil.saveSummary(doc_settings_or_file, summary)
@@ -176,7 +174,6 @@ function filemanagerutil.genMultipleStatusButtonsRow(files, caller_callback, but
     }
 end
 
--- Generate "Reset" file dialog button
 function filemanagerutil.genResetSettingsButton(doc_settings_or_file, caller_callback, button_disabled)
     local doc_settings, file, has_sidecar_file
     if type(doc_settings_or_file) == "table" then
@@ -327,7 +324,6 @@ function filemanagerutil.genBookDescriptionButton(file, book_props, caller_callb
     }
 end
 
--- Generate "Execute script" file dialog button
 function filemanagerutil.genExecuteScriptButton(file, caller_callback)
     return {
         -- @translators This is the script's programming language (e.g., shell or python)
@@ -496,13 +492,24 @@ function filemanagerutil.showSearchResultsOpenFileDialog(caller_ui, text, file, 
     UIManager:show(open_file_dialog)
 end
 
-function filemanagerutil.openFile(ui, file, caller_pre_callback, no_dialog, after_open_callback)
+function filemanagerutil.genOpenWithoutTraceButton(file, caller_pre_callback, after_open_callback, button_disabled)
+    return {
+        text = _("Open without trace"),
+        enabled = not button_disabled,
+        callback = function()
+            local ui = require("apps/reader/readerui").instance or require("apps/filemanager/filemanager").instance
+            filemanagerutil.openFile(ui, file, caller_pre_callback, true, after_open_callback, true)
+        end,
+    }
+end
+
+function filemanagerutil.openFile(ui, file, caller_pre_callback, no_dialog, after_open_callback, no_trace)
     local openFile = function()
         if caller_pre_callback then
             caller_pre_callback()
         end
         if ui.document then -- Reader
-            if ui.document.file ~= file then
+            if ui.document.file ~= file or no_trace then
                 local DocumentRegistry = require("document/documentregistry")
                 local provider, is_provider_forced = DocumentRegistry:getProvider(file, true) -- include auxiliary
                 if provider and provider.order then -- auxiliary
@@ -513,11 +520,11 @@ function filemanagerutil.openFile(ui, file, caller_pre_callback, no_dialog, afte
                         ui[provider.provider]:openFile(file)
                     end
                 else -- document
-                    ui:switchDocument(file, nil, after_open_callback, provider, is_provider_forced)
+                    ui:switchDocument(file, nil, after_open_callback, provider, is_provider_forced, no_trace)
                 end
             end
         else -- FM
-            ui:openFile(file, nil, nil, nil, after_open_callback)
+            ui:openFile(file, nil, nil, nil, after_open_callback, no_trace)
         end
     end
 

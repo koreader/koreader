@@ -507,8 +507,13 @@ function ReaderUI:init()
         summary.modified = os.date("%Y-%m-%d", os.time())
     end
 
-    if summary.status ~= "complete" or not G_reader_settings:isTrue("history_freeze_finished_books") then
-        require("readhistory"):addItem(file) -- (will update "lastfile")
+    if self.no_trace then
+        self.doc_settings.no_trace = true
+        UIManager:show(Notification:new{ text = _("Opened without trace") })
+    else
+        if summary.status ~= "complete" or not G_reader_settings:isTrue("history_freeze_finished_books") then
+            require("readhistory"):addItem(file) -- (will update "lastfile")
+        end
     end
 
     -- After initialisation notify that document is loaded and rendered
@@ -613,7 +618,7 @@ end
 --- @note: Will sanely close existing FileManager/ReaderUI instance for you!
 ---        This is the *only* safe way to instantiate a new ReaderUI instance!
 ---        (i.e., don't look at the testsuite, which resorts to all kinds of nasty hacks).
-function ReaderUI:showReader(file, provider, seamless, is_provider_forced, after_open_callback)
+function ReaderUI:showReader(file, provider, seamless, is_provider_forced, after_open_callback, no_trace)
     logger.dbg("show reader ui")
 
     if lfs.attributes(file, "mode") ~= "file" then
@@ -636,11 +641,12 @@ function ReaderUI:showReader(file, provider, seamless, is_provider_forced, after
                 os.remove(settings_file .. ".old")
             end
             self.after_open_callback = after_open_callback
+            self.no_trace = no_trace
             -- We can now signal the existing ReaderUI/FileManager instances that it's time to go bye-bye...
             UIManager:broadcastEvent(Event:new("ShowingReader"))
             self:showReaderCoroutine(file, provider, seamless)
         end
-        if BookList.hasBookBeenOpened(file) then
+        if no_trace or BookList.hasBookBeenOpened(file) then
             do_show()
         else -- new book
             self.md5_checksum = util.partialMD5(file)
@@ -773,11 +779,13 @@ function ReaderUI:doShowReader(file, provider, seamless)
         document = document,
         reloading = self.reloading,
         after_open_callback = self.after_open_callback,
+        no_trace = self.no_trace,
         md5_checksum = self.md5_checksum,
         arc_settings_data = self.arc_settings_data,
     }
     self.reloading = nil
     self.after_open_callback = nil
+    self.no_trace = nil
     self.md5_checksum = nil
     self.arc_settings_data = nil
     logger.info(string.format("  opening took %.3f seconds", time.to_s(time.since(start_time))))
@@ -848,15 +856,17 @@ function ReaderUI:onScreenResize(dimen)
 end
 
 function ReaderUI:saveSettings()
-    self:handleEvent(Event:new("SaveSettings"))
-    DocSettings.saveSettingsArcFile(self.doc_settings, nil, true)
-    self.doc_settings:flush()
+    if not self.no_trace then
+        self:handleEvent(Event:new("SaveSettings"))
+        DocSettings.saveSettingsArcFile(self.doc_settings, nil, true)
+        self.doc_settings:flush()
+    end
     G_reader_settings:flush()
 end
 
 function ReaderUI:onFlushSettings(show_notification)
     self:saveSettings()
-    if show_notification then
+    if show_notification and not self.no_trace then
         -- Invoked from dispatcher to explicitly flush settings
         Notification:notify(_("Book metadata saved."))
     end
@@ -885,16 +895,21 @@ function ReaderUI:onClose(full_refresh)
         DocCache:serialize(file)
         logger.dbg("closing document")
         self:handleEvent(Event:new("CloseDocument"))
-        if self.document:isEdited() and not self.highlight.highlight_write_into_pdf then
+        if self.document:isEdited() and (not self.highlight.highlight_write_into_pdf or self.no_trace) then
             self.document:discardChange()
         end
         self:closeDocument()
     end
     UIManager:close(self.dialog, full_refresh ~= false and "full")
     if file then
-        BookList.setBookInfoCacheProperty(file, "percent_finished", self.doc_settings:readSetting("percent_finished"))
-        -- other cached properties of the currently opened document are updated in real time
+        if self.no_trace then
+            BookList.resetBookInfoCache(file)
+        else
+            BookList.setBookInfoCacheProperty(file, "percent_finished", self.doc_settings:readSetting("percent_finished"))
+            -- other cached properties of the currently opened document are updated in real time
+        end
     end
+    self.no_trace = nil
 end
 
 function ReaderUI:onCloseWidget()
@@ -956,6 +971,7 @@ function ReaderUI:reloadDocument(after_close_callback, seamless, after_open_call
     self:handleEvent(Event:new("CloseConfigMenu"))
     self:handleEvent(Event:new("PreserveCurrentSession")) -- don't reset statistics' start_current_period
     self.highlight:onClose() -- close highlight dialog if any
+    local no_trace = self.no_trace -- onClose() clears it
     self:onClose(false)
     if after_close_callback then
         -- allow caller to do stuff between close an re-open
@@ -963,10 +979,10 @@ function ReaderUI:reloadDocument(after_close_callback, seamless, after_open_call
     end
 
     self.reloading = true
-    self:showReader(file, provider, seamless, nil, after_open_callback)
+    self:showReader(file, provider, seamless, nil, after_open_callback, no_trace)
 end
 
-function ReaderUI:switchDocument(new_file, seamless, after_open_callback, provider, is_provider_forced)
+function ReaderUI:switchDocument(new_file, seamless, after_open_callback, provider, is_provider_forced, no_trace)
     if not new_file then return end
 
     -- Mimic onShowingReader's refresh optimizations
@@ -978,7 +994,7 @@ function ReaderUI:switchDocument(new_file, seamless, after_open_callback, provid
     self.highlight:onClose() -- close highlight dialog if any
     self:onClose(false)
 
-    self:showReader(new_file, provider, seamless, is_provider_forced, after_open_callback)
+    self:showReader(new_file, provider, seamless, is_provider_forced, after_open_callback, no_trace)
 end
 
 function ReaderUI:onOpenLastDoc()

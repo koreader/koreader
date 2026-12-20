@@ -284,15 +284,15 @@ function FileManager:setupLayout()
                     FileManagerConverter:genConvertButton(file, close_dialog_callback, refresh_callback)
                 })
             end
+            local bookmark_button_disabled = true
             if been_opened then
                 local annotations = doc_settings_or_file:readSetting("annotations")
-                if annotations and #annotations > 0 then
-                    table.insert(buttons, {
-                        file_manager.collections:genExportHighlightsButton({ [file] = true }, close_dialog_callback),
-                        file_manager.collections:genBookmarkBrowserButton({ [file] = true }, close_dialog_callback),
-                    })
-                end
+                bookmark_button_disabled = not (annotations and #annotations > 0)
             end
+            table.insert(buttons, {
+                filemanagerutil.genOpenWithoutTraceButton(file, close_dialog_callback),
+                file_manager.collections:genBookmarkBrowserButton({ [file] = true }, close_dialog_callback, bookmark_button_disabled),
+            })
             table.insert(buttons, {
                 {
                     text = _("Open with…"),
@@ -1613,7 +1613,7 @@ function FileManager:showOpenWithDialog(file)
     UIManager:show(dialog)
 end
 
-function FileManager:openFile(file, provider, doc_caller_callback, aux_caller_callback, after_open_callback)
+function FileManager:openFile(file, provider, doc_caller_callback, aux_caller_callback, after_open_callback, no_trace)
     local is_provider_forced
     if provider then -- called from Open with… dialog
         is_provider_forced = true
@@ -1634,7 +1634,7 @@ function FileManager:openFile(file, provider, doc_caller_callback, aux_caller_ca
             doc_caller_callback()
         end
         local ReaderUI = require("apps/reader/readerui")
-        ReaderUI:showReader(file, provider, nil, is_provider_forced, after_open_callback)
+        ReaderUI:showReader(file, provider, nil, is_provider_forced, after_open_callback, no_trace)
     end
 end
 

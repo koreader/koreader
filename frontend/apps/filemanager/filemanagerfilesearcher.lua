@@ -459,7 +459,8 @@ function FileSearcher:onMenuHold(item)
                     book_props.has_cover = true
                 end
             end
-            table.insert(buttons, filemanagerutil.genStatusButtonsRow(doc_settings_or_file, close_dialog_update_callback))
+            table.insert(buttons, filemanagerutil.genStatusButtonsRow(doc_settings_or_file, close_dialog_update_callback,
+                is_currently_opened and self._manager.ui.no_trace))
             table.insert(buttons, {}) -- separator
             table.insert(buttons, {
                 filemanagerutil.genResetSettingsButton(doc_settings_or_file, close_dialog_update_callback, is_currently_opened),
@@ -499,14 +500,16 @@ function FileSearcher:onMenuHold(item)
                 end,
             },
         })
-        if been_opened then
-            local annotations = doc_settings_or_file:readSetting("annotations")
-            if annotations and #annotations > 0 then
-                table.insert(buttons, {
-                    self._manager.ui.collections:genExportHighlightsButton({ [file] = true }, close_dialog_callback),
-                    self._manager.ui.collections:genBookmarkBrowserButton({ [file] = true }, close_dialog_callback),
-                })
+        if has_provider then
+            local bookmark_button_disabled = true
+            if been_opened then
+                local annotations = doc_settings_or_file:readSetting("annotations")
+                bookmark_button_disabled = not (annotations and #annotations > 0)
             end
+            table.insert(buttons, {
+                filemanagerutil.genOpenWithoutTraceButton(file, close_dialog_menu_callback),
+                self._manager.ui.collections:genBookmarkBrowserButton({ [file] = true }, close_dialog_callback, bookmark_button_disabled),
+            })
         end
         table.insert(buttons, {
             filemanagerutil.genShowFolderButton(file, close_dialog_menu_callback),

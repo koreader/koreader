@@ -991,23 +991,23 @@ function BookmarkBrowser:showBookDialog(item)
     local function close_dialog_callback()
         UIManager:close(book_dialog)
     end
+    local function close_dialog_menu_callback()
+        UIManager:close(book_dialog)
+        self.bm_list:onClose()
+    end
     local buttons = {
         {
+            filemanagerutil.genOpenWithoutTraceButton(file, close_dialog_menu_callback, nil, book.is_archived),
             {
                 text = _("Open"),
                 enabled = not book.is_archived,
                 callback = function()
-                    UIManager:close(book_dialog)
-                    self.bm_list:onClose()
-                    if self.ui.document then
-                        if not book.is_current_file then
-                            self.ui:switchDocument(file)
-                        end
-                    else
-                        self.ui:openFile(file)
-                    end
+                    filemanagerutil.openFile(self.ui, file, close_dialog_menu_callback, true)
                 end,
             },
+        },
+        {
+            filemanagerutil.genShowFolderButton(file, close_dialog_menu_callback, book.is_archived),
             filemanagerutil.genBookInformationButton(book.doc_settings, book.doc_props, close_dialog_callback),
         },
         {
@@ -2245,15 +2245,7 @@ function BookmarkBrowser:goToBookmark(item)
         ui.link:addCurrentLocationToStack()
         ui.bookmark:gotoBookmark(anno.page, anno.pos0)
     end
-    if self.ui.document then
-        if book.is_current_file then
-            after_open_callback(self.ui)
-        else
-            self.ui:switchDocument(book.file, nil, after_open_callback)
-        end
-    else
-        self.ui:openFile(book.file, nil, nil, nil, after_open_callback)
-    end
+    filemanagerutil.openFile(self.ui, book.file, nil, true, after_open_callback)
 end
 
 return BookmarkBrowser
