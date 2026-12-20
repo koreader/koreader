@@ -771,6 +771,7 @@ function KOSync:updateProgress(ensure_networking, interactive, on_suspend)
             logger.dbg("KOSync: [Push] progress to", percentage * 100, "% =>", progress, "for", self.view.document.file)
             logger.dbg("KOSync: ok:", ok, "body:", body)
             if ok then
+                self.push_timestamp = now
                 if interactive then
                     UIManager:show(InfoMessage:new{
                         text = _("Progress has been pushed."),
@@ -813,8 +814,6 @@ function KOSync:updateProgress(ensure_networking, interactive, on_suspend)
             NetworkMgr:disableWifi()
         end
     end
-
-    self.push_timestamp = now
 end
 
 function KOSync:getProgress(ensure_networking, interactive)
@@ -855,6 +854,8 @@ function KOSync:getProgress(ensure_networking, interactive)
                 end
                 return
             end
+
+            self.pull_timestamp = now
 
             if not body.percentage then
                 if interactive then
@@ -943,8 +944,6 @@ function KOSync:getProgress(ensure_networking, interactive)
         if interactive then showSyncError() end
         if err then logger.dbg("err:", err) end
     end
-
-    self.pull_timestamp = now
 end
 
 function KOSync:_onCloseDocument()
