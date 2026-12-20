@@ -323,6 +323,7 @@ describe("KOSyncQueue module", function()
             client = {
                 reset_middlewares = function() end,
                 enable = function() end,
+                get_progress = function() return { status = 200, body = {} } end,
                 update_progress = function() error("503 not expected") end,
             },
         }
@@ -342,6 +343,7 @@ describe("KOSyncQueue module", function()
         schedule_stub = stub(UIManager, "scheduleIn", function(_, _, callback) scheduled = callback end)
         client_stub = stub(KOSyncClient, "new", function()
             return {
+                get_progress = function(_, _, _, _, callback) callback(true, {}) end,
                 update_progress = function(_, username, userkey, document, metadata, progress, percentage, device, device_id, callback)
                     assert.are.equal("user", username)
                     assert.are.equal("key", userkey)
@@ -370,15 +372,16 @@ describe("KOSyncQueue module", function()
     end)
 
     describe("on book open", function()
-        local sync, tick, pending
+        local sync, tick, pending, check
 
         before_each(function()
             local KOSync = dofile("plugins/kosync.koplugin/main.lua")
-            tick, pending = nil, nil
+            tick, pending, check = nil, nil, nil
             schedule_stub = stub(require("ui/uimanager"), "nextTick", function(_, callback) tick = callback end)
             online_stub = stub(require("ui/network/manager"), "isOnline")
             client_stub = stub(require("KOSyncClient"), "new", function()
                 return {
+                    get_progress = function(_, _, _, _, callback) check = callback end,
                     update_progress = function(_, _, _, _, _, _, _, _, _, callback)
                         pending = callback
                     end,
@@ -392,7 +395,7 @@ describe("KOSyncQueue module", function()
                 onDispatcherRegisterActions = function() end,
             }, { __index = KOSync })
             stub(sync, "getProgress")
-            KOSyncQueue:push({ document = "a", progress = "1" })
+            KOSyncQueue:push({ document = "a", progress = "1", percentage = 0.1, device_id = "local" })
         end)
 
         it("should pull progress only after queued uploads complete", function()
@@ -400,10 +403,88 @@ describe("KOSyncQueue module", function()
             sync:onReaderReady()
             tick()
             assert.stub(sync.getProgress).was.called(0)
+            check(true, {})
             pending(true)
             assert.stub(sync.getProgress).was.called(1)
             assert.stub(sync.getProgress).was.called_with(sync, true, false)
             assert.are.equal(0, KOSyncQueue:count())
+        end)
+
+        it("should pull a newer server record without replaying stale progress", function()
+            online_stub.returns(true)
+            sync:onReaderReady()
+            tick()
+            assert.is_nil(pending)
+            check(true, { timestamp = os.time() + 60, progress = "7", percentage = 0.7 })
+            assert.is_nil(pending)
+            assert.are.equal(0, KOSyncQueue:count())
+            assert.stub(sync.getProgress).was.called(1)
+        end)
+
+        it("should upload a newer queued position even when it is further back", function()
+            online_stub.returns(true)
+            sync:onReaderReady()
+            tick()
+            check(true, { timestamp = os.time() - 60, progress = "7", percentage = 0.7 })
+            pending(true, 200)
+            assert.are.equal(0, KOSyncQueue:count())
+            assert.stub(sync.getProgress).was.called(1)
+        end)
+
+        it("should preserve further progress on servers without timestamps", function()
+            online_stub.returns(true)
+            sync:onReaderReady()
+            tick()
+            check(true, { progress = "7", percentage = 0.7 })
+            assert.is_nil(pending)
+            assert.are.equal(0, KOSyncQueue:count())
+        end)
+
+        it("should retain progress when checking the server fails", function()
+            online_stub.returns(true)
+            sync:onReaderReady()
+            tick()
+            check(false)
+            assert.is_nil(pending)
+            assert.are.equal(1, KOSyncQueue:count())
+        end)
+
+        it("should skip entries cleared during the server check", function()
+            online_stub.returns(true)
+            sync:onReaderReady()
+            tick()
+            KOSyncQueue:clear()
+            check(true, {})
+            assert.is_nil(pending)
+            assert.stub(sync.getProgress).was.called(1)
+        end)
+
+        it("should not push or queue an unchanged position on lifecycle events", function()
+            online_stub.returns(false)
+            sync:onReaderReady()
+            KOSyncQueue:clear()
+            stub(sync, "updateProgress")
+            sync:_onSuspend()
+            sync:_onNetworkDisconnecting()
+            sync:_onCloseDocument()
+            assert.stub(sync.updateProgress).was.called(0)
+            assert.are.equal(0, KOSyncQueue:count())
+            sync.page_update_counter = 0
+            sync:_onPageUpdate(2)
+            online_stub.returns(true)
+            sync:_onCloseDocument()
+            assert.stub(sync.updateProgress).was.called(1)
+        end)
+
+        it("should not push a page change caused by accepting remote progress", function()
+            sync.page_update_counter = 0
+            sync.ui.document = { info = { has_pages = true } }
+            sync.ui.handleEvent = function() sync:_onPageUpdate(7) end
+            stub(sync, "updateProgress")
+            sync:syncToProgress("7")
+            sync:_onSuspend()
+            assert.stub(sync.updateProgress).was.called(0)
+            assert.are.equal(0, sync.page_update_counter)
         end)
 
         it("should pull progress without uploading when offline", function()
