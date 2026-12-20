@@ -409,6 +409,16 @@ Note that your selected font size is not affected by this setting.]]),
                     return string.format("%d\u{202F}%%", val) -- use Narrow No-Break space here
                 end,
             },
+            {   -- ReaderTypeset
+                name = "vertical_writing",
+                name_text = _("Vertical writing (experimental)"),
+                toggle = {_("off"), _("on")},
+                values = {0, 1},
+                default_value = 0,
+                args = {0, 1},
+                event = "SetVerticalWriting",
+                name_text_hold_callback = optionsutil.showValues,
+            },
         }
     },
     {

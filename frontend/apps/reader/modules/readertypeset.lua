@@ -478,8 +478,22 @@ function ReaderTypeset:onToggleVerticalWriting()
     return true
 end
 
+-- Value coming from the bottom config menu (0 = off, 1 = on).
+function ReaderTypeset:onSetVerticalWriting(enable)
+    self:setVerticalWriting(enable == 1)
+    self.ui.doc_settings:saveSetting("vertical_writing", self.vertical_writing)
+    self.ui:handleEvent(Event:new("UpdatePos"))
+    return true
+end
+
 function ReaderTypeset:setVerticalWriting(enable)
     self.vertical_writing = enable and true or false
+    -- Keep the bottom config menu toggle (see ui/data/creoptions.lua) in sync
+    -- when this is changed from the top menu, a gesture or the document.
+    local configurable = self.ui.document.configurable
+    if configurable then
+        configurable.vertical_writing = self.vertical_writing and 1 or 0
+    end
     if self.ui.document.setVerticalWriting then
         self.ui.document:setVerticalWriting(self.vertical_writing)
     end
