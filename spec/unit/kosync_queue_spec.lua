@@ -378,6 +378,7 @@ describe("KOSyncQueue module", function()
         local sync = setmetatable({
             settings = { username = "user", userkey = "key" },
             path = "plugins/kosync.koplugin",
+            ui = { document = {} },
             getProgress = function() pulls = pulls + 1 end,
         }, { __index = KOSync })
         KOSyncQueue:push({ document = "a", progress = "1" })

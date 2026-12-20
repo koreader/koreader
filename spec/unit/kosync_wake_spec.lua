@@ -105,6 +105,157 @@ describe("KOSync wake sync", function()
         KOSyncQueue._pending_done = nil
     end)
 
+    it("pulls once after a settle delay when connectivity returns during the wake poll", function()
+        local pulls = {}
+        sync.getProgress = function(_, ensure_networking, interactive, done_func)
+            table.insert(pulls, { ensure_networking, interactive })
+            if done_func then done_func(true) end
+        end
+        sync:_onResume()
+        assert.are.equal(1, #scheduled)
+        assert.are.equal(1, scheduled[1].seconds)
+        assert.are.equal(0, #notifications)
+        assert.are.equal(0, #messages)
+
+        run_scheduled()
+        assert.are.equal(1, #scheduled)
+        assert.are.equal(0, #pulls)
+
+        connected = true
+        fake_now = time.s(1)
+        run_scheduled()
+        assert.are.equal(1, #scheduled)
+        assert.are.equal(2, scheduled[1].seconds)
+        assert.are.equal(0, #pulls)
+
+        fake_now = time.s(3)
+        run_scheduled()
+        assert.are.equal(1, #pulls)
+        assert.are.same({ false, false }, pulls[1])
+        assert.are.equal(0, #scheduled)
+        assert.are.equal(0, #notifications)
+        assert.are.equal(0, #messages)
+        assert.is_false(sync.wake_sync_active)
+    end)
+
+    it("lets NetworkConnected satisfy an active wake sync first", function()
+        local pulls = 0
+        sync.getProgress = function(_, _, _, done_func)
+            pulls = pulls + 1
+            if done_func then done_func(true) end
+        end
+        sync:_onResume()
+        assert.are.equal(1, #scheduled)
+        connected = true
+        sync:_onNetworkConnected()
+        assert.are.equal(0, pulls)
+        assert.are.equal(1, #scheduled)
+        assert.are.equal(2, scheduled[1].seconds)
+        run_scheduled()
+        assert.are.equal(1, pulls)
+        assert.are.equal(0, #scheduled)
+        assert.is_false(sync.wake_sync_active)
+        assert.are.equal(0, #notifications)
+        assert.are.equal(0, #messages)
+    end)
+
+    it("retries a failed wake pull until the deadline and then notifies", function()
+        local pulls = 0
+        sync.getProgress = function(_, _, _, done_func)
+            pulls = pulls + 1
+            if done_func then done_func(false) end
+        end
+        sync:_onResume()
+        connected = true
+        fake_now = time.s(1)
+        run_scheduled()
+        assert.are.equal(1, #scheduled)
+        assert.are.equal(2, scheduled[1].seconds)
+        fake_now = time.s(3)
+        run_scheduled()
+        assert.are.equal(1, pulls)
+        assert.are.equal(1, #scheduled)
+        assert.are.equal(3, scheduled[1].seconds)
+        assert.is_true(sync.wake_sync_active)
+
+        fake_now = time.s(6)
+        run_scheduled()
+        assert.are.equal(2, pulls)
+        assert.are.equal(1, #scheduled)
+        assert.are.equal(3, scheduled[1].seconds)
+
+        fake_now = time.s(20)
+        run_scheduled()
+        assert.are.equal(2, pulls)
+        assert.are.equal(0, #scheduled)
+        assert.is_false(sync.wake_sync_active)
+        assert.are.equal(0, #notifications)
+        assert.are.equal(1, #messages)
+        assert.are.equal(5, messages[1].timeout)
+        assert.is_truthy(messages[1].text:find("Could not sync progress: Wi-Fi did not connect.", 1, true))
+    end)
+
+    it("notifies once on expiry when Wi-Fi never connects", function()
+        local pulls = 0
+        sync.getProgress = function() pulls = pulls + 1 end
+        sync:_onResume()
+        assert.are.equal(0, #notifications)
+        fake_now = time.s(20)
+        run_scheduled()
+        assert.are.equal(0, pulls)
+        assert.are.equal(0, #notifications)
+        assert.are.equal(1, #messages)
+        assert.are.equal(5, messages[1].timeout)
+        assert.is_truthy(messages[1].text:find("Could not sync progress: Wi-Fi did not connect.", 1, true))
+        assert.are.equal(0, #scheduled)
+        assert.is_false(sync.wake_sync_active)
+    end)
+
+    it("does not let NetworkDisconnecting swallow the wake-sync timeout toast", function()
+        sync.getProgress = function() end
+        sync:_onResume()
+        assert.are.equal(1, #scheduled)
+        sync:_onNetworkDisconnecting()
+        assert.is_true(sync.wake_sync_active)
+        assert.are.equal(1, #scheduled)
+        fake_now = time.s(20)
+        run_scheduled()
+        assert.are.equal(0, #notifications)
+        assert.are.equal(1, #messages)
+        assert.is_truthy(messages[1].text:find("Could not sync progress: Wi-Fi did not connect.", 1, true))
+        assert.is_false(sync.wake_sync_active)
+    end)
+
+    it("clears pending wake sync on CloseDocument without an open document", function()
+        local pulls = 0
+        sync.getProgress = function() pulls = pulls + 1 end
+        sync.getDocumentDigest = function() return nil end
+        sync.onResume = function() end
+        sync.onSuspend = function() end
+        sync.onNetworkConnected = function() end
+        sync.onNetworkDisconnecting = function() end
+        sync:_onResume()
+        assert.are.equal(1, #scheduled)
+        sync.ui.document = nil
+        sync:_onCloseDocument()
+        assert.are.equal(0, #scheduled)
+        assert.are.equal(0, pulls)
+        assert.is_false(sync.wake_sync_active)
+        assert.is_nil(sync.onResume)
+        assert.is_nil(sync.onSuspend)
+        assert.is_nil(sync.onNetworkConnected)
+        assert.is_nil(sync.onNetworkDisconnecting)
+    end)
+
+    it("clears pending wake sync on Suspend", function()
+        sync:_onResume()
+        assert.are.equal(1, #scheduled)
+        sync:_onSuspend()
+        assert.are.equal(0, #scheduled)
+        assert.is_false(sync.wake_sync_active)
+        assert.is_nil(sync.wake_sync_deadline)
+    end)
+
     it("does not poison pull_timestamp on a failed getProgress", function()
         local calls = 0
         client.get_progress = function(_, _, _, _, callback)
@@ -131,4 +282,37 @@ describe("KOSync wake sync", function()
         assert.are.equal(0, sync.push_timestamp)
     end)
 
+    it("invokes pending done callbacks for a concurrent drain", function()
+        KOSyncQueue:push({ document = "a", progress = "1" })
+        local pending
+        local done1, done2 = 0, 0
+        local send2_called = false
+        KOSyncQueue:drain(function(_, callback) pending = callback end, function(sent)
+            assert.are.equal(1, sent)
+            done1 = done1 + 1
+        end)
+        KOSyncQueue:drain(function()
+            send2_called = true
+        end, function(sent)
+            assert.are.equal(1, sent)
+            done2 = done2 + 1
+        end)
+        assert.are.equal(0, done1)
+        assert.are.equal(0, done2)
+        pending(true)
+        assert.are.equal(1, done1)
+        assert.are.equal(1, done2)
+        assert.is_false(send2_called)
+        assert.is_nil(KOSyncQueue._pending_done)
+        assert.are.equal(0, KOSyncQueue:count())
+    end)
+
+    it("never calls isOnline during Resume handling", function()
+        sync.getProgress = function() end
+        sync:_onResume()
+        connected = true
+        fake_now = time.s(1)
+        run_scheduled()
+        assert.stub(NetworkMgr.isOnline).was.called(0)
+    end)
 end)
