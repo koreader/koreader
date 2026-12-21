@@ -169,4 +169,234 @@ describe("Koptinterface module", function()
 
     end)
 
+    describe("panel detection", function()
+        local Archiver, Blitbuffer, DataStorage
+        local doc
+        -- two framed panels on a 1600 x 2400 px page, that MuPDF opens at 96 dpi: 1200 x 1800 native
+        local panels_px = { { 80, 80, 1440, 1080 }, { 80, 1240, 1440, 1080 } }
+        local scale = 0.75
+
+        setup(function()
+            Archiver = require("ffi/archiver")
+            Blitbuffer = require("ffi/blitbuffer")
+            DataStorage = require("datastorage")
+            local page = Blitbuffer.new(1600, 2400, Blitbuffer.TYPE_BB8)
+            page:fill(Blitbuffer.COLOR_WHITE)
+            for _, p in ipairs(panels_px) do
+                page:paintBorder(p[1], p[2], p[3], p[4], 4, Blitbuffer.COLOR_BLACK)
+                for i = 1, 6 do
+                    page:paintRect(p[1] + math.floor(p[3] * i / 8), p[2] + 200, 3, p[4] - 400, Blitbuffer.COLOR_BLACK)
+                end
+            end
+            local png = DataStorage:getDataDir() .. "/panels.png"
+            page:writePNG(png)
+            page:free()
+            local f = io.open(png, "rb")
+            local content = f:read("*a")
+            f:close()
+            os.remove(png)
+            -- a page with panels, then an empty one
+            local blank = Blitbuffer.new(160, 240, Blitbuffer.TYPE_BB8)
+            blank:fill(Blitbuffer.COLOR_WHITE)
+            blank:writePNG(png)
+            blank:free()
+            f = io.open(png, "rb")
+            local blank_content = f:read("*a")
+            f:close()
+            os.remove(png)
+            local cbz = DataStorage:getDataDir() .. "/panels.cbz"
+            local writer = Archiver.Writer:new{}
+            assert.is_true(writer:open(cbz, "zip"))
+            writer:addFileFromMemory("1.png", content)
+            writer:addFileFromMemory("2.png", blank_content)
+            writer:close()
+            doc = DocumentRegistry:openDocument(cbz)
+        end)
+
+        teardown(function()
+            doc:close()
+        end)
+
+        -- a comic book archive of blank pages of the sizes given ({w, h} in pixels), in the data directory
+        local function newBlankCBZ(name, sizes)
+            local cbz = DataStorage:getDataDir() .. "/" .. name
+            local writer = Archiver.Writer:new{}
+            assert.is_true(writer:open(cbz, "zip"))
+            for i, size in ipairs(sizes) do
+                local page = Blitbuffer.new(size[1], size[2], Blitbuffer.TYPE_BB8)
+                page:fill(Blitbuffer.COLOR_WHITE)
+                local png = DataStorage:getDataDir() .. "/blank.png"
+                page:writePNG(png)
+                page:free()
+                local f = io.open(png, "rb")
+                writer:addFileFromMemory(string.format("%02d.png", i), f:read("*a"))
+                f:close()
+                os.remove(png)
+            end
+            writer:close()
+            return cbz
+        end
+
+        it("should render the page at about a million pixels", function()
+            local size = doc:getNativePageDimensions(1)
+            assert.are.equal(1600 * scale, size.w)
+            local kc, zoom = Koptinterface:getPanelDetectionContext(doc, 1)
+            assert.is_true(math.abs(kc.src.width - size.w * zoom) <= 1)
+            assert.is_true(math.abs(kc.src.width * kc.src.height - 1000000) < 10000)
+            kc:free()
+        end)
+
+        it("should give the panels in native page coordinates", function()
+            local panels = doc:getAllPanelsFromPage(1)
+            assert.are.equal(2, #panels)
+            table.sort(panels, function(a, b) return a.y < b.y end)
+            for i, p in ipairs(panels_px) do
+                local panel = panels[i]
+                assert.is_true(math.abs(panel.x - p[1] * scale) <= 6 and math.abs(panel.y - p[2] * scale) <= 6
+                    and math.abs(panel.w - p[3] * scale) <= 10 and math.abs(panel.h - p[4] * scale) <= 10,
+                    string.format("panel %d: %.0f,%.0f %.0fx%.0f", i, panel.x, panel.y, panel.w, panel.h))
+            end
+            local panel = doc:getPanelFromPage(1, { x = 800 * scale, y = 1800 * scale })
+            assert.is_true(math.abs(panel.y - 1240 * scale) <= 6)
+            assert.is_nil(doc:getPanelFromPage(1, { x = 800 * scale, y = 1200 * scale }))
+            -- a page without panels has none
+            assert.is_nil(doc:getAllPanelsFromPage(2))
+        end)
+
+        it("should measure the profile of a document once, from the sizes of five of its pages", function()
+            -- ten pages: those at 25, 33, 47, 62 and 79% of the document are pages 3, 3, 5, 6 and 8, whose
+            -- median width / height is that of page 6; the others are wide
+            local sizes = {}
+            for i = 1, 10 do
+                sizes[i] = { 400, 200 }
+            end
+            sizes[3], sizes[5], sizes[6] = { 100, 200 }, { 150, 200 }, { 140, 200 }
+            local cbz = newBlankCBZ("profile.cbz", sizes)
+            local book = DocumentRegistry:openDocument(cbz)
+            local Document = require("document/document")
+            local measure = spy.on(Document, "getNativePageDimensions")
+            local profile = Koptinterface:getPanelProfile(book)
+            assert.is.near(0.7, profile.page_aspect, 0.001)
+            assert.are.equal(profile, book.panel_profile)
+            assert.are.equal(profile, Koptinterface:getPanelProfile(book))
+            assert.spy(measure).was.called(5)
+            measure:revert()
+            book:close()
+            os.remove(cbz)
+        end)
+
+        it("should give the profile of the document to the detection, and keep the panels of a page per profile", function()
+            -- (the profile is the third argument of the detection)
+            local PanelDetection = require("ffi/paneldetection")
+            local detect = spy.on(PanelDetection, "findPanels")
+            local wide, upright = { page_aspect = 1.5 }, { page_aspect = 0.75 }
+            doc.panel_profile = wide
+            assert.are.equal(2, #doc:getAllPanelsFromPage(1))
+            assert.spy(detect).was.called(1)
+            assert.are.equal(wide, detect.calls[1].refs[3])
+            doc:getAllPanelsFromPage(1)
+            assert.spy(detect).was.called(1)
+            -- the panels found with another profile are other panels
+            doc.panel_profile = upright
+            doc:getAllPanelsFromPage(1)
+            assert.spy(detect).was.called(2)
+            assert.are.equal(upright, detect.calls[2].refs[3])
+            doc.panel_profile = wide
+            doc:getAllPanelsFromPage(1)
+            assert.spy(detect).was.called(2)
+            -- the panel at a position, too
+            assert.is_truthy(doc:getPanelFromPage(1, { x = 800 * scale, y = 1800 * scale }))
+            assert.spy(detect).was.called(3)
+            assert.are.equal(wide, detect.calls[3].refs[3])
+            detect:revert()
+            doc.panel_profile = nil
+        end)
+
+        it("should key the panels of a page with the page and all their detection depends on", function()
+            local hash = Koptinterface:getPanelsHash(doc, 1)
+            assert.are.equal(hash, doc:getPanelsHash(1))
+            assert.are_not.equal(hash, doc:getPanelsHash(2))
+            local function assertKeyed(owner, field, value)
+                local old = owner[field]
+                owner[field] = value
+                local other = doc:getPanelsHash(1)
+                owner[field] = old
+                assert.are_not.equal(hash, other, field)
+                assert.are.equal(hash, doc:getPanelsHash(1))
+            end
+            assertKeyed(doc, "file", doc.file .. ".copy")
+            assertKeyed(doc, "mod_time", doc.mod_time + 1)
+            assertKeyed(doc, "render_mode", doc.render_mode + 1)
+            assertKeyed(doc, "render_color", not doc.render_color)
+            assertKeyed(doc, "reflowable_font_size", doc.reflowable_font_size + 1)
+            assertKeyed(doc.configurable, "background_cleanup", 1 - doc.configurable.background_cleanup)
+            assertKeyed(doc, "panel_profile", { page_aspect = 3 })
+            doc.panel_profile = nil
+        end)
+
+        it("should cache the panels of a page without panels too, never a failed detection", function()
+            local PanelDetection = require("ffi/paneldetection")
+            local cbz = newBlankCBZ("blank.cbz", { { 160, 240 }, { 160, 240 } })
+            local book = DocumentRegistry:openDocument(cbz)
+            local render = spy.on(Koptinterface, "getPanelDetectionContext")
+            local detect = spy.on(PanelDetection, "findPanels")
+            assert.is_nil(book:getAllPanelsFromPage(1))
+            assert.is_nil(book:getAllPanelsFromPage(1))
+            assert.spy(render).was.called(1)
+            assert.spy(detect).was.called(1)
+            detect:revert()
+            local fail = stub(PanelDetection, "findPanels", function() error("no detection") end)
+            assert.has_error(function() book:getAllPanelsFromPage(2) end)
+            fail:revert()
+            assert.is_false(book:getCachedPanels(book:getPanelsHash(2)))
+            assert.is_nil(book:getAllPanelsFromPage(2))
+            assert.spy(render).was.called(3)
+            render:revert()
+            book:close()
+            os.remove(cbz)
+        end)
+
+        it("should tell the panels of a page known without detecting them, and cache panels detected elsewhere", function()
+            local PanelDetection = require("ffi/paneldetection")
+            local detect = spy.on(PanelDetection, "findPanels")
+            -- known once detected: the panels, or none
+            local panels = doc:getAllPanelsFromPage(1)
+            local known, cached = doc:getCachedPanels(doc:getPanelsHash(1))
+            assert.is_true(known)
+            assert.are.equal(panels, cached)
+            assert.is_nil(doc:getAllPanelsFromPage(2))
+            known, cached = doc:getCachedPanels(doc:getPanelsHash(2))
+            assert.is_true(known)
+            assert.is_nil(cached)
+            -- unknown with another profile, and given as cached, without detecting them
+            local calls = #detect.calls
+            doc.panel_profile = { page_aspect = 2.5 }
+            assert.is_false(doc:getCachedPanels(doc:getPanelsHash(1)))
+            local elsewhere = { { x = 1 / 3, y = 2, w = 3, h = 4 } }
+            doc:cachePanels(doc:getPanelsHash(1), elsewhere)
+            assert.are.equal(elsewhere, doc:getAllPanelsFromPage(1))
+            assert.is_false(doc:getCachedPanels(doc:getPanelsHash(2)))
+            doc:cachePanels(doc:getPanelsHash(2), nil)
+            assert.is_true(doc:getCachedPanels(doc:getPanelsHash(2)))
+            assert.is_nil(doc:getAllPanelsFromPage(2))
+            assert.spy(detect).was.called(calls)
+            detect:revert()
+            doc.panel_profile = nil
+        end)
+
+        it("should cache the panels of the pages of DjVu documents the same way", function()
+            local book = DocumentRegistry:openDocument("spec/front/unit/data/djvu3spec.djvu")
+            local hash = book:getPanelsHash(1)
+            assert.are.equal(Koptinterface:getPanelsHash(book, 1), hash)
+            assert.is_false(book:getCachedPanels(hash))
+            local elsewhere = { { x = 1, y = 2, w = 3, h = 4 } }
+            book:cachePanels(hash, elsewhere)
+            local known, cached = book:getCachedPanels(hash)
+            assert.is_true(known)
+            assert.are.equal(elsewhere, cached)
+            assert.are.equal(elsewhere, book:getAllPanelsFromPage(1))
+            book:close()
+        end)
+    end)
+
 end)
