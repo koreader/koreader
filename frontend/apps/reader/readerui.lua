@@ -889,10 +889,12 @@ function ReaderUI:onClose(full_refresh)
     local file
     if self.document ~= nil then
         file = self.document.file
-        require("readhistory"):updateLastBookTime(self.tearing_down)
-        require("readcollection"):updateLastBookTime(file)
-        -- Serialize the most recently displayed page for later launch
-        DocCache:serialize(file)
+        if not self.no_trace then
+            require("readhistory"):updateLastBookTime(self.tearing_down)
+            require("readcollection"):updateLastBookTime(file)
+            -- Serialize the most recently displayed page for later launch
+            DocCache:serialize(file)
+        end
         logger.dbg("closing document")
         self:handleEvent(Event:new("CloseDocument"))
         if self.document:isEdited() and (not self.highlight.highlight_write_into_pdf or self.no_trace) then
