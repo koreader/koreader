@@ -52,6 +52,8 @@ local SOURCE_ALL = SOURCE_BOTTOM_MENU +
 
 -- Maximum number of saved message text
 local MAX_NB_PAST_MESSAGES = 20
+-- Keep aggressive autostandby from freezing short auto-hide timers
+local MAX_PREVENT_STANDBY_TIMEOUT = 5
 
 local Notification = InputContainer:extend{
     face = Font:getFace("x_smallinfofont"),
@@ -216,6 +218,10 @@ function Notification:onCloseWidget()
         UIManager:unschedule(self._timeout_func)
         self._timeout_func = nil
     end
+    if self._standby_prevented then
+        self._standby_prevented = false
+        UIManager:allowStandby()
+    end
 end
 
 function Notification:onShow()
@@ -228,6 +234,10 @@ function Notification:onShow()
             UIManager:close(self)
         end
         UIManager:scheduleIn(self.timeout, self._timeout_func)
+        if self.timeout > 0 and self.timeout <= MAX_PREVENT_STANDBY_TIMEOUT and not self._standby_prevented then
+            self._standby_prevented = true
+            UIManager:preventStandby()
+        end
     end
 
     if #self._past_messages >= MAX_NB_PAST_MESSAGES then
