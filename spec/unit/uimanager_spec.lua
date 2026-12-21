@@ -474,4 +474,67 @@ describe("UIManager spec", function()
         assert.is.same(1, #UIManager._window_stack)
         assert.is.same(widget_3, UIManager._window_stack[1].widget)
     end)
+
+    describe("_standbyTransition", function()
+        local Device, set_auto_spy, broadcast_stub
+
+        before_each(function()
+            Device = require("device")
+            set_auto_spy = spy.on(Device, "setAutoStandby")
+            broadcast_stub = stub(UIManager, "broadcastEvent")
+            UIManager._prevent_standby_count = 0
+            UIManager._prev_prevent_standby_count = 0
+            UIManager._hw_standby_allowed = true
+        end)
+
+        after_each(function()
+            set_auto_spy:revert()
+            broadcast_stub:revert()
+            UIManager._prevent_standby_count = 0
+            UIManager._prev_prevent_standby_count = 0
+            UIManager._hw_standby_allowed = true
+        end)
+
+        it("holds hardware standby off when a task is due within 5s without broadcasting events", function()
+            local t = time.now()
+            UIManager:_standbyTransition(t, t + time.s(10))
+            assert.spy(set_auto_spy).was.not_called()
+            assert.is_true(UIManager._hw_standby_allowed)
+
+            UIManager:_standbyTransition(t, t + time.s(5))
+            UIManager:_standbyTransition(t, t + time.s(3))
+            assert.spy(set_auto_spy).was.called(1)
+            assert.spy(set_auto_spy).was.called_with(Device, false)
+            assert.is_false(UIManager._hw_standby_allowed)
+            assert.stub(broadcast_stub).was.not_called()
+
+            UIManager:_standbyTransition(t, nil)
+            assert.spy(set_auto_spy).was.called(2)
+            assert.spy(set_auto_spy).was.called_with(Device, true)
+            assert.is_true(UIManager._hw_standby_allowed)
+            assert.stub(broadcast_stub).was.not_called()
+        end)
+
+        it("keeps PreventStandby/AllowStandby edges tied to preventStandby counter", function()
+            local t = time.now()
+            UIManager:_standbyTransition(t, t + time.s(3))
+            UIManager:preventStandby()
+            UIManager:_standbyTransition(t, t + time.s(3))
+            UIManager:_standbyTransition(t, nil)
+            assert.spy(set_auto_spy).was.called(1)
+            assert.spy(set_auto_spy).was.called_with(Device, false)
+            assert.stub(broadcast_stub).was.called(1)
+            assert.are.same("onPreventStandby", broadcast_stub.calls[1].vals[2].handler)
+
+            UIManager:allowStandby()
+            UIManager:_standbyTransition(t, t + time.s(3))
+            assert.spy(set_auto_spy).was.called(1)
+            assert.stub(broadcast_stub).was.called(2)
+            assert.are.same("onAllowStandby", broadcast_stub.calls[2].vals[2].handler)
+
+            UIManager:_standbyTransition(t, nil)
+            assert.spy(set_auto_spy).was.called(2)
+            assert.spy(set_auto_spy).was.called_with(Device, true)
+        end)
+    end)
 end)

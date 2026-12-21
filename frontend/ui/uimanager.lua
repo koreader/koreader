@@ -15,6 +15,8 @@ local Input = Device.input
 local Screen = Device.screen
 
 local DEFAULT_FULL_REFRESH_COUNT = 6
+-- Hold off hardware auto-standby when a scheduled task is due within this window
+local STANDBY_TASK_WINDOW = time.s(5)
 
 -- used to temporarily stop screen refreshes and repaint during fast unwinding events
 local NOP = function() return end
@@ -46,6 +48,7 @@ local UIManager = {
     _gated_quit = nil,
     _prevent_standby_count = 0,
     _prev_prevent_standby_count = 0,
+    _hw_standby_allowed = true,
     _input_gestures_disabled = false,
 
     _repaint_watchdog_func = nil,
@@ -1659,7 +1662,7 @@ function UIManager:handleInput()
     -- If allowed, entering standby (from which we can wake by input) must trigger in response to event
     -- this function emits (plugin), or within waitEvent() right after (hardware).
     -- Anywhere else breaks preventStandby/allowStandby invariants used by background jobs while UI is left running.
-    self:_standbyTransition()
+    self:_standbyTransition(now, wait_until)
     if self._pm_consume_input_early then
         -- If the PM state transition requires an early return from input polling, honor that.
         -- c.f., UIManager:setPMInputTimeout (and AutoSuspend:AllowStandbyHandler).
@@ -1799,16 +1802,21 @@ end
 
 -- The allow/prevent calls above can interminently allow standbys, but we're not interested until
 -- the state change crosses UI tick boundary, which is what self._prev_prevent_standby_count is tracking.
-function UIManager:_standbyTransition()
+-- Hardware auto-standby is also held off when a task is due soon, without affecting AllowStandby/PreventStandby events.
+function UIManager:_standbyTransition(now, wait_until)
+    local task_due_soon = wait_until and wait_until - now <= STANDBY_TASK_WINDOW
+    local hw_allowed = self._prevent_standby_count == 0 and not task_due_soon
+    if hw_allowed ~= self._hw_standby_allowed then
+        Device:setAutoStandby(hw_allowed)
+        self._hw_standby_allowed = hw_allowed
+    end
     if self._prevent_standby_count == 0 and self._prev_prevent_standby_count > 0 then
         -- edge prevent->allow
         logger.dbg("UIManager:_standbyTransition -> AllowStandby")
-        Device:setAutoStandby(true)
         self:broadcastEvent(Event:new("AllowStandby"))
     elseif self._prevent_standby_count > 0 and self._prev_prevent_standby_count == 0 then
         -- edge allow->prevent
         logger.dbg("UIManager:_standbyTransition -> PreventStandby")
-        Device:setAutoStandby(false)
         self:broadcastEvent(Event:new("PreventStandby"))
     end
     self._prev_prevent_standby_count = self._prevent_standby_count
