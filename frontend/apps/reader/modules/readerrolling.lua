@@ -219,11 +219,6 @@ function ReaderRolling:onReadSettings(config)
     elseif last_per then
         self.setupXpointer = function()
             self:_gotoPercent(last_per * 100)
-            -- _gotoPercent calls _gotoPos, which only updates self.current_pos
-            -- and self.view.
-            -- we need to do a real pos change in self.ui.document._document
-            -- to update status information in CREngine.
-            self.ui.document:gotoPos(self.current_pos)
             -- _gotoPercent already calls gotoPos, so no need to emit
             -- PosUpdate event in scroll mode
             if self.view.view_mode == "page" then
