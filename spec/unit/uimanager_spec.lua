@@ -476,84 +476,65 @@ describe("UIManager spec", function()
     end)
 
     describe("_standbyTransition", function()
-        local Device, hw_calls, events, orig_set_auto, orig_broadcast, orig_wait
+        local Device, set_auto_spy, broadcast_stub
 
         before_each(function()
             Device = require("device")
-            hw_calls = {}
-            events = {}
-            orig_set_auto = Device.setAutoStandby
-            orig_broadcast = UIManager.broadcastEvent
-            orig_wait = Device.input.waitEvent
-            Device.setAutoStandby = function(_, allowed)
-                table.insert(hw_calls, allowed)
-            end
-            UIManager.broadcastEvent = function(_, ev)
-                table.insert(events, ev.handler)
-            end
-            Device.input.waitEvent = function()
-                return nil
-            end
+            set_auto_spy = spy.on(Device, "setAutoStandby")
+            broadcast_stub = stub(UIManager, "broadcastEvent")
             UIManager._prevent_standby_count = 0
             UIManager._prev_prevent_standby_count = 0
             UIManager._hw_standby_allowed = true
-            UIManager._window_stack = { { widget = { handleEvent = noop } } }
-            UIManager._task_queue = {}
-            UIManager._dirty = {}
-            UIManager._exit_code = nil
         end)
 
         after_each(function()
-            Device.setAutoStandby = orig_set_auto
-            UIManager.broadcastEvent = orig_broadcast
-            Device.input.waitEvent = orig_wait
+            set_auto_spy:revert()
+            broadcast_stub:revert()
             UIManager._prevent_standby_count = 0
             UIManager._prev_prevent_standby_count = 0
             UIManager._hw_standby_allowed = true
-            UIManager._task_queue = {}
-            UIManager._exit_code = nil
         end)
 
-        it("holds hardware standby off when a task is due soon without broadcasting events", function()
-            UIManager:_standbyTransition(true)
-            UIManager:_standbyTransition(true)
-            assert.are.same({ false }, hw_calls)
-            assert.are.same({}, events)
+        it("holds hardware standby off when a task is due within 5s without broadcasting events", function()
+            local t = time.now()
+            UIManager:_standbyTransition(t, t + time.s(10))
+            assert.spy(set_auto_spy).was.not_called()
+            assert.is_true(UIManager._hw_standby_allowed)
 
-            UIManager:_standbyTransition(false)
-            assert.are.same({ false, true }, hw_calls)
-            assert.are.same({}, events)
+            UIManager:_standbyTransition(t, t + time.s(5))
+            UIManager:_standbyTransition(t, t + time.s(3))
+            assert.spy(set_auto_spy).was.called(1)
+            assert.spy(set_auto_spy).was.called_with(Device, false)
+            assert.is_false(UIManager._hw_standby_allowed)
+            assert.stub(broadcast_stub).was.not_called()
+
+            UIManager:_standbyTransition(t, nil)
+            assert.spy(set_auto_spy).was.called(2)
+            assert.spy(set_auto_spy).was.called_with(Device, true)
+            assert.is_true(UIManager._hw_standby_allowed)
+            assert.stub(broadcast_stub).was.not_called()
         end)
 
         it("keeps PreventStandby/AllowStandby edges tied to preventStandby counter", function()
-            UIManager:_standbyTransition(true)
+            local t = time.now()
+            UIManager:_standbyTransition(t, t + time.s(3))
             UIManager:preventStandby()
-            UIManager:_standbyTransition(true)
-            UIManager:_standbyTransition(false)
-            assert.are.same({ false }, hw_calls)
-            assert.are.same({ "onPreventStandby" }, events)
+            UIManager:_standbyTransition(t, t + time.s(3))
+            UIManager:_standbyTransition(t, nil)
+            assert.spy(set_auto_spy).was.called(1)
+            assert.spy(set_auto_spy).was.called_with(Device, false)
+            assert.stub(broadcast_stub).was.called(1)
+            assert.are.same("onPreventStandby", broadcast_stub.calls[1].vals[2].handler)
 
             UIManager:allowStandby()
-            UIManager:_standbyTransition(true)
-            assert.are.same({ false }, hw_calls)
-            assert.are.same({ "onPreventStandby", "onAllowStandby" }, events)
+            UIManager:_standbyTransition(t, t + time.s(3))
+            assert.spy(set_auto_spy).was.called(1)
+            assert.stub(broadcast_stub).was.called(2)
+            assert.are.same("onAllowStandby", broadcast_stub.calls[2].vals[2].handler)
 
-            UIManager:_standbyTransition(false)
-            assert.are.same({ false, true }, hw_calls)
-        end)
-
-        it("treats tasks within 5s as due soon in handleInput", function()
-            UIManager:scheduleIn(10, noop)
-            UIManager:handleInput()
-            assert.are.same({}, hw_calls)
-            assert.is_true(UIManager._hw_standby_allowed)
-
-            UIManager._task_queue = {}
-            UIManager:scheduleIn(3, noop)
-            UIManager:handleInput()
-            assert.are.same({ false }, hw_calls)
-            assert.is_false(UIManager._hw_standby_allowed)
-            assert.are.same({}, events)
+            UIManager:_standbyTransition(t, nil)
+            assert.spy(set_auto_spy).was.called(2)
+            assert.spy(set_auto_spy).was.called_with(Device, true)
         end)
     end)
 end)

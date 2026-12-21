@@ -1662,7 +1662,7 @@ function UIManager:handleInput()
     -- If allowed, entering standby (from which we can wake by input) must trigger in response to event
     -- this function emits (plugin), or within waitEvent() right after (hardware).
     -- Anywhere else breaks preventStandby/allowStandby invariants used by background jobs while UI is left running.
-    self:_standbyTransition(wait_until and wait_until - now <= STANDBY_TASK_WINDOW)
+    self:_standbyTransition(now, wait_until)
     if self._pm_consume_input_early then
         -- If the PM state transition requires an early return from input polling, honor that.
         -- c.f., UIManager:setPMInputTimeout (and AutoSuspend:AllowStandbyHandler).
@@ -1803,7 +1803,8 @@ end
 -- The allow/prevent calls above can interminently allow standbys, but we're not interested until
 -- the state change crosses UI tick boundary, which is what self._prev_prevent_standby_count is tracking.
 -- Hardware auto-standby is also held off when a task is due soon, without altering AllowStandby/PreventStandby events.
-function UIManager:_standbyTransition(task_due_soon)
+function UIManager:_standbyTransition(now, wait_until)
+    local task_due_soon = wait_until and wait_until - now <= STANDBY_TASK_WINDOW
     local hw_allowed = self._prevent_standby_count == 0 and not task_due_soon
     if hw_allowed ~= self._hw_standby_allowed then
         Device:setAutoStandby(hw_allowed)
