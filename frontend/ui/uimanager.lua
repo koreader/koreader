@@ -1802,7 +1802,7 @@ end
 
 -- The allow/prevent calls above can interminently allow standbys, but we're not interested until
 -- the state change crosses UI tick boundary, which is what self._prev_prevent_standby_count is tracking.
--- Hardware auto-standby is also held off when a task is due soon, without altering AllowStandby/PreventStandby events.
+-- Hardware auto-standby is also held off when a task is due soon, without affecting AllowStandby/PreventStandby events.
 function UIManager:_standbyTransition(now, wait_until)
     local task_due_soon = wait_until and wait_until - now <= STANDBY_TASK_WINDOW
     local hw_allowed = self._prevent_standby_count == 0 and not task_due_soon
