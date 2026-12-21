@@ -44,9 +44,6 @@ local _ = require("gettext")
 local Input = Device.input
 local Screen = Device.screen
 
--- Keep aggressive autostandby from freezing short auto-hide timers
-local MAX_PREVENT_STANDBY_TIMEOUT = 5
-
 local InfoMessage = InputContainer:extend{
     modal = true,
     honor_silent_mode = true,
@@ -243,10 +240,6 @@ function InfoMessage:onCloseWidget()
         UIManager:unschedule(self._timeout_func)
         self._timeout_func = nil
     end
-    if self._standby_prevented then
-        self._standby_prevented = false
-        UIManager:allowStandby()
-    end
 
     if self._delayed_show_action then
         UIManager:unschedule(self._delayed_show_action)
@@ -300,10 +293,6 @@ function InfoMessage:onShow()
             UIManager:close(self)
         end
         UIManager:scheduleIn(self.timeout, self._timeout_func)
-        if self.timeout > 0 and self.timeout <= MAX_PREVENT_STANDBY_TIMEOUT and not self._standby_prevented then
-            self._standby_prevented = true
-            UIManager:preventStandby()
-        end
     end
     return true
 end
