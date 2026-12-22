@@ -1672,9 +1672,8 @@ function Input:waitEvent(now, deadline)
                     elseif not with_timerfd then
                         -- On systems where the timerfd backend is *NOT* in use, we have a few more cases to handle...
                         if deadline_is_timer then
-                            -- We're only guaranteed to have blown the timer's deadline
-                            -- when our actual select deadline *was* the timer's!
-                            consume_callback = true
+                            -- The backend may have returned early (e.g., SDL), so check the clock.
+                            consume_callback = time.now() >= self.timer_callbacks[1].deadline
                         elseif time.now() >= self.timer_callbacks[1].deadline then
                             -- But if it was a task deadline instead, we to have to check the timer's against the current time,
                             -- to double-check whether we blew it or not.
