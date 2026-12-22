@@ -1,3 +1,21 @@
+describe("KOSync navigation", function()
+    setup(function()
+        require("commonrequire")
+    end)
+
+    it("uses the percentage when progress is missing or empty", function()
+        local sync = dofile("plugins/kosync.koplugin/main.lua")
+        local event
+        sync.ui = { handleEvent = function(_, ev) event = ev end }
+        sync:syncToProgress(nil, 0.375)
+        assert.are.equal("onGotoPercent", event.handler)
+        assert.are.equal(37.5, event.args[1])
+        sync:syncToProgress("", 0)
+        assert.are.equal("onGotoPercent", event.handler)
+        assert.are.equal(0, event.args[1])
+    end)
+end)
+
 local service = [[
 {
     "base_url" : "https://sync.koreader.rocks:443/",

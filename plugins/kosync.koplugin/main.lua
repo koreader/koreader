@@ -708,9 +708,11 @@ function KOSync:getMetadata()
     }
 end
 
-function KOSync:syncToProgress(progress)
+function KOSync:syncToProgress(progress, percentage)
     logger.dbg("KOSync: [Sync] progress to", progress)
-    if self.ui.document.info.has_pages then
+    if not progress or progress == "" then
+        self.ui:handleEvent(Event:new("GotoPercent", percentage * 100))
+    elseif self.ui.document.info.has_pages then
         self.ui:handleEvent(Event:new("GotoPage", tonumber(progress)))
     else
         self.ui:handleEvent(Event:new("GotoXPointer", progress))
@@ -883,7 +885,7 @@ function KOSync:getProgress(ensure_networking, interactive)
             logger.dbg("KOSync: Current progress:", percentage * 100, "% =>", progress)
 
             if percentage == body.percentage
-            or body.progress == progress then
+            or (body.progress and body.progress ~= "" and body.progress == progress) then
                 if interactive then
                     UIManager:show(InfoMessage:new{
                         text = _("The progress has already been synchronized."),
@@ -897,7 +899,7 @@ function KOSync:getProgress(ensure_networking, interactive)
             if interactive then
                 -- If user actively pulls progress from other devices,
                 -- we always update the progress without further confirmation.
-                self:syncToProgress(body.progress)
+                self:syncToProgress(body.progress, body.percentage)
                 showSyncedMessage()
                 return
             end
@@ -911,7 +913,7 @@ function KOSync:getProgress(ensure_networking, interactive)
             end
             if self_older then
                 if self.settings.sync_forward == SYNC_STRATEGY.SILENT then
-                    self:syncToProgress(body.progress)
+                    self:syncToProgress(body.progress, body.percentage)
                     showSyncedMessage()
                 elseif self.settings.sync_forward == SYNC_STRATEGY.PROMPT then
                     UIManager:show(ConfirmBox:new{
@@ -919,13 +921,13 @@ function KOSync:getProgress(ensure_networking, interactive)
                                  Math.round(body.percentage * 100),
                                  body.device),
                         ok_callback = function()
-                            self:syncToProgress(body.progress)
+                            self:syncToProgress(body.progress, body.percentage)
                         end,
                     })
                 end
             else -- if not self_older then
                 if self.settings.sync_backward == SYNC_STRATEGY.SILENT then
-                    self:syncToProgress(body.progress)
+                    self:syncToProgress(body.progress, body.percentage)
                     showSyncedMessage()
                 elseif self.settings.sync_backward == SYNC_STRATEGY.PROMPT then
                     UIManager:show(ConfirmBox:new{
@@ -933,7 +935,7 @@ function KOSync:getProgress(ensure_networking, interactive)
                                  Math.round(body.percentage * 100),
                                  body.device),
                         ok_callback = function()
-                            self:syncToProgress(body.progress)
+                            self:syncToProgress(body.progress, body.percentage)
                         end,
                     })
                 end
