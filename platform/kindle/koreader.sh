@@ -339,13 +339,94 @@ if [ -e crash.log ]; then
     mv -f crash.log.new crash.log
 fi
 
-RETURN_VALUE=85
-while [ "${RETURN_VALUE}" -eq 85 ]; do
+KO_RC_RESTART=85
+KO_RC_USBMS=86
+
+# The userstore is only there when volumd hasn't exported it over USB.
+userstore_available() {
+    [ -f "${KOREADER_DIR}/reader.lua" ]
+}
+
+# Hand the userstore over to volumd for an USBMS session, and wait until we get it back.
+ko_usbms() {
+    if [ "${VOLUMD_STOPPED}" != "yes" ]; then
+        logmsg "No volumd, can't start an USBMS session!"
+        return 1
+    fi
+    # volumd would setup USBNet instead
+    if [ -e "/sys/class/net/usb0" ]; then
+        logmsg "USBNet is enabled, can't start an USBMS session!"
+        return 1
+    fi
+
+    logmsg "Starting an USBMS session . . ."
+    # Don't keep the userstore busy (we only run copies living in /var/tmp from now on).
+    cd / || return 1
+    sync
+
+    # Let volumd do its thing...
+    killall -CONT volumd
+    # It may still have a usbConfigured event queued from while it was stopped (e.g., if the cable was plugged in while we were running),
+    # in which case, it's already starting drive mode: leave it a bit of time to catch up.
+    sleep 1
+    # Otherwise (e.g., the cable was plugged in long before), replay what the hal sends when a host configures us.
+    # NOTE: volumd only switches to drive mode on usbConfigured (as relayed by powerd), usbPlugIn alone does nothing.
+    #       driveModeState is 0 when off (1: on, 2: starting, 3: stopping).
+    if [ "$(lipc-get-prop com.lab126.volumd driveModeState 2>/dev/null)" = "0" ]; then
+        logmsg "Replaying usbConfigured for volumd . . ."
+        lipc-send-event com.lab126.hal usbPlugIn
+        lipc-send-event com.lab126.hal usbConfigured
+    fi
+
+    /var/tmp/fbink -q -c -f
+    eips_print_bottom_centered "USB storage is active" 3
+    eips_print_bottom_centered "Eject the device from your computer" 2
+    eips_print_bottom_centered "to go back to KOReader" 1
+
+    # Wait (up to 30s) for volumd to unmount the userstore.
+    usbms_wait=0
+    while userstore_available; do
+        if [ ${usbms_wait} -ge 60 ]; then
+            logmsg "volumd didn't export the userstore, aborting the USBMS session"
+            break
+        fi
+        usleep 500000
+        usbms_wait=$((usbms_wait + 1))
+    done
+
+    # Then wait for the userstore to come back (host eject, or cable unplugged).
+    until userstore_available; do
+        sleep 1
+    done
+    logmsg "USBMS session over"
+
+    /var/tmp/fbink -q -c -f
+    eips_print_bottom_centered "Starting KOReader . . ." 1
+
+    # Leave volumd a bit of time to wrap up (e.g., notify the framework), then put it back to sleep.
+    sleep 2
+    killall -STOP volumd
+    return 0
+}
+
+RETURN_VALUE=${KO_RC_RESTART}
+while [ "${RETURN_VALUE}" -eq ${KO_RC_RESTART} ]; do
     # Do an update check now, so we can actually update KOReader via the "Restart KOReader" menu entry ;).
     ko_update_check
 
     ./reader.lua "$@" >>crash.log 2>&1
     RETURN_VALUE=$?
+
+    if [ "${RETURN_VALUE}" -eq ${KO_RC_USBMS} ]; then
+        ko_usbms
+        # Restart KOReader once we've got the userstore back (or if the session failed to start).
+        if cd "${KOREADER_DIR}"; then
+            RETURN_VALUE=${KO_RC_RESTART}
+        else
+            logmsg "Can't find KOReader after the USBMS session, giving up!"
+            RETURN_VALUE=1
+        fi
+    fi
 done
 
 # clean up our own process tree in case the reader crashed (if needed, to avoid flooding KUAL's log)

@@ -54,6 +54,14 @@ function MassStorage:start(with_confirmation)
         return
     end
 
+    if Device:isUsbNetEnabled() then
+        local InfoMessage = require("ui/widget/infomessage")
+        UIManager:show(InfoMessage:new{
+            text = _("USB storage is unavailable while USB networking (USBNet) is enabled."),
+        })
+        return
+    end
+
     local ask
     if with_confirmation ~= nil then
         ask = with_confirmation
@@ -62,6 +70,10 @@ function MassStorage:start(with_confirmation)
     end
 
     if ask then
+        -- Don't stack up popups if the host reconfigures us while one is already shown
+        if self.usbms_widget then
+            return
+        end
         local ConfirmBox = require("ui/widget/confirmbox")
         self.usbms_widget = ConfirmBox:new{
             text = _("Share storage via USB?"),
