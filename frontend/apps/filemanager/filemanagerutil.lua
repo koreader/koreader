@@ -492,9 +492,9 @@ function filemanagerutil.showSearchResultsOpenFileDialog(caller_ui, text, file, 
     UIManager:show(open_file_dialog)
 end
 
-function filemanagerutil.genOpenWithoutTraceButton(file, caller_pre_callback, after_open_callback, button_disabled)
+function filemanagerutil.genOpenPrivatelyButton(file, caller_pre_callback, after_open_callback, button_disabled)
     return {
-        text = _("Open without trace"),
+        text = _("Open privately"),
         enabled = not button_disabled,
         callback = function()
             local ui = require("apps/reader/readerui").instance or require("apps/filemanager/filemanager").instance

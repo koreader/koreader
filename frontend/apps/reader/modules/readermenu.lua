@@ -183,7 +183,7 @@ function ReaderMenu:setUpdateItemTable()
         sub_item_table = {
             {
                 text = _("Reset document settings to default"),
-                enabled = not self.ui.no_trace,
+                enabled = not self.ui.no_trace.doc_settings,
                 keep_menu_open = true,
                 callback = function()
                     UIManager:show(ConfirmBox:new{
@@ -202,7 +202,6 @@ function ReaderMenu:setUpdateItemTable()
             {
                 text = _("Save document settings as default"),
                 keep_menu_open = true,
-                separator = true,
                 callback = function()
                     UIManager:show(ConfirmBox:new{
                         text = _("Save current document settings as default values?"),
@@ -216,6 +215,29 @@ function ReaderMenu:setUpdateItemTable()
                         end,
                     })
                 end,
+            },
+            {
+                text = _("Save book metadata"),
+                keep_menu_open = true,
+                callback = function()
+                    if self.ui.no_trace.doc_settings then
+                        UIManager:show(ConfirmBox:new{
+                            text = _("Book is opened privately.\nSave book metadata anyway?"),
+                            ok_text = _("Save"),
+                            ok_callback = function()
+                                self:onTapCloseMenu()
+                                self.ui.no_trace.doc_settings = nil
+                                self.ui.doc_settings.no_trace.doc_settings = nil
+                                self.ui:onFlushSettings(true) -- show notification
+                                self.ui.no_trace.doc_settings = true
+                            end,
+                        })
+                    else
+                        self:onTapCloseMenu()
+                        self.ui:onFlushSettings(true)
+                    end
+                end,
+                separator = true,
             },
         },
     }

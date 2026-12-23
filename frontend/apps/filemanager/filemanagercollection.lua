@@ -313,7 +313,7 @@ function FileManagerCollection:onMenuHold(item)
         bookmark_button_disabled = not (annotations and #annotations > 0)
     end
     table.insert(buttons, {
-        filemanagerutil.genOpenWithoutTraceButton(file, close_dialog_menu_callback),
+        filemanagerutil.genOpenPrivatelyButton(file, close_dialog_menu_callback),
         self._manager:genBookmarkBrowserButton({ [file] = true }, close_dialog_callback, bookmark_button_disabled),
     })
     table.insert(buttons, {

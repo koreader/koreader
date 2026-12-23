@@ -507,10 +507,19 @@ function ReaderUI:init()
         summary.modified = os.date("%Y-%m-%d", os.time())
     end
 
+    self.no_trace = self.no_trace or self:doesOpenPrivatelyPathMatch(file)
     if self.no_trace then
-        self.doc_settings.no_trace = true
-        UIManager:show(Notification:new{ text = _("Opened without trace") })
+        -- self.no_trace is a boolean flag passed by ReaderUI to ReaderUI.instance or obtained from filepath match.
+        -- Now it becomes a table of preserved targets, depending on the settings.
+        -- Available in modules as self.ui.no_trace and self.ui.doc_settings.no_trace.
+        UIManager:show(Notification:new{ text = _("Opened privately") })
+        self.no_trace = G_reader_settings:readSetting("no_trace_target")
+            or { doc_settings = true, history = true, statistics = true } -- all preserved by default
     else
+        self.no_trace = {} -- nothing preserved
+    end
+    self.doc_settings.no_trace = self.no_trace
+    if not self.no_trace.history then
         if summary.status ~= "complete" or not G_reader_settings:isTrue("history_freeze_finished_books") then
             require("readhistory"):addItem(file) -- (will update "lastfile")
         end
@@ -856,7 +865,7 @@ function ReaderUI:onScreenResize(dimen)
 end
 
 function ReaderUI:saveSettings()
-    if not self.no_trace then
+    if not self.no_trace.doc_settings then
         self:handleEvent(Event:new("SaveSettings"))
         DocSettings.saveSettingsArcFile(self.doc_settings, nil, true)
         self.doc_settings:flush()
@@ -866,9 +875,8 @@ end
 
 function ReaderUI:onFlushSettings(show_notification)
     self:saveSettings()
-    if show_notification and not self.no_trace then
-        -- Invoked from dispatcher to explicitly flush settings
-        Notification:notify(_("Book metadata saved."))
+    if show_notification and not self.no_trace.doc_settings then
+        Notification:notify(_("Book metadata saved."), Notification.SOURCE_OTHER)
     end
 end
 
@@ -889,22 +897,24 @@ function ReaderUI:onClose(full_refresh)
     local file
     if self.document ~= nil then
         file = self.document.file
-        if not self.no_trace then
+        if not self.no_trace.history then
             require("readhistory"):updateLastBookTime(self.tearing_down)
             require("readcollection"):updateLastBookTime(file)
+        end
+        if not self.no_trace.doc_settings then
             -- Serialize the most recently displayed page for later launch
             DocCache:serialize(file)
         end
         logger.dbg("closing document")
         self:handleEvent(Event:new("CloseDocument"))
-        if self.document:isEdited() and (not self.highlight.highlight_write_into_pdf or self.no_trace) then
+        if self.document:isEdited() and (not self.highlight.highlight_write_into_pdf or self.no_trace.doc_settings) then
             self.document:discardChange()
         end
         self:closeDocument()
     end
     UIManager:close(self.dialog, full_refresh ~= false and "full")
     if file then
-        if self.no_trace then
+        if self.no_trace.doc_settings then
             BookList.resetBookInfoCache(file)
         else
             BookList.setBookInfoCacheProperty(file, "percent_finished", self.doc_settings:readSetting("percent_finished"))
@@ -973,7 +983,7 @@ function ReaderUI:reloadDocument(after_close_callback, seamless, after_open_call
     self:handleEvent(Event:new("CloseConfigMenu"))
     self:handleEvent(Event:new("PreserveCurrentSession")) -- don't reset statistics' start_current_period
     self.highlight:onClose() -- close highlight dialog if any
-    local no_trace = self.no_trace -- onClose() clears it
+    local no_trace = next(self.no_trace) and true -- onClose() clears it
     self:onClose(false)
     if after_close_callback then
         -- allow caller to do stuff between close an re-open
@@ -1057,6 +1067,36 @@ function ReaderUI:findTextInBookContent(caller, file, search_string)
     end
     document:close()
     return type(found) == "table" and (found.page or found[1]["start"])
+end
+
+function ReaderUI:doesOpenPrivatelyPathMatch(file)
+    local filter = G_reader_settings:readSetting("no_trace_filter")
+    if not filter then return end
+    if filter.is_new and BookList.hasBookBeenOpened(file) then return end -- AND condition
+    if filter.path_equal then
+        for _, str in ipairs(util.splitToArray(filter.path_equal, "\n")) do
+            if file == self.folder_shortcuts:expandPath(str) then return true end
+        end
+    end
+    local function doesStringContain(txt, pattern)
+        -- In pattern "*" means AND; "," means OR; "^" at the beginning means NOT.
+        -- Splitted by AND first: "alice*epub,pdf" means "alice AND (epub OR pdf)".
+        local str, count = pattern:gsub("^^", "")
+        for str_and in util.gsplit(str, "*") do
+            local ok
+            for str_or in util.gsplit(str_and, ",") do
+                ok = util.stringSearch(txt, util.trim(str_or)) ~= 0
+                if ok then break end
+            end
+            if not ok then return count > 0 end
+        end
+        return count == 0
+    end
+    if filter.path_contains then
+        for _, str in ipairs(util.splitToArray(filter.path_contains, "\n")) do
+            if doesStringContain(file, self.folder_shortcuts:expandPath(str)) then return true end
+        end
+    end
 end
 
 return ReaderUI

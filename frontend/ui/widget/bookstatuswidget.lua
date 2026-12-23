@@ -50,7 +50,7 @@ local BookStatusWidget = FocusManager:extend{
 
 function BookStatusWidget:init()
     self.called_readonly = self.readonly
-    if self.ui.no_trace then
+    if self.ui.no_trace.doc_settings then
         self.readonly = true
     end
     self.updated = nil

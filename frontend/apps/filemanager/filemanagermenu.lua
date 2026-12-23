@@ -5,6 +5,7 @@ local ConfirmBox = require("ui/widget/confirmbox")
 local Device = require("device")
 local DoubleSpinWidget = require("ui/widget/doublespinwidget")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local InputDialog = require("ui/widget/inputdialog")
 local KeyValuePage = require("ui/widget/keyvaluepage")
 local PluginLoader = require("pluginloader")
 local SetDefaults = require("apps/filemanager/filemanagersetdefaults")
@@ -280,6 +281,12 @@ function FileManagerMenu:setUpdateItemTable()
                         end,
                         callback = function()
                             G_reader_settings:flipNilOrFalse("history_freeze_finished_books")
+                        end,
+                    },
+                    {
+                        text = _("Open privately"),
+                        sub_item_table_func = function()
+                            return self:genOpenPrivatelySubmenu()
                         end,
                         separator = true,
                     },
@@ -1012,6 +1019,150 @@ function FileManagerMenu:getStartWithMenuTable()
         end,
         sub_item_table = sub_item_table,
     }
+end
+
+function FileManagerMenu:genOpenPrivatelySubmenu()
+    local target = G_reader_settings:readSetting("no_trace_target") or { doc_settings = true, history = true, statistics = true }
+    local filter = G_reader_settings:readSetting("no_trace_filter") or {}
+    local function flipTargetKey(key)
+        target[key] = not target[key] or nil
+        if util.tableSize(target) == 3 then -- all enabled by default
+            G_reader_settings:delSetting("no_trace_target")
+        else
+            G_reader_settings:saveSetting("no_trace_target", target)
+        end
+    end
+    local function saveFilter()
+        if not next(filter) then -- all disabled by default
+            G_reader_settings:delSetting("no_trace_filter")
+        else
+            G_reader_settings:saveSetting("no_trace_filter", filter)
+        end
+    end
+    local function setFilterValue(touchmenu_instance, key, value)
+        filter[key] = value
+        saveFilter()
+        touchmenu_instance:updateItems()
+    end
+    local t = {
+        {
+            text = _("book metadata"),
+            checked_func = function()
+                return target["doc_settings"]
+            end,
+            callback = function()
+                flipTargetKey("doc_settings")
+            end,
+        },
+        {
+            text = _("history"),
+            checked_func = function()
+                return target["history"]
+            end,
+            callback = function()
+                flipTargetKey("history")
+            end,
+            separator = not self.ui.statistics,
+        },
+    }
+    if self.ui.statistics then
+        table.insert(t, {
+            text = _("statistics"),
+            checked_func = function()
+                return target["statistics"]
+            end,
+            callback = function()
+                flipTargetKey("statistics")
+            end,
+            separator = true,
+        })
+    end
+    table.insert(t, {
+        text = _("if file path contains"),
+        checked_func = function()
+            return filter["path_contains"]
+        end,
+        check_callback_updates_menu = true,
+        callback = function(touchmenu_instance)
+            self:editOpenPrivatelyFilterPath(filter["path_contains"], function(value)
+                setFilterValue(touchmenu_instance, "path_contains", value)
+            end)
+        end,
+        hold_callback = function(touchmenu_instance)
+            setFilterValue(touchmenu_instance, "path_contains")
+        end,
+    })
+    table.insert(t, {
+        text = _("if file path equal"),
+        checked_func = function()
+            return filter["path_equal"]
+        end,
+        check_callback_updates_menu = true,
+        callback = function(touchmenu_instance)
+            self:editOpenPrivatelyFilterPath(filter["path_equal"], function(value)
+                setFilterValue(touchmenu_instance, "path_equal", value)
+            end)
+        end,
+        hold_callback = function(touchmenu_instance)
+            setFilterValue(touchmenu_instance, "path_equal")
+        end,
+    })
+    table.insert(t, {
+        text = _("and if book is new"),
+        checked_func = function()
+            return filter["is_new"]
+        end,
+        callback = function()
+            filter["is_new"] = not filter["is_new"] or nil
+            saveFilter()
+        end,
+    })
+    return t
+end
+
+function FileManagerMenu:editOpenPrivatelyFilterPath(input, caller_callback)
+    local path_input
+    path_input = InputDialog:new{
+        title =  _("Filter for path"),
+        input = input,
+        allow_newline = true,
+        use_available_height = true,
+        buttons = {
+            {
+                {
+                    text = _("Disable"),
+                    enabled = input ~= nil,
+                    callback = function()
+                        UIManager:close(path_input)
+                        caller_callback()
+                    end,
+                },
+                {
+                    text = _("Info"),
+                    callback = self.ui.folder_shortcuts.expandPath,
+                },
+            },
+            {
+                {
+                    text = _("Cancel"),
+                    id = "close",
+                    callback = function()
+                        UIManager:close(path_input)
+                    end,
+                },
+                {
+                    text = _("Save"),
+                    callback = function()
+                        UIManager:close(path_input)
+                        local value = path_input:getInputText()
+                        caller_callback(value ~= "" and value or nil)
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(path_input)
+    path_input:onShowKeyboard()
 end
 
 function FileManagerMenu:exitOrRestart(callback, force)

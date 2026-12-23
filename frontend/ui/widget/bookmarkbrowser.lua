@@ -997,7 +997,7 @@ function BookmarkBrowser:showBookDialog(item)
     end
     local buttons = {
         {
-            filemanagerutil.genOpenWithoutTraceButton(file, close_dialog_menu_callback, nil, book.is_archived),
+            filemanagerutil.genOpenPrivatelyButton(file, close_dialog_menu_callback, nil, book.is_archived),
             {
                 text = _("Open"),
                 enabled = not book.is_archived,

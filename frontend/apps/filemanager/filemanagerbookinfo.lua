@@ -640,7 +640,7 @@ function BookInfo:showCustomEditDialog(file, book_props, prop_key)
 end
 
 function BookInfo:showCustomDialog(file, book_props, prop_key)
-    if self.is_current_doc and self.ui.no_trace then return end
+    if self.is_current_doc and self.ui.no_trace.doc_settings then return end
     local original_prop, custom_prop, prop_is_cover
     if prop_key then -- metadata
         if self.custom_doc_settings then
@@ -725,7 +725,7 @@ function BookInfo:showCustomDialog(file, book_props, prop_key)
 end
 
 function BookInfo:editSummary(doc_settings_or_file, book_props)
-    if self.is_current_doc and self.ui.no_trace then return end
+    if self.is_current_doc and self.ui.no_trace.doc_settings then return end
     local has_sidecar = type(doc_settings_or_file) == "table"
     local summary = has_sidecar and doc_settings_or_file:readSetting("summary") or {}
     local rating = summary.rating or 0

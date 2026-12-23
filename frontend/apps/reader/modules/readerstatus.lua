@@ -65,7 +65,7 @@ function ReaderStatus:onEndOfBook()
                         local status = self.ui.doc_settings:readSetting("summary").status
                         return status == "complete" and _("Mark as reading") or _("Mark as finished")
                     end,
-                    enabled = not self.ui.no_trace,
+                    enabled = not self.ui.no_trace.doc_settings,
                     callback = function()
                         UIManager:close(button_dialog)
                         self:markBook()
@@ -184,7 +184,7 @@ function ReaderStatus:onOpenNextOrPreviousFileInFolder(prev)
         -- Delay until the next tick, as this will destroy the Document instance,
         -- but we may not be the final Event caught by said Document...
         UIManager:nextTick(function()
-            filemanagerutil.openFile(self.ui, file, nil, nil, nil, self.ui.no_trace) -- keep "no trace" mode
+            filemanagerutil.openFile(self.ui, file, nil, nil, nil, next(self.ui.no_trace)) -- keep "no trace" mode
         end)
     else
         UIManager:show(InfoMessage:new{
