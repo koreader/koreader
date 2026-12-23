@@ -117,4 +117,43 @@ describe("AutoSuspend", function()
             assert.stub(UIManager.poweroff_action).was.called(1)
         end)
     end)
+
+    describe("standby", function()
+        it("should recheck standby 60s after onNetworkConnecting", function()
+            local Device = require("device")
+            local NetworkMgr = require("ui/network/manager")
+            local UIManager = require("ui/uimanager")
+            local mock_time = require("mock_time")
+
+            stub(Device, "canStandby", function() return true end)
+            Device.input.waitEvent = function() end
+            local wifi_on = true
+            stub(NetworkMgr, "getWifiState", function() return wifi_on end)
+            UIManager:setRunForeverMode()
+            G_reader_settings:saveSetting("auto_standby_timeout_seconds", 4)
+            mock_time:install()
+
+            local widget
+            finally(function()
+                if widget then widget:onCloseWidget() end
+                G_reader_settings:delSetting("auto_standby_timeout_seconds")
+                mock_time:uninstall()
+            end)
+
+            UIManager:handleInput()
+            widget = dofile("plugins/autosuspend.koplugin/main.lua"):new()
+            local spy_allow = spy.on(widget, "allowStandby")
+
+            widget:onNetworkConnecting()
+            wifi_on = false
+
+            mock_time:increase(59)
+            UIManager:handleInput()
+            assert.spy(spy_allow).was.called(0)
+
+            mock_time:increase(2)
+            UIManager:handleInput()
+            assert.spy(spy_allow).was.called(1)
+        end)
+    end)
 end)
