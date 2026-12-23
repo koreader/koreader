@@ -110,7 +110,7 @@ function FileManagerHistory:updateItemTable()
             if item.select_enabled and ReadCollection:isFileInCollections(item.file) then
                 item.mandatory = "☆ " .. item.mandatory
             end
-            if self.is_frozen and item.status == "complete" then
+            if self.is_frozen and BookList.isFinishedOrAbandoned(item.status) then
                 item.mandatory_dim = true
             end
             table.insert(item_table, item)

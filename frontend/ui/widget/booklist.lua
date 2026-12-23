@@ -238,8 +238,8 @@ BookList.collates = {
         end,
     },
     percent_natural = {
-        -- sort 90% > 50% > 0% > on hold > unopened > 100% or finished
-        text = _("percent – unopened – finished last"),
+        -- sort 90% > 50% > 0% > on hold > unopened > 100%, finished or abandoned
+        text = _("percent – unopened – finished or abandoned last"),
         menu_order = 90,
         init_sort_func = function(cache)
             local natsort
@@ -263,8 +263,8 @@ BookList.collates = {
             local percent_finished = book_info.percent_finished
             local sort_percent
             if item.opened then
-                -- books marked as "finished" or "on hold" should be considered the same as 100% and less than 0% respectively
-                if book_info.status == "complete" then
+                -- Use the status for sorting without changing the displayed progress.
+                if BookList.isFinishedOrAbandoned(book_info.status) then
                     sort_percent = 1.0
                 elseif book_info.status == "abandoned" then
                     sort_percent = -0.01
@@ -485,6 +485,10 @@ BookList.reading_statuses = { "reading", "abandoned", "complete", "dnf" }
 -- Only assignable statuses belong in a book's summary.
 function BookList.normalizeReadingStatus(status)
     return util.arrayContains(BookList.reading_statuses, status) and status or "reading"
+end
+
+function BookList.isFinishedOrAbandoned(status)
+    return status == "complete" or status == "dnf"
 end
 
 function BookList.genStatusButtonRows(genButton)

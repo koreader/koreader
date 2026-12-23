@@ -394,7 +394,7 @@ function Screensaver:setup(event, event_message)
                 local doc_settings = self.ui.doc_settings or BookList.getDocSettings(lastfile)
                 excluded = doc_settings:isTrue("exclude_screensaver")
                 local book_summary = doc_settings:readSetting("summary")
-                local book_finished = book_summary and book_summary.status == "complete"
+                local book_finished = book_summary and BookList.isFinishedOrAbandoned(book_summary.status)
                 local book_on_hold = book_summary and book_summary.status == "abandoned"
                 exclude_finished_book = G_reader_settings:isTrue("screensaver_exclude_finished_books") and book_finished
                 exclude_on_hold_book = G_reader_settings:isTrue("screensaver_exclude_on_hold_books") and book_on_hold

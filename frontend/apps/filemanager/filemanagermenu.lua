@@ -274,7 +274,7 @@ function FileManagerMenu:setUpdateItemTable()
                         end,
                     },
                     {
-                        text = _("Freeze last read date of finished books"),
+                        text = _("Freeze last read date of finished and abandoned books"),
                         checked_func = function()
                             return G_reader_settings:isTrue("history_freeze_finished_books")
                         end,

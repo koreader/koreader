@@ -350,7 +350,7 @@ function ListMenuItem:update()
             end
             -- right widget, second line
             local pages_str = ""
-            if status == "complete" or status == "abandoned" or status == "dnf" then
+            if BookList.isFinishedOrAbandoned(status) or status == "abandoned" then
                 -- Display these instead of the read %
                 if pages then
                     if status == "complete" then

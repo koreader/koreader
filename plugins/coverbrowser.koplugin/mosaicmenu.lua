@@ -492,7 +492,7 @@ function MosaicMenuItem:update()
         if bookinfo then -- This book is known
             self.percent_finished = book_info.percent_finished
             self.status = book_info.status
-            self.show_progress_bar = self.status ~= "complete"
+            self.show_progress_bar = not BookList.isFinishedOrAbandoned(self.status)
                 and BookInfoManager:getSetting("show_progress_in_mosaic") and self.percent_finished
 
             local cover_bb_used = false
@@ -830,7 +830,7 @@ function MosaicMenu:_recalculateDimen()
             status_marks[status] = IconWidget:new{
                 icon = icon,
                 rotation_angle = rotation,
-                alpha = status == "complete" or status == "dnf",
+                alpha = BookList.isFinishedOrAbandoned(status),
                 width = corner_mark_size,
                 height = corner_mark_size,
             }
