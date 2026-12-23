@@ -327,7 +327,7 @@ end
 
 --- Serializes settings and writes them to `metadata.lua`.
 function DocSettings:flush(data, no_custom_metadata)
-    if self.no_trace.doc_settings then return end
+    if self.no_trace and self.no_trace.doc_settings then return end
     data = data or self.data
     local sidecar_dirs
     local preferred_location = G_reader_settings:readSetting("document_metadata_folder", "doc")
