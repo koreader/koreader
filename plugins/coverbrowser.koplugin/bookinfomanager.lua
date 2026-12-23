@@ -153,7 +153,14 @@ function BookInfoManager:getDbSize()
     return util.getFriendlySize(file_size)
 end
 
+function BookInfoManager:removeCompactTmp()
+    os.remove(self.db_location .. ".compact")
+    os.remove(self.db_location .. ".compact-journal")
+end
+
 function BookInfoManager:createDB()
+    -- Left behind if we were killed while compacting
+    self:removeCompactTmp()
     local db_conn = SQ3.open(self.db_location)
     -- Make it WAL, if possible
     if Device:canUseWAL() then
@@ -224,6 +231,7 @@ end
 function BookInfoManager:deleteDb()
     self:closeDbConnection()
     os.remove(self.db_location)
+    self:removeCompactTmp()
     self.db_created = false
 end
 
@@ -236,8 +244,7 @@ function BookInfoManager:compactDb()
     local prev_size = self:getDbSize()
     self:terminateBackgroundJobs(true)
     local tmp = self.db_location .. ".compact"
-    os.remove(tmp) -- VACUUM INTO fails if its target file exists
-    os.remove(tmp .. "-journal")
+    self:removeCompactTmp() -- VACUUM INTO fails if its target file exists
     self:openDbConnection()
     local ok, errmsg = pcall(function()
         -- Bound parameter, as exec() would split a path containing ";"
@@ -245,8 +252,7 @@ function BookInfoManager:compactDb()
     end)
     self:closeDbConnection()
     if not ok then
-        os.remove(tmp)
-        os.remove(tmp .. "-journal")
+        self:removeCompactTmp()
         return T(_("Failed compacting database: %1"), errmsg)
     end
     -- Leftover WAL files of the old database would corrupt the new one
@@ -258,7 +264,14 @@ function BookInfoManager:compactDb()
         return T(_("Failed compacting database: %1"), err)
     end
     FFIUtil.fsyncDirectory(self.db_location)
-    self.db_created = false
+    -- VACUUM INTO doesn't keep WAL mode
+    local db_conn = SQ3.open(self.db_location)
+    if Device:canUseWAL() then
+        db_conn:exec("PRAGMA journal_mode=WAL;")
+    else
+        db_conn:exec("PRAGMA journal_mode=TRUNCATE;")
+    end
+    db_conn:close()
     local cur_size = self:getDbSize()
     return T(_("Cache database size reduced from %1 to %2."), prev_size, cur_size)
 end
