@@ -1585,7 +1585,7 @@ function BookmarkBrowser:showBookListMenu(book_list, books_enabled)
                 self.books_filter_table.status = self.books_filter_table.status or {}
                 self.books_filter_table.status[status] = not self.books_filter_table.status[status] or nil
                 local status_nb = util.tableSize(self.books_filter_table.status)
-                if status_nb == 0 or status_nb == 3 then
+                if status_nb == 0 or status_nb == #BookList.reading_statuses then
                     self.books_filter_table.status = nil
                 end
                 updateBookList(function(i)
@@ -1630,6 +1630,7 @@ function BookmarkBrowser:showBookListMenu(book_list, books_enabled)
         }
     end
 
+    local status_rows = BookList.genStatusButtonRows(genStatusButton)
     local buttons = {
         {
             {
@@ -1648,12 +1649,9 @@ function BookmarkBrowser:showBookListMenu(book_list, books_enabled)
                     end)
                 end,
             },
-            genStatusButton("reading"),
         },
-        {
-            genStatusButton("abandoned"),
-            genStatusButton("complete"),
-        },
+        status_rows[1],
+        status_rows[2],
         {}, -- separator
         {
             genMetadataButton(_("Author(s)"), "authors"),

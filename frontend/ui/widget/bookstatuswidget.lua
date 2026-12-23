@@ -500,11 +500,15 @@ function BookStatusWidget:generateSwitchGroup(width)
         height = Screen:scaleBySize(105)
     end
 
+    local labels = {}
+    for i, status in ipairs(BookList.reading_statuses) do
+        labels[i] = BookList.getBookStatusString(status, false, true)
+    end
     local switch = ToggleSwitch:new{
-        width = math.floor(width * 0.6),
-        toggle = { _("Reading"), _("On hold"), _("Finished"), },
-        args = { "reading", "abandoned", "complete", },
-        values = { 1, 2, 3, },
+        width = math.floor(width * 0.9),
+        toggle = labels,
+        args = BookList.reading_statuses,
+        values = { 1, 2, 3, 4 },
         enabled = not self.readonly,
         config = self,
         readonly = self.readonly,

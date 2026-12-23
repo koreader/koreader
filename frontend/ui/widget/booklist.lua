@@ -481,6 +481,21 @@ function BookList.getBookStatus(file)
     return book_info.been_opened and book_info.status or "new"
 end
 
+-- Existing sidecars use "abandoned" for "On hold". Keep it for compatibility.
+-- "dnf" (did not finish) is the distinct, user-visible "Abandoned" status.
+BookList.reading_statuses = { "reading", "abandoned", "complete", "dnf" }
+
+function BookList.genStatusButtonRows(genButton)
+    local rows = {}
+    for i, status in ipairs(BookList.reading_statuses) do
+        if i % 2 == 1 then
+            table.insert(rows, {})
+        end
+        table.insert(rows[#rows], genButton(status))
+    end
+    return rows
+end
+
 local status_strings = {
     all       = C_("Status of group of books", "All"),
     deleted   = C_("Status of group of books", "Deleted"),
@@ -488,12 +503,14 @@ local status_strings = {
     reading   = C_("Status of group of books", "Reading"),  -- doc_settings.summary.status
     abandoned = C_("Status of group of books", "On hold"),  -- doc_settings.summary.status
     complete  = C_("Status of group of books", "Finished"), -- doc_settings.summary.status
+    dnf       = C_("Status of group of books", "Abandoned"),
 }
 
 local status_strings_singular = {
     reading   = C_("Status of single book", "Reading"),
     abandoned = C_("Status of single book", "On hold"),
     complete  = C_("Status of single book", "Finished"),
+    dnf       = C_("Status of single book", "Abandoned"),
 }
 
 function BookList.getBookStatusString(status, with_prefix, singular)

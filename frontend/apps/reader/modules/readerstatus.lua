@@ -207,8 +207,7 @@ function ReaderStatus:deleteFile()
     FileManager:showDeleteFileDialog(self.document.file, post_delete_callback, pre_delete_callback)
 end
 
--- If mark_read is true then we change status only from reading/abandoned to complete.
--- Otherwise we change status from reading/abandoned to complete or from complete to reading.
+-- Mark any status as finished, or toggle a finished book back to reading.
 function ReaderStatus:markBook(mark_read)
     local summary = self.ui.doc_settings:readSetting("summary")
     summary.status = (not mark_read and summary.status == "complete") and "reading" or "complete"

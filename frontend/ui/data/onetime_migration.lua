@@ -871,6 +871,7 @@ if last_migration_date < 20250405 then
                 new       = true,
                 reading   = true,
                 abandoned = true,
+                dnf       = true,
             },
         })
     end

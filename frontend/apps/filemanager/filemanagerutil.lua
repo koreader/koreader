@@ -115,38 +115,50 @@ function filemanagerutil.saveSummary(doc_settings_or_file, summary)
     return doc_settings_or_file
 end
 
--- Generate all book status file dialog buttons in a row
-function filemanagerutil.genStatusButtonsRow(doc_settings_or_file, caller_callback)
+-- Show the current status in the file dialog and open the choices on demand.
+function filemanagerutil.genStatusButton(doc_settings_or_file, caller, caller_callback)
     local file, summary, status
     if type(doc_settings_or_file) == "table" then
         file = doc_settings_or_file:readSetting("doc_path")
         summary = doc_settings_or_file:readSetting("summary") or {}
-        status = summary.status
+        status = BookList.getBookStatusString(summary.status) and summary.status or "reading"
     else
         file = doc_settings_or_file
         summary = {}
         status = BookList.getBookStatus(file)
     end
-    local function genStatusButton(to_status)
-        return {
-            text = BookList.getBookStatusString(to_status, false, true) .. (status == to_status and "  ✓" or ""),
-            enabled = status ~= to_status,
-            callback = function()
-                summary.status = to_status
-                filemanagerutil.saveSummary(doc_settings_or_file, summary)
-                BookList.setBookInfoCacheProperty(file, "status", to_status)
-                caller_callback()
-            end,
-        }
-    end
     return {
-        genStatusButton("reading"),
-        genStatusButton("abandoned"),
-        genStatusButton("complete"),
+        id = "book_status",
+        text = BookList.getBookStatusString(status, false, true),
+        callback = function()
+            local ButtonSelector = require("ui/widget/buttonselector")
+            local values = {}
+            for _, value in ipairs(BookList.reading_statuses) do
+                table.insert(values, { BookList.getBookStatusString(value, false, true), value })
+            end
+            local dimen = caller.file_dialog:getButtonById("book_status").dimen
+            local width = math.floor(dimen.w * 0.6)
+            UIManager:show(ButtonSelector:new{
+                values = values,
+                current_value = status,
+                width = width,
+                anchor = function()
+                    -- Center the selector on the button and prefer opening below it.
+                    local x = dimen.x + math.floor((dimen.w - width) / 2)
+                    return { x = x, y = dimen.y, w = width, h = dimen.h }, true
+                end,
+                callback = function(to_status)
+                    summary.status = to_status
+                    filemanagerutil.saveSummary(doc_settings_or_file, summary)
+                    BookList.setBookInfoCacheProperty(file, "status", to_status)
+                    caller_callback()
+                end,
+            })
+        end,
     }
 end
 
-function filemanagerutil.genMultipleStatusButtonsRow(files, caller_callback, button_disabled)
+function filemanagerutil.genMultipleStatusButtonRows(files, caller_callback, button_disabled)
     local function genStatusButton(to_status)
         return {
             text = BookList.getBookStatusString(to_status, false, true),
@@ -169,11 +181,7 @@ function filemanagerutil.genMultipleStatusButtonsRow(files, caller_callback, but
             end,
         }
     end
-    return {
-        genStatusButton("reading"),
-        genStatusButton("abandoned"),
-        genStatusButton("complete"),
-    }
+    return BookList.genStatusButtonRows(genStatusButton)
 end
 
 -- Generate "Reset" file dialog button
