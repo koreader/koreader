@@ -138,6 +138,23 @@ describe("Readerpaging module", function()
             assert.is.near(50, hidden, 1)
             assert.is.near(view.visible_area.h, getTotalHeight(), 1)
         end)
+
+        it("should not skip content on page turn after hiding the footer at the end of a page", function()
+            readerui:handleEvent(Event:new("SetScrollMode", true))
+            readerui.zooming:setZoomMode("pagewidth")
+            paging:onGotoPage(6)
+            local view = readerui.view
+            local bottom = view.page_states[#view.page_states]
+            paging:onScrollPanRel(-(bottom.visible_area.y + bottom.visible_area.h - bottom.page_area.y))
+            bottom = view.page_states[#view.page_states]
+            local bottom_page = bottom.page
+            -- ReaderView:onReaderFooterVisibilityChange() does this, even past the end of the page.
+            bottom.visible_area.h = bottom.visible_area.h + paging.overlap + view.page_gap.height + 20
+            paging:onScrollPageRel(1)
+            local top = view.page_states[1]
+            assert.is.same(bottom_page, top.page)
+            assert.is.near(paging.overlap, top.page_area.y + top.page_area.h - top.visible_area.y, 1)
+        end)
     end)
 
     describe("Scroll mode", function()
