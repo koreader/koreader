@@ -121,7 +121,7 @@ function filemanagerutil.genStatusButton(doc_settings_or_file, caller, caller_ca
     if type(doc_settings_or_file) == "table" then
         file = doc_settings_or_file:readSetting("doc_path")
         summary = doc_settings_or_file:readSetting("summary") or {}
-        status = BookList.getBookStatusString(summary.status) and summary.status or "reading"
+        status = BookList.normalizeReadingStatus(summary.status)
     else
         file = doc_settings_or_file
         summary = {}
@@ -132,14 +132,10 @@ function filemanagerutil.genStatusButton(doc_settings_or_file, caller, caller_ca
         text = BookList.getBookStatusString(status, false, true),
         callback = function()
             local ButtonSelector = require("ui/widget/buttonselector")
-            local values = {}
-            for _, value in ipairs(BookList.reading_statuses) do
-                table.insert(values, { BookList.getBookStatusString(value, false, true), value })
-            end
             local dimen = caller.file_dialog:getButtonById("book_status").dimen
             local width = math.floor(dimen.w * 0.6)
             UIManager:show(ButtonSelector:new{
-                values = values,
+                values = BookList.getStatusSelectorValues(),
                 current_value = status,
                 width = width,
                 anchor = function()

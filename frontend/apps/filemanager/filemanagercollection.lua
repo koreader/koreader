@@ -544,7 +544,6 @@ function FileManagerCollection:showCollDialog()
             end,
         }
     end
-    local status_rows = BookList.genStatusButtonRows(genFilterByStatusButton)
     local buttons = {
         {{
             text = _("Collections"),
@@ -556,8 +555,9 @@ function FileManagerCollection:showCollDialog()
         }},
         {}, -- separator
         { genFilterByStatusButton("new") },
-        status_rows[1],
-        status_rows[2],
+    }
+    util.arrayAppend(buttons, BookList.genStatusButtonRows(genFilterByStatusButton))
+    util.arrayAppend(buttons, {
         {
             genFilterByMetadataButton("authors"),
             genFilterByMetadataButton("series"),
@@ -638,7 +638,7 @@ function FileManagerCollection:showCollDialog()
                 UIManager:show(path_chooser)
             end,
         }},
-    }
+    })
     if self.ui.document then
         local file = self.ui.document.file
         local is_in_collection = ReadCollection:isFileInCollection(file, collection_name)
@@ -1126,13 +1126,9 @@ end
 function FileManagerCollection:showCollFilterStatusDialog(item)
     local coll_name = item.name
     local coll_settings = ReadCollection.coll_settings[coll_name]
-    local values = { { BookList.getBookStatusString("new"), "new" } }
-    for _, status in ipairs(BookList.reading_statuses) do
-        table.insert(values, { BookList.getBookStatusString(status), status })
-    end
     UIManager:show(ButtonSelector:new{
         current_value = util.tableGetValue(coll_settings, "filter", "add", "status"),
-        values = values,
+        values = BookList.getStatusSelectorValues(true),
         multi_choice = true,
         callback = function(value)
             if value then

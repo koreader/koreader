@@ -502,8 +502,9 @@ function ReaderUI:init()
     self.md5_checksum = nil
 
     local summary = self.doc_settings:readSetting("summary", {})
-    if BookList.getBookStatusString(summary.status) == nil then
-        summary.status = "reading"
+    local status = BookList.normalizeReadingStatus(summary.status)
+    if summary.status ~= status then
+        summary.status = status
         summary.modified = os.date("%Y-%m-%d", os.time())
     end
 

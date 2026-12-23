@@ -39,6 +39,18 @@ describe("Book status", function()
         assert.is_nil(settings:readSetting("summary"))
     end)
 
+    it("includes New only in filters and keeps the same status order", function()
+        local choices = BookList.getStatusSelectorValues()
+        local filters = BookList.getStatusSelectorValues(true)
+        assert.are.equal("new", filters[1][2])
+        assert.are.equal(#BookList.reading_statuses, #choices)
+        assert.are.equal(#choices + 1, #filters)
+        for i, status in ipairs(BookList.reading_statuses) do
+            assert.are.equal(status, choices[i][2])
+            assert.are.equal(status, filters[i+1][2])
+        end
+    end)
+
     it("keeps the legacy on-hold status separate from abandoned", function()
         local settings = LuaSettings:wrap{
             doc_path = file,

@@ -400,10 +400,7 @@ function BookList.setBookInfoCache(file, doc_settings)
         percent_finished = doc_settings:readSetting("percent_finished"),
     }
     local summary = doc_settings:readSetting("summary")
-    book_info.status = summary and summary.status
-    if BookList.getBookStatusString(book_info.status) == nil then
-        book_info.status = "reading"
-    end
+    book_info.status = BookList.normalizeReadingStatus(summary and summary.status)
     book_info.rating = summary and summary.rating or 0
     local annotations = doc_settings:readSetting("annotations")
     if annotations then
@@ -485,6 +482,11 @@ end
 -- "dnf" (did not finish) is the distinct, user-visible "Abandoned" status.
 BookList.reading_statuses = { "reading", "abandoned", "complete", "dnf" }
 
+-- Only assignable statuses belong in a book's summary.
+function BookList.normalizeReadingStatus(status)
+    return util.arrayContains(BookList.reading_statuses, status) and status or "reading"
+end
+
 function BookList.genStatusButtonRows(genButton)
     local rows = {}
     for i, status in ipairs(BookList.reading_statuses) do
@@ -516,6 +518,18 @@ local status_strings_singular = {
 function BookList.getBookStatusString(status, with_prefix, singular)
     local status_string = status and (singular and status_strings_singular[status] or status_strings[status])
     return status_string and (with_prefix and T(_("Status: %1"), util.stringLower(status_string)) or status_string)
+end
+
+-- Filters include unopened books. Only the reading statuses can be assigned.
+function BookList.getStatusSelectorValues(for_filter)
+    local values = {}
+    if for_filter then
+        table.insert(values, { BookList.getBookStatusString("new"), "new" })
+    end
+    for _, status in ipairs(BookList.reading_statuses) do
+        table.insert(values, { BookList.getBookStatusString(status, false, not for_filter), status })
+    end
+    return values
 end
 
 function BookList.getBookRatingString(rating)

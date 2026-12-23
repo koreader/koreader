@@ -508,7 +508,7 @@ function BookStatusWidget:generateSwitchGroup(width)
         width = math.floor(width * 0.9),
         toggle = labels,
         args = BookList.reading_statuses,
-        values = { 1, 2, 3, 4 },
+        values = BookList.reading_statuses,
         enabled = not self.readonly,
         config = self,
         readonly = self.readonly,

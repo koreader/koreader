@@ -1630,7 +1630,6 @@ function BookmarkBrowser:showBookListMenu(book_list, books_enabled)
         }
     end
 
-    local status_rows = BookList.genStatusButtonRows(genStatusButton)
     local buttons = {
         {
             {
@@ -1650,8 +1649,9 @@ function BookmarkBrowser:showBookListMenu(book_list, books_enabled)
                 end,
             },
         },
-        status_rows[1],
-        status_rows[2],
+    }
+    util.arrayAppend(buttons, BookList.genStatusButtonRows(genStatusButton))
+    util.arrayAppend(buttons, {
         {}, -- separator
         {
             genMetadataButton(_("Author(s)"), "authors"),
@@ -1701,7 +1701,7 @@ function BookmarkBrowser:showBookListMenu(book_list, books_enabled)
                 end,
             },
         },
-    }
+    })
     book_list_menu = ButtonDialog:new{
         title = _("Filters"),
         title_align = "center",

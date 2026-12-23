@@ -546,8 +546,6 @@ function FileManager:getPlusDialogButtons()
         end
         local select_count = util.tableSize(self.selected_files)
         local actions_enabled = select_count > 0
-        local status_rows = filemanagerutil.genMultipleStatusButtonRows(self.selected_files,
-            close_dialog_toggle_select_mode_callback, not actions_enabled)
         title = actions_enabled and T(N_("1 file selected", "%1 files selected", select_count), select_count)
             or _("No files selected")
         buttons = {
@@ -587,8 +585,10 @@ function FileManager:getPlusDialogButtons()
                 },
             },
             {}, -- separator
-            status_rows[1],
-            status_rows[2],
+        }
+        util.arrayAppend(buttons, filemanagerutil.genMultipleStatusButtonRows(self.selected_files,
+            close_dialog_toggle_select_mode_callback, not actions_enabled))
+        util.arrayAppend(buttons, {
             {}, -- separator
             {
                 filemanagerutil.genMultipleResetSettingsButton(self.selected_files,
@@ -600,6 +600,13 @@ function FileManager:getPlusDialogButtons()
                 self.collections:genExportHighlightsButton(self.selected_files, close_dialog_callback, not actions_enabled),
                 self.collections:genBookmarkBrowserButton(self.selected_files, close_dialog_callback, not actions_enabled),
             },
+        })
+        local refresh_button = self.coverbrowser
+            and self.coverbrowser:genMultipleRefreshBookInfoButton(close_dialog_toggle_select_mode_callback, not actions_enabled)
+        if refresh_button then
+            table.insert(buttons, refresh_button)
+        end
+        util.arrayAppend(buttons, {
             {}, -- separator
             {
                 {
@@ -649,13 +656,7 @@ function FileManager:getPlusDialogButtons()
                     end,
                 },
             },
-        }
-
-        local refresh_button = self.coverbrowser
-            and self.coverbrowser:genMultipleRefreshBookInfoButton(close_dialog_toggle_select_mode_callback, not actions_enabled)
-        if refresh_button ~= nil then
-            table.insert(buttons, 8, refresh_button) -- before the separator below the export buttons
-        end
+        })
 
     else -- no selected files
         local folder = self.file_chooser.path
