@@ -121,8 +121,29 @@ function SSH:start()
     end
 end
 
+local pid_path = "/tmp/dropbear_koreader.pid"
+
+local function readPID()
+    local f = io.open(pid_path, "r")
+    if not f then return nil end
+    local content = f:read("*l")
+    f:close()
+    return content and tonumber(content) or nil
+end
+
+local function isProcAlive(p)
+    return p and util.pathExists("/proc/" .. p)
+end
+
 function SSH:isRunning()
-    return util.pathExists("/tmp/dropbear_koreader.pid")
+    if not util.pathExists(pid_path) then
+        return false
+    end
+    if isProcAlive(readPID()) then
+        return true
+    end
+    os.remove(pid_path)
+    return false
 end
 
 --- Stops the Dropbear process started by this plugin.
@@ -133,20 +154,10 @@ function SSH:stopPlugin(force)
         return true
     end
 
-    local pid_path = "/tmp/dropbear_koreader.pid"
-
-    local function readPID()
-        local f = io.open(pid_path, "r")
-        if not f then return nil end
-        local s = f:read("*l")
-        f:close()
-        return s and tonumber(s) or nil
-    end
-
     local pid = readPID()
-
-    local function isProcAlive(p)
-        return p and util.pathExists("/proc/" .. p)
+    if not pid then
+        os.remove(pid_path)
+        return true
     end
 
     local function send(sig, p, include_children)
@@ -168,18 +179,17 @@ function SSH:stopPlugin(force)
         end
     end
 
-    -- Plug the hole in the Kindle's firewall
-    if Device:isKindle() then
-        os.execute(string.format("%s %s %s",
-            "iptables -D INPUT -p tcp --dport", self.SSH_port,
-            "-m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT"))
-        os.execute(string.format("%s %s %s",
-            "iptables -D OUTPUT -p tcp --sport", self.SSH_port,
-            "-m conntrack --ctstate ESTABLISHED -j ACCEPT"))
-    end
-
     if not isProcAlive(pid) then
         os.remove(pid_path)
+        -- Plug the hole in the Kindle's firewall once dropbear has exited
+        if Device:isKindle() then
+            os.execute(string.format("%s %s %s",
+                "iptables -D INPUT -p tcp --dport", self.SSH_port,
+                "-m conntrack --ctstate NEW,ESTABLISHED -j ACCEPT"))
+            os.execute(string.format("%s %s %s",
+                "iptables -D OUTPUT -p tcp --sport", self.SSH_port,
+                "-m conntrack --ctstate ESTABLISHED -j ACCEPT"))
+        end
         return true
     end
     return false, "dropbear process did not exit"
