@@ -40,6 +40,7 @@ local corner_mark
 local reading_mark
 local abandoned_mark
 local complete_mark
+local dnf_mark
 local collection_mark
 local progress_widget
 
@@ -684,6 +685,8 @@ function MosaicMenuItem:paintTo(bb, x, y)
             corner_mark = abandoned_mark
         elseif self.status == "complete" then
             corner_mark = complete_mark
+        elseif self.status == "dnf" then
+            corner_mark = dnf_mark
         else
             corner_mark = reading_mark
         end
@@ -826,6 +829,7 @@ function MosaicMenu:_recalculateDimen()
             reading_mark:free()
             abandoned_mark:free()
             complete_mark:free()
+            dnf_mark:free()
         end
         reading_mark = IconWidget:new{
             icon = "dogear.reading",
@@ -840,6 +844,13 @@ function MosaicMenu:_recalculateDimen()
         }
         complete_mark = IconWidget:new{
             icon = BD.mirroredUILayout() and "dogear.complete.rtl" or "dogear.complete",
+            alpha = true,
+            width = corner_mark_size,
+            height = corner_mark_size,
+        }
+        dnf_mark = IconWidget:new{
+            icon = "dogear.dnf",
+            rotation_angle = BD.mirroredUILayout() and 270 or 0,
             alpha = true,
             width = corner_mark_size,
             height = corner_mark_size,
