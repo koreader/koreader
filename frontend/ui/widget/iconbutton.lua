@@ -3,6 +3,7 @@ Button with a big icon image! Designed for touch devices.
 --]]
 
 local BD = require("ui/bidi")
+local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
@@ -32,6 +33,8 @@ local IconButton = InputContainer:extend{
     enabled = true,
     callback = nil,
     allow_flash = true, -- set to false for any IconButton that may close its container
+    -- Colour the icon is painted over when its focus state is repainted on its own (c.f., repaintFocusIndicator)
+    background = Blitbuffer.COLOR_WHITE,
 }
 
 function IconButton:init()
@@ -177,6 +180,20 @@ end
 
 function IconButton:onUnfocus()
     self.image.invert = false
+    return true
+end
+
+-- Let FocusManager repaint and refresh just this button on focus changes,
+-- instead of repainting (and refreshing) the whole parent widget.
+function IconButton:getFocusIndicatorRegion()
+    return self.dimen and self.dimen:copy()
+end
+
+function IconButton:repaintFocusIndicator(bb)
+    if not self.dimen then return false end
+    -- Icons are alpha-blended, so whatever the previous focus state left behind has to be wiped first
+    bb:paintRect(self.dimen.x, self.dimen.y, self.dimen.w, self.dimen.h, self.background)
+    self:paintTo(bb, self.dimen.x, self.dimen.y)
     return true
 end
 
