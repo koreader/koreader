@@ -277,7 +277,9 @@ function FileManagerCollection:onMenuHold(item)
             doc_settings_or_file = file
         end
     end
-    table.insert(buttons, filemanagerutil.genStatusButtonsRow(doc_settings_or_file, close_dialog_update_callback))
+    table.insert(buttons, {
+        filemanagerutil.genStatusButton(doc_settings_or_file, self, close_dialog_update_callback),
+    })
     table.insert(buttons, {}) -- separator
     table.insert(buttons, {
         filemanagerutil.genResetSettingsButton(doc_settings_or_file, close_dialog_update_callback, is_currently_opened),
@@ -517,7 +519,7 @@ function FileManagerCollection:showCollDialog()
                     util.tableRemoveValue(self, "match_table", "status", button_status)
                 else
                     util.tableSetValue(self, true, "match_table", "status", button_status)
-                    if util.tableSize(util.tableGetValue(self, "match_table", "status")) == 4 then -- all checked, no filter
+                    if util.tableSize(self.match_table.status) == #BookList.reading_statuses + 1 then -- includes "new"
                         util.tableRemoveValue(self, "match_table", "status")
                     end
                 end
@@ -542,6 +544,7 @@ function FileManagerCollection:showCollDialog()
             end,
         }
     end
+    local status_rows = BookList.genStatusButtonRows(genFilterByStatusButton)
     local buttons = {
         {{
             text = _("Collections"),
@@ -552,14 +555,9 @@ function FileManagerCollection:showCollDialog()
             end,
         }},
         {}, -- separator
-        {
-            genFilterByStatusButton("new"),
-            genFilterByStatusButton("reading"),
-        },
-        {
-            genFilterByStatusButton("abandoned"),
-            genFilterByStatusButton("complete"),
-        },
+        { genFilterByStatusButton("new") },
+        status_rows[1],
+        status_rows[2],
         {
             genFilterByMetadataButton("authors"),
             genFilterByMetadataButton("series"),
@@ -1128,14 +1126,13 @@ end
 function FileManagerCollection:showCollFilterStatusDialog(item)
     local coll_name = item.name
     local coll_settings = ReadCollection.coll_settings[coll_name]
+    local values = { { BookList.getBookStatusString("new"), "new" } }
+    for _, status in ipairs(BookList.reading_statuses) do
+        table.insert(values, { BookList.getBookStatusString(status), status })
+    end
     UIManager:show(ButtonSelector:new{
         current_value = util.tableGetValue(coll_settings, "filter", "add", "status"),
-        values = {
-            { BookList.getBookStatusString("new"), "new" },
-            { BookList.getBookStatusString("reading"), "reading" },
-            { BookList.getBookStatusString("abandoned"), "abandoned" },
-            { BookList.getBookStatusString("complete"), "complete" },
-        },
+        values = values,
         multi_choice = true,
         callback = function(value)
             if value then
