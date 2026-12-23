@@ -31,6 +31,7 @@ local SSH = WidgetContainer:extend{
 
 function SSH:init()
     self.SSH_port = G_reader_settings:readSetting("SSH_port") or "2222"
+    self.SSH_host = G_reader_settings:readSetting("SSH_host") or ""
     self.allow_no_password = G_reader_settings:isTrue("SSH_allow_no_password")
     self.key_only_auth = G_reader_settings:isTrue("SSH_key_only_auth")
     self.autostart = G_reader_settings:isTrue("SSH_autostart")
@@ -276,6 +277,39 @@ function SSH:show_port_dialog(touchmenu_instance)
     self.port_dialog:onShowKeyboard()
 end
 
+function SSH:show_host_dialog(touchmenu_instance)
+    self.host_dialog = InputDialog:new{
+        title = _("Choose SSH bind IP (e.g. 198.51.100.1)"),
+        input = self.SSH_host,
+        input_type = "string",
+        input_hint = "0.0.0.0",
+        buttons = {
+            {
+                {
+                    text = _("Cancel"),
+                    id = "close",
+                    callback = function()
+                        UIManager:close(self.host_dialog)
+                    end,
+                },
+                {
+                    text = _("Save"),
+                    is_enter_default = true,
+                    callback = function()
+                        local value = self.host_dialog:getInputText()
+                        self.SSH_host = value or ""
+                        G_reader_settings:saveSetting("SSH_host", self.SSH_host)
+                        UIManager:close(self.host_dialog)
+                        touchmenu_instance:updateItems()
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(self.host_dialog)
+    self.host_dialog:onShowKeyboard()
+end
+
 function SSH:update_footer()
     if self.show_in_footer then
         UIManager:broadcastEvent(Event:new("RefreshAdditionalContent"))
@@ -327,6 +361,17 @@ function SSH:addToMainMenu(menu_items)
                 enabled_func = function() return not self:isRunning() end,
                 callback = function(touchmenu_instance)
                     self:show_port_dialog(touchmenu_instance)
+                end,
+            },
+            {
+                text_func = function()
+                    local host_display = self.SSH_host ~= "" and self.SSH_host or _("All interfaces (0.0.0.0)")
+                    return T(_("SSH bind IP: %1"), host_display)
+                end,
+                keep_menu_open = true,
+                enabled_func = function() return not self:isRunning() end,
+                callback = function(touchmenu_instance)
+                    self:show_host_dialog(touchmenu_instance)
                 end,
             },
             {
