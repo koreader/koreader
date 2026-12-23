@@ -99,6 +99,45 @@ describe("Readerpaging module", function()
             assert.is.truthy(called)
             readerui.onEndOfBook = nil
         end)
+
+        local function getTotalHeight()
+            local states = readerui.view.page_states
+            local height = (#states - 1) * readerui.view.page_gap.height
+            for _, state in ipairs(states) do
+                height = height + state.visible_area.h
+            end
+            return height
+        end
+
+        it("should not skip content when panning down past the end of a page", function()
+            readerui:handleEvent(Event:new("SetScrollMode", true))
+            readerui.zooming:setZoomMode("pagewidth")
+            paging:onGotoPage(5)
+            local view = readerui.view
+            local top = view.page_states[1]
+            local to_page_end = top.page_area.y + top.page_area.h - top.visible_area.y
+            paging:onScrollPanRel(to_page_end + view.page_gap.height + 50)
+            top = view.page_states[1]
+            assert.is.same(6, top.page)
+            assert.is.near(50, top.visible_area.y - top.page_area.y, 1)
+            assert.is.near(view.visible_area.h, getTotalHeight(), 1)
+        end)
+
+        it("should not skip content when panning up past the start of a page", function()
+            readerui:handleEvent(Event:new("SetScrollMode", true))
+            readerui.zooming:setZoomMode("pagewidth")
+            paging:onGotoPage(5)
+            local view = readerui.view
+            local bottom = view.page_states[#view.page_states]
+            local bottom_page = bottom.page
+            local to_page_start = bottom.visible_area.y + bottom.visible_area.h - bottom.page_area.y
+            paging:onScrollPanRel(-(to_page_start + view.page_gap.height + 50))
+            bottom = view.page_states[#view.page_states]
+            assert.is.same(bottom_page - 1, bottom.page)
+            local hidden = bottom.page_area.y + bottom.page_area.h - bottom.visible_area.y - bottom.visible_area.h
+            assert.is.near(50, hidden, 1)
+            assert.is.near(view.visible_area.h, getTotalHeight(), 1)
+        end)
     end)
 
     describe("Scroll mode", function()
