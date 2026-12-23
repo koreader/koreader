@@ -24,7 +24,7 @@ describe("Book status", function()
     it("shows New for unopened books and defaults opened books to Reading", function()
         BookList.setBookInfoCacheProperty(file, "been_opened", false)
         local button, picker = openSelector(file, function() error("Unexpected status change") end)
-        assert.are.equal("New", button.text)
+        assert.are.equal("New ▾", button.text)
         for _, row in ipairs(picker.buttons) do
             assert.is_false(row[1].checked_func())
         end
@@ -33,7 +33,7 @@ describe("Book status", function()
 
         local settings = LuaSettings:wrap{ doc_path = file }
         button, picker = openSelector(settings, function() error("Unexpected status change") end)
-        assert.are.equal("Reading", button.text)
+        assert.are.equal("Reading ▾", button.text)
         assert.is_true(picker.buttons[1][1].checked_func())
         picker.buttons[1][1].callback()
         assert.is_nil(settings:readSetting("summary"))
@@ -60,7 +60,7 @@ describe("Book status", function()
         local refreshed = false
         local function refresh() refreshed = true end
         local button, picker = openSelector(settings, refresh)
-        assert.are.equal("On hold", button.text)
+        assert.are.equal("On hold ▾", button.text)
         local rows = picker.buttons
         assert.are.equal(4, #rows)
         assert.are.equal("Reading", rows[1][1].text)
@@ -82,7 +82,7 @@ describe("Book status", function()
         assert.are.equal("dnf", BookList.getBookStatus(file))
         assert.are.equal("Abandoned", BookList.getBookStatusString("dnf"))
         button, picker = openSelector(settings, refresh)
-        assert.are.equal("Abandoned", button.text)
+        assert.are.equal("Abandoned ▾", button.text)
         assert.is_true(picker.buttons[4][1].checked_func())
         picker.buttons[1][1].callback()
         assert.are.equal("reading", BookList.getBookStatus(file))
