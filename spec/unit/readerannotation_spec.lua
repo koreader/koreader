@@ -118,3 +118,35 @@ describe("ReaderAnnotation export and import", function()
     end)
 
 end)
+
+describe("ReaderAnnotation sorting", function()
+    local readerui
+
+    setup(function()
+        require("commonrequire")
+        disable_plugins()
+        local DocumentRegistry = require("document/documentregistry")
+        local ReaderUI = require("apps/reader/readerui")
+        local Screen = require("device").screen
+        readerui = ReaderUI:new{
+            dimen = Screen:getSize(),
+            document = DocumentRegistry:openDocument("spec/front/unit/data/juliet.epub"),
+        }
+    end)
+
+    teardown(function()
+        readerui:onClose()
+    end)
+
+    it("should sort page bookmarks located at the same position", function()
+        local page = readerui.document:getXPointer()
+        local bookmarks = {
+            { page = page, datetime = "2020-01-02 00:00:00" },
+            { page = page, datetime = "2020-01-01 00:00:00" },
+        }
+        assert.has_no.errors(function()
+            readerui.annotation:sortItems(bookmarks)
+        end)
+    end)
+
+end)
