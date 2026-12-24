@@ -99,6 +99,35 @@ describe("Readerpaging module", function()
             assert.is.truthy(called)
             readerui.onEndOfBook = nil
         end)
+
+        it("should carry the pan offset over page boundaries", function()
+            readerui:handleEvent(Event:new("SetScrollMode", true))
+            readerui.zooming:setZoomMode("pagewidth")
+            paging:onGotoPage(5)
+            local view = readerui.view
+            local before = view.page_states[1].visible_area:copy()
+            local dist = view.page_states[1].page_area.h + view.page_gap.height + 50
+            paging:onScrollPanRel(dist)
+            assert.is.same(6, view.page_states[1].page)
+            assert.is.near(50, view.page_states[1].visible_area.y, 1)
+            paging:onScrollPanRel(-dist)
+            assert.is.same(5, view.page_states[1].page)
+            assert.is.same(before, view.page_states[1].visible_area)
+        end)
+
+        it("should not skip content on page turn after hiding the footer at a page end", function()
+            paging:onGotoPage(6)
+            local view = readerui.view
+            local bottom = view.page_states[1]
+            paging:onScrollPanRel(bottom.page_area.h - bottom.visible_area.h)
+            bottom = view.page_states[1]
+            -- as ReaderView:onReaderFooterVisibilityChange() does, past the end of the page
+            bottom.visible_area.h = bottom.visible_area.h + 2 * paging.overlap
+            paging:onScrollPageRel(1)
+            local top = view.page_states[1]
+            assert.is.same(6, top.page)
+            assert.is.near(paging.overlap, top.page_area.h - top.visible_area.y, 1)
+        end)
     end)
 
     describe("Scroll mode", function()
