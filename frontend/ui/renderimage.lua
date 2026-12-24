@@ -109,6 +109,7 @@ function RenderImage:renderSVGImageDataWithCRengine(data, size, width, height)
         return
     end
     local image = Blitbuffer.new(image_w, image_h, Blitbuffer.TYPE_BBRGB32, image_data)
+    image:setAllocated(1)
     return image
 end
 
