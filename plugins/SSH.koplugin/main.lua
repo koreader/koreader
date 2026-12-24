@@ -279,7 +279,7 @@ end
 
 function SSH:show_host_dialog(touchmenu_instance)
     self.host_dialog = InputDialog:new{
-        title = _("Choose SSH bind IP (e.g. 198.51.100.1)"),
+        title = _("Choose SSH bind IP"),
         input = self.SSH_host,
         input_type = "string",
         input_hint = "0.0.0.0",
