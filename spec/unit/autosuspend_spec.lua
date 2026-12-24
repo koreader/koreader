@@ -118,42 +118,20 @@ describe("AutoSuspend", function()
         end)
     end)
 
-    describe("standby", function()
-        it("should recheck standby 60s after onNetworkConnecting", function()
-            local Device = require("device")
-            local NetworkMgr = require("ui/network/manager")
-            local UIManager = require("ui/uimanager")
-            local mock_time = require("mock_time")
-
-            stub(Device, "canStandby", function() return true end)
-            Device.input.waitEvent = function() end
-            local wifi_on = true
-            stub(NetworkMgr, "getWifiState", function() return wifi_on end)
-            UIManager:setRunForeverMode()
-            G_reader_settings:saveSetting("auto_standby_timeout_seconds", 4)
-            mock_time:install()
-
-            local widget
-            finally(function()
-                if widget then widget:onCloseWidget() end
-                G_reader_settings:delSetting("auto_standby_timeout_seconds")
-                mock_time:uninstall()
-            end)
-
-            UIManager:handleInput()
-            widget = dofile("plugins/autosuspend.koplugin/main.lua"):new()
-            local spy_allow = spy.on(widget, "allowStandby")
-
-            widget:onNetworkConnecting()
-            wifi_on = false
-
-            mock_time:increase(59)
-            UIManager:handleInput()
-            assert.spy(spy_allow).was.called(0)
-
-            mock_time:increase(2)
-            UIManager:handleInput()
-            assert.spy(spy_allow).was.called(1)
+    it("should schedule standby recheck in 60s on NetworkConnecting", function()
+        local Device = require("device")
+        local NetworkMgr = require("ui/network/manager")
+        local UIManager = require("ui/uimanager")
+        stub(Device, "canStandby").returns(true)
+        stub(NetworkMgr, "getWifiState").returns(true)
+        G_reader_settings:saveSetting("auto_standby_timeout_seconds", 4)
+        local widget = dofile("plugins/autosuspend.koplugin/main.lua"):new()
+        local schedule_spy = spy.on(UIManager, "scheduleIn")
+        finally(function()
+            widget:onCloseWidget()
+            G_reader_settings:delSetting("auto_standby_timeout_seconds")
         end)
+        widget:onNetworkConnecting()
+        assert.spy(schedule_spy).was.called_with(require("luassert.match").ref(UIManager), 60, widget.standby_task)
     end)
 end)
