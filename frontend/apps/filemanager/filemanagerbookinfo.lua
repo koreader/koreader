@@ -1071,6 +1071,7 @@ function BookInfo.chooseExpandStringPattern(input_dialog, ui)
             { _("Current screen page"), "%u" },
             { _("Progress percentage"), "%p" },
             { _("Time left"),           "%H" },
+            { _("Opened privately"),    "%i" },
             width_factor = 0.8,
         },
         chapter = {
@@ -1131,7 +1132,7 @@ function BookInfo:expandString(str, file, timestamp)
     end
 
     local n_a = _("N/A")
-    local doc_patterns, is_doc_required = "%A%a%T%S%t%c%s%u%p%H%C%l%P%h"
+    local doc_patterns, is_doc_required = "%A%a%T%S%t%c%s%u%p%H%i%C%l%P%h"
     local patterns = {}
     for p in str:gmatch("%%%a") do
         patterns[p] = n_a -- calculate only needed items
@@ -1202,6 +1203,7 @@ function BookInfo:expandString(str, file, timestamp)
                         end
                     end
                 end
+                patterns["%i"] = patterns["%i"] and (next(self.ui.no_trace) and "\u{F00D}" or "")
             elseif is_archived or BookList.hasBookBeenOpened(file) then -- do not open book, use sdr only
                 doc_settings = doc_settings or BookList.getDocSettings(file)
                 props = BookInfo.extendProps(doc_settings:readSetting("doc_props"), file)

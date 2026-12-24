@@ -515,6 +515,9 @@ function ReaderUI:init()
         UIManager:show(Notification:new{ text = _("Opened privately") })
         self.no_trace = G_reader_settings:readSetting("no_trace_target")
             or { doc_settings = true, history = true, statistics = true } -- all preserved by default
+        if self.rolling then
+            self.rolling.partial_rerendering = false
+        end
     else
         self.no_trace = {} -- nothing preserved
     end
