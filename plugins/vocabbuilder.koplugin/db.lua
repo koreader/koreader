@@ -527,7 +527,9 @@ function VocabularyBuilder.onSync(local_path, cached_path, income_path)
         logger.warn("Failed compacting vocab database:", errmsg)
     end
     conn:close()
-    return true
+    -- The merge above went to the WAL, and stays there if someone else has the DB open:
+    -- move it to the main file, as only that one is uploaded (and kept as the cached DB).
+    return VocabularyBuilder.walCheckpoint()
 end
 
 VocabularyBuilder:init()
