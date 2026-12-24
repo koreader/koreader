@@ -144,9 +144,9 @@ describe("ReaderAnnotation sorting", function()
             { page = page, datetime = "2020-01-02 00:00:00" },
             { page = page, datetime = "2020-01-01 00:00:00" },
         }
-        assert.has_no.errors(function()
-            readerui.annotation:sortItems(bookmarks)
-        end)
+        readerui.annotation:sortItems(bookmarks)
+        assert.are.equal("2020-01-01 00:00:00", bookmarks[1].datetime)
+        assert.are.equal("2020-01-02 00:00:00", bookmarks[2].datetime)
     end)
 
 end)
