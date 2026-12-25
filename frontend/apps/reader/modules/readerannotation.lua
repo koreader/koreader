@@ -407,6 +407,9 @@ function ReaderAnnotation:isItemInPositionOrderRolling(a, b)
                 or (not a.drawer and not b.drawer and a.datetime and b.datetime) then -- both are page bookmarks
             local compare_xp = self.document:compareXPointers(a.page, b.page)
             if compare_xp == 0 then -- both highlights with the same start, compare ends
+                if not a.drawer then -- page bookmarks have no end
+                    return a.datetime < b.datetime
+                end
                 order = self:getInvalidXPointersOrder(a, b, "pos1")
                 if order ~= nil then
                     return order
