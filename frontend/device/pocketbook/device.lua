@@ -6,6 +6,7 @@ local ffi = require("ffi")
 local C = ffi.C
 local inkview = require("ffi/inkview")
 local band = require("bit").band
+local lfs = require("libs/libkoreader-lfs")
 local util = require("util")
 local _ = require("gettext")
 
@@ -362,26 +363,67 @@ function PocketBook:reboot()
 end
 
 function PocketBook:initNetworkManager(NetworkMgr)
+    --- Returns the number of packets sent over the Wi-Fi interface, or nil if unavailable.
+    --- The interface is called eth0 on the PB635K3
+    --- @treturn number|nil
+    local function getTxPackets()
+        for name in lfs.dir("/sys/class/net") do
+            local path = "/sys/class/net/" .. name
+            if lfs.attributes(path .. "/wireless", "mode") == "directory" then
+                local file = io.open(path .. "/statistics/tx_packets", "re")
+                if not file then return end
+
+                local tx_packets = file:read("*number")
+                file:close()
+
+                return tx_packets
+            end
+        end
+    end
+
+    local last_tx_packets
     local function keepWifiAlive()
         -- Make sure only one wifiKeepAlive is scheduled
         UIManager:unschedule(keepWifiAlive)
 
         if NetworkMgr:isWifiOn() then
             if C.POCKETBOOK_VERSION >= 508 then
-                logger.dbg("ping wifi keep alive and reschedule")
-                inkview.NetMgrPing()
+                -- NetMgrPing() resets the firmware's Wi-Fi poweroff timeout (60-90s on the PB635K3).
+                -- Only do so while there's traffic (more than a couple of packets per 30s),
+                -- so that the firmware gets to power down an idle connection.
+                -- If we can't tell, ping like we always did.
+                local tx_packets = getTxPackets()
+                -- A negative delta means the counter was reset (e.g., after a reconnect).
+                local tx_delta = tx_packets and last_tx_packets and tx_packets - last_tx_packets
+                if not tx_delta or tx_delta < 0 or tx_delta > 2 then
+                    logger.dbg("ping wifi keep alive and reschedule (tx delta:", tx_delta, ")")
+                    inkview.NetMgrPing()
+                else
+                    logger.dbg("wifi is idle (tx delta:", tx_delta, "), not pinging")
+                end
+                last_tx_packets = tx_packets
+
                 UIManager:scheduleIn(30, keepWifiAlive)
             else
                 logger.info("device does not support NetMgrPing(), no wifi keepalive")
             end
         else
             logger.dbg("wifi is disabled do not reschedule")
+            last_tx_packets = nil
+
+            if NetworkMgr:getWifiState() then
+                -- The firmware turned it off behind our back: resync.
+                logger.dbg("wifi was turned off by firmware, broadcasting NetworkDisconnected")
+                UIManager:broadcastEvent(require("ui/event"):new("NetworkDisconnected"))
+            end
         end
     end
 
     function NetworkMgr:turnOnWifi(complete_callback)
         inkview.WiFiPower(1)
         if inkview.NetConnect(nil) == C.NET_OK then
+            -- A new connection restarts the counters, and deserves a ping right away.
+            last_tx_packets = nil
             keepWifiAlive()
         else
             logger.info("NetConnect failed")
