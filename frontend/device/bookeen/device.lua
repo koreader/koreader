@@ -4,6 +4,21 @@ local UIManager
 local ffiUtil = require("ffi/util")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
+local ffi = require("ffi")
+local C = ffi.C
+require("ffi/linux_input_h")
+
+-- The original Odyssey HD Frontlight (CYBOY3F-BK, OMAP3611) reports
+-- CYBOOK_ODYV3 in /proc/device and uses a different display/input stack --
+-- see the BookeenOmap subclass at the end of this file.
+local function isOmap3611()
+    local f = io.open("/proc/device", "r")
+    if not f then return false end
+    local id = f:read("*l") or ""
+    f:close()
+    return id:match("^CYBOOK_ODYV3") ~= nil
+end
+local is_omap = isOmap3611()
 
 local function yes() return true end
 local function no() return false end
@@ -218,9 +233,48 @@ function Bookeen:initEventAdjustHooks()
     end
 end
 
+function Bookeen:initScreen()
+    return require("ffi/framebuffer_mxcfb"):new{device = self, debug = logger.dbg, is_always_portrait = self.isAlwaysPortrait()}
+end
+
+function Bookeen:initPowerd()
+    return require("device/bookeen/powerd"):new{device = self}
+end
+
+function Bookeen:initInput()
+    self.input:open("/dev/input/event0") -- Face buttons
+    self.input:open("/dev/input/event1") -- Power button
+    self.input:open("/dev/input/event2") -- Touch screen
+
+    -- Accelerometer. Probe for the node instead of inferring it from the serial:
+    -- getDeviceGeneration() reads a single hex digit out of `nvram -s` output, and
+    -- gets it wrong whenever nvram is unreadable or the serial is formatted
+    -- unexpectedly -- in which case this used to be a *fatal* open() on hardware
+    -- that has no accelerometer at all (the Muse/Ocean generation). devtmpfs only
+    -- creates nodes that exist, so lfs is authoritative where the serial is not.
+    --
+    -- Note nothing reads this device yet: hasGSensor is still `no`, so there is no
+    -- consumer for its events anywhere in the tree, and the knxjif driver reports
+    -- nothing until its `enable` sysfs knob is written anyway. It is opened only so
+    -- the fd exists, so failing to open it is in no way fatal.
+    if lfs.attributes("/dev/input/event3", "mode") == "char device" then
+        self.input:open("/dev/input/event3")
+    else
+        logger.dbg("Bookeen: no accelerometer at /dev/input/event3, skipping")
+    end
+
+    self.input.handleTouchEv = self.input.handleBookeenTouchEvent
+    self:initEventAdjustHooks()
+
+    -- Charger/USB uevents, via the forked helper in input-bookeen.h. There is
+    -- plenty of room: input.c's inputfds array holds 8 fds and we have used 4.
+    -- (The old "no free slots :(" comment here was simply wrong.)
+    self.input:open("fake_events")
+end
+
 function Bookeen:init()
-    self.screen = require("ffi/framebuffer_mxcfb"):new{device = self, debug = logger.dbg, is_always_portrait = self.isAlwaysPortrait()}
-    self.powerd = require("device/bookeen/powerd"):new{device = self}
+    self.screen = self:initScreen()
+    self.powerd = self:initPowerd()
     self.input = require("device/input"):new{
         device = self,
         event_map = {
@@ -259,34 +313,7 @@ function Bookeen:init()
         end
     end
 
-    self.input:open("/dev/input/event0") -- Face buttons
-    self.input:open("/dev/input/event1") -- Power button
-    self.input:open("/dev/input/event2") -- Touch screen
-
-    -- Accelerometer. Probe for the node instead of inferring it from the serial:
-    -- getDeviceGeneration() reads a single hex digit out of `nvram -s` output, and
-    -- gets it wrong whenever nvram is unreadable or the serial is formatted
-    -- unexpectedly -- in which case this used to be a *fatal* open() on hardware
-    -- that has no accelerometer at all (the Muse/Ocean generation). devtmpfs only
-    -- creates nodes that exist, so lfs is authoritative where the serial is not.
-    --
-    -- Note nothing reads this device yet: hasGSensor is still `no`, so there is no
-    -- consumer for its events anywhere in the tree, and the knxjif driver reports
-    -- nothing until its `enable` sysfs knob is written anyway. It is opened only so
-    -- the fd exists, so failing to open it is in no way fatal.
-    if lfs.attributes("/dev/input/event3", "mode") == "char device" then
-        self.input:open("/dev/input/event3")
-    else
-        logger.dbg("Bookeen: no accelerometer at /dev/input/event3, skipping")
-    end
-
-    self.input.handleTouchEv = self.input.handleBookeenTouchEvent
-    self:initEventAdjustHooks()
-
-    -- Charger/USB uevents, via the forked helper in input-bookeen.h. There is
-    -- plenty of room: input.c's inputfds array holds 8 fds and we have used 4.
-    -- (The old "no free slots :(" comment here was simply wrong.)
-    self.input:open("fake_events")
+    self:initInput()
 
     local rotation_mode = self.screen.DEVICE_ROTATED_UPRIGHT
     self.screen.native_rotation_mode = rotation_mode
@@ -433,4 +460,221 @@ function Bookeen:reboot()
     os.execute("/bin/busybox reboot")
 end
 
-return Bookeen
+-- OMAP3611 models: original Cybook Odyssey HD Frontlight (CYBOY3F-BK).
+local BookeenOmap = Bookeen:extend{
+    hasMultitouch = no,
+}
+
+function BookeenOmap:initScreen()
+    return require("ffi/framebuffer_omap3epfb"):new{device = self, debug = logger.dbg, is_always_portrait = self.isAlwaysPortrait()}
+end
+
+function BookeenOmap:initInput()
+    -- event0 = TWL4030 keypad, event1 = mma7660 accelerometer joystick,
+    -- event2 = etk2136 touchscreen, event3 = twl4030 power button.
+    self.input:open("/dev/input/event0") -- Keypad / side keys
+    self.input:open("/dev/input/event2") -- Touch screen
+    self.input:open("/dev/input/event3") -- Power button
+
+    -- The etk2136 is a single-touch panel: ABS_X/ABS_Y plus EV_KEY BTN_TOUCH
+    -- (1/0), no ABS_PRESSURE, and its coordinates are in landscape framebuffer
+    -- space.  The single-touch handler does the slot bookkeeping; the adjust
+    -- hook translates BTN_TOUCH into contact down/up and maps the coordinates
+    -- (it runs before the handlers see the event).
+    self.input.handleTouchEv = self.input.handleTouchEvLegacy
+    local touching = false
+    self.input:registerEventAdjustHook(function(input, ev)
+        if ev.type == C.EV_KEY and ev.code == C.BTN_TOUCH then
+            touching = ev.value ~= 0
+            -- Both edges: the kernel may not send ABS events again when the
+            -- tap landed on the same spot.
+            input:setCurrentMtSlotChecked("id", touching and 1 or -1)
+        elseif ev.type == C.EV_ABS then
+            -- Raw panel space -> KOReader portrait space:
+            --   x = rawY
+            --   y = floor(1022 - 0.936 * rawX + 0.5)
+            -- Two-point calibration: tapping lines at y=200 and y=900 maps
+            -- rawX 878 -> 200, rawX 130 -> 900.
+            if ev.code == C.ABS_X then
+                ev.code = C.ABS_Y
+                ev.value = math.floor(1022 - 0.936 * ev.value + 0.5)
+            elseif ev.code == C.ABS_Y then
+                ev.code = C.ABS_X
+            end
+            if touching and (ev.code == C.ABS_X or ev.code == C.ABS_Y) then
+                input:setCurrentMtSlotChecked("id", 1)
+            end
+        end
+    end)
+
+    -- "fake_events" is not opened: the forked helper of input-bookeen.h does
+    -- not work here (its pipe write end closes immediately -> EPIPE from
+    -- waitForEvent spins the input loop).
+end
+
+function BookeenOmap:initPowerd()
+    return require("device/bookeen/powerd_omap"):new{device = self}
+end
+
+function BookeenOmap:initNetworkManager(NetworkMgr)
+    -- The stock bookeen Wi-Fi helpers (wlan.sh, obtain-ip.sh, release-ip.sh)
+    -- drive the CYBOY5F unit: an rtl8188eu module on interface wlan0 with the
+    -- wext driver backend.  The OMAP3611 unit has a TI chip on interface
+    -- tiwlan0, loaded by /etc/init.d/wlan, and wpa_supplicant needs the tiwlan
+    -- driver backend (-Dtiwlan).
+    local WIFACE = "tiwlan0"
+    local WPA_CTRL = "/var/run/wpa_supplicant"
+
+    -- The boot helper (or an earlier session) may have written a config with a
+    -- saved network.  If there is none, make an empty one: KOReader adds the
+    -- networks through the control interface.  The second return value tells
+    -- whether the config already carries a network (the supplicant will then
+    -- associate on its own).
+    local function supplicant_conf()
+        local conf = "/tmp/wpa_supplicant.conf"
+        local f = io.open(conf, "r")
+        if f then
+            local content = f:read("*a") or ""
+            f:close()
+            return conf, content:find("network=", 1, true) ~= nil
+        end
+        conf = "/tmp/koreader_wpa_supplicant.conf"
+        f = io.open(conf, "w")
+        if f then
+            f:write("ctrl_interface=", WPA_CTRL, "\n")
+            f:write("ctrl_interface_group=0\n")
+            f:write("update_config=0\n")
+            f:close()
+            return conf, false
+        end
+    end
+
+    local function wait_for_supplicant_socket(iterations)
+        for i = 1, iterations or 20 do
+            if lfs.attributes(WPA_CTRL .. "/" .. WIFACE, "mode") == "socket" then
+                return true
+            end
+            ffiUtil.usleep(250000)
+        end
+        return false
+    end
+
+    local function start_supplicant(conf)
+        if os.execute("pidof wpa_supplicant >/dev/null 2>&1") == 0 then
+            return true
+        end
+        conf = conf or supplicant_conf()
+        if conf then
+            os.execute("/usr/sbin/wpa_supplicant -B -Dtiwlan -i " .. WIFACE .. " -c " .. conf)
+        end
+    end
+
+    function NetworkMgr:turnOffWifi(complete_callback)
+        logger.info("Bookeen OMAP: disabling Wi-Fi")
+        self:releaseIP()
+        os.execute("killall wpa_supplicant 2>/dev/null")
+        os.execute("/etc/init.d/wlan stop >/dev/null 2>&1")
+        if complete_callback then
+            complete_callback()
+        end
+    end
+
+    function NetworkMgr:turnOnWifi(complete_callback, interactive)
+        logger.info("Bookeen OMAP: enabling Wi-Fi")
+        os.execute("/etc/init.d/wlan start >/dev/null 2>&1")
+        local conf, has_saved_network = supplicant_conf()
+        start_supplicant(conf)
+        wait_for_supplicant_socket(20)
+        if has_saved_network then
+            -- The supplicant associates to its saved network on its own; grab
+            -- a lease for it too, because callers like the ZenOS panel stub
+            -- reconnectOrShowNetworkMenu() and only run obtainIP() after their
+            -- own authentication.  (An empty config cannot associate, so
+            -- don't wait for it: the network list must show up right away.)
+            for i = 1, 40 do
+                if self:isConnected() then
+                    break
+                end
+                local f = io.open("/sys/class/net/" .. WIFACE .. "/operstate", "r")
+                local state = f and f:read("*l")
+                if f then f:close() end
+                if state == "up" then
+                    self:obtainIP()
+                    break
+                end
+                ffiUtil.usleep(250000)
+            end
+        end
+        return self:reconnectOrShowNetworkMenu(complete_callback, interactive)
+    end
+
+    function NetworkMgr:getNetworkInterfaceName()
+        return WIFACE
+    end
+
+    NetworkMgr:setWirelessBackend(
+        "wpa_supplicant", {ctrl_interface = WPA_CTRL .. "/" .. WIFACE})
+
+    function NetworkMgr:obtainIP()
+        -- BusyBox 1.16 udhcpc (no -A/-S flags); detached so the UI stays responsive
+        os.execute("killall udhcpc 2>/dev/null; /sbin/udhcpc -i " .. WIFACE
+            .. " -s /usr/share/udhcpc/default.script -t 5 -T 3 -b >/dev/null 2>&1 &")
+    end
+
+    function NetworkMgr:releaseIP()
+        os.execute("killall udhcpc 2>/dev/null; /sbin/ifconfig " .. WIFACE .. " 0.0.0.0 2>/dev/null")
+    end
+
+    function NetworkMgr:restoreWifiAsync()
+        -- Called at startup/resume when Wi-Fi was on: bring the radio and the
+        -- supplicant back, feed the supplicant the networks KOReader has saved
+        -- (a fresh supplicant has none), then grab a lease in the background.
+        logger.info("Bookeen OMAP: restoring Wi-Fi")
+        os.execute("/etc/init.d/wlan start >/dev/null 2>&1")
+        local conf, has_saved_network = supplicant_conf()
+        start_supplicant(conf)
+        wait_for_supplicant_socket(40)
+        if not has_saved_network then
+            local WpaClient = require("lj-wpaclient/wpaclient")
+            local bin_to_hex = require("ffi/sha2").bin_to_hex
+            local wcli = WpaClient.new(WPA_CTRL .. "/" .. WIFACE)
+            if wcli then
+                local saved = self:getAllSavedNetworks()
+                for ssid, network in pairs(saved and saved.data or {}) do
+                    local id = wcli:addNetwork()
+                    if id then
+                        wcli:setNetwork(id, "ssid", bin_to_hex(ssid))
+                        if network.psk then
+                            wcli:setNetwork(id, "psk", network.psk)
+                        elseif network.password and #network.password > 0 then
+                            wcli:setNetwork(id, "psk", '"' .. network.password .. '"')
+                        else
+                            wcli:setNetwork(id, "key_mgmt", "NONE")
+                        end
+                        wcli:enableNetworkByID(id)
+                    end
+                end
+                wcli:close()
+            end
+        end
+        self:obtainIP()
+    end
+
+    NetworkMgr.isWifiOn = NetworkMgr.sysfsWifiOn
+    NetworkMgr.isConnected = NetworkMgr.ifHasAnAddress
+    NetworkMgr.interface = NetworkMgr:getNetworkInterfaceName()
+    -- No "inconsistent state" teardown here: at boot the shim's Wi-Fi helper
+    -- may still be associating/DHCPing, and tearing that down would race it.
+end
+
+function BookeenOmap:powerOff()
+    -- /bin/busybox on this unit has no poweroff applet; use sysvinit halt
+    -- (poweroff is a symlink to it): -f = sync + kernel power-off.
+    os.execute("/sbin/poweroff -f")
+end
+
+function BookeenOmap:reboot()
+    os.execute("/sbin/reboot -f")
+end
+
+return is_omap and BookeenOmap or Bookeen
