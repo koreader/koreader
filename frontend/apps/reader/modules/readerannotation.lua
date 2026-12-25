@@ -362,12 +362,11 @@ function ReaderAnnotation:getMisplacedHighlights()
     local misplaced = {}
     local nb_highlights = {} -- number of highlights having the same text
     for index, item in ipairs(self.annotations) do
-        if item.drawer and item.text then
-            local text = util.cleanupSelectedText(item.text)
-            nb_highlights[text] = (nb_highlights[text] or 0) + 1
-            -- a text edited by the user can not be compared with the one in the book
-            if not item.text_edited and not self:isTextAtXPointers(text, item.pos0, item.pos1) then
-                table.insert(misplaced, { index = index, text = text })
+        -- a text edited by the user can not be compared with the one in the book
+        if item.drawer and item.text and not item.text_edited then
+            nb_highlights[item.text] = (nb_highlights[item.text] or 0) + 1
+            if not self:isTextAtXPointers(item.text, item.pos0, item.pos1) then
+                table.insert(misplaced, { index = index, text = item.text })
             end
         end
     end

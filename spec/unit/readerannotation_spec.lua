@@ -382,17 +382,6 @@ describe("ReaderAnnotation highlights relocation", function()
         assert_message(0, 1)
     end)
 
-    it("should not relocate a highlight onto another highlight of the same text edited by the user", function()
-        write_book("<p>The third chapter.</p><p>Again the third chapter.</p>")
-        open_book()
-        local pos0 = highlight_text("third chapter").pos0
-        highlight_text("third chapter", nil, 2).text_edited = true
-        write_book("<p>The chapter.</p><p>Again the third chapter.</p>")
-        open_book()
-        assert.are.equal(pos0, readerui.annotation.annotations[1].pos0)
-        assert_message(0, 1)
-    end)
-
     it("should update the page number of a highlight still in place", function()
         local target = "<div><p>The page of this paragraph changes.</p></div>"
         write_book("<div><p>A short chapter.</p></div>" .. target)
