@@ -1,6 +1,7 @@
 describe("Statistics database synced to the cloud", function()
     it("should upload the merged books when another connection is open", function()
         require("commonrequire")
+        package.path = "plugins/statistics.koplugin/?.lua;" .. package.path
         local SQ3 = require("lua-ljsqlite3/init")
         local Statistics = dofile("plugins/statistics.koplugin/main.lua")
         local db_path = require("datastorage"):getSettingsDir() .. "/statistics.sqlite3"
