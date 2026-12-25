@@ -729,6 +729,12 @@ width: 100% !important;
     {
         title = _("Miscellaneous"),
         {
+            id = "weread_show_translations",
+            title = _("Show embedded WeRead translations"),
+            description = _("Show hidden translation blocks alongside the original text in books that already contain WeRead translations."),
+            css = [[p.wr-translation, div.wr-translation, h1.wr-translation, h2.wr-translation, h3.wr-translation { display: block !important; }]],
+        },
+        {
             title = _("Alternative ToC hints"),
             {
                 title = _("About alternative ToC"),
