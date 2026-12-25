@@ -153,6 +153,12 @@ function BookInfoManager:getDbSize()
     return util.getFriendlySize(file_size)
 end
 
+function BookInfoManager:removeDbFiles()
+    os.remove(self.db_location)
+    os.remove(self.db_location .. "-wal")
+    os.remove(self.db_location .. "-shm")
+end
+
 function BookInfoManager:removeCompactTmp()
     os.remove(self.db_location .. ".compact")
     os.remove(self.db_location .. ".compact-journal")
@@ -181,10 +187,15 @@ function BookInfoManager:createDB()
         self:loadSettings(db_conn)
 
         db_conn:close()
-        os.remove(self.db_location)
+        self:removeDbFiles()
 
         -- Re-create it
         db_conn = SQ3.open(self.db_location)
+        if Device:canUseWAL() then
+            db_conn:exec("PRAGMA journal_mode=WAL;")
+        else
+            db_conn:exec("PRAGMA journal_mode=TRUNCATE;")
+        end
         db_conn:exec(BOOKINFO_DB_SCHEMA)
 
         -- Restore non-deprecated settings
@@ -229,9 +240,11 @@ function BookInfoManager:closeDbConnection()
 end
 
 function BookInfoManager:deleteDb()
+    self:terminateBackgroundJobs(true)
     self:closeDbConnection()
-    os.remove(self.db_location)
+    self:removeDbFiles()
     self:removeCompactTmp()
+    self.settings = nil
     self.db_created = false
 end
 
