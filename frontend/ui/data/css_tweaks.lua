@@ -834,6 +834,12 @@ This is just an example, that will need to be adapted into a user style tweak.]]
             separator = true,
         },
         {
+            id = "hr_inherit_color",
+            title = _("Keep text color after horizontal rules"),
+            description = _("Use the surrounding text color for horizontal rules. This can prevent faded text after an unclosed <hr> in malformed XHTML."),
+            css = [[hr { color: inherit !important; }]],
+        },
+        {
             id = "pure_black_and_white",
             title = _("Pure black and white"),
             description = _([[Enforce black text and borders, and remove backgrounds.]]),
