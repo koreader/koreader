@@ -21,9 +21,7 @@ if not Device:hasWifiToggle() then
 end
 
 local function enableWifi()
-    local toggle_im = InfoMessage:new{
-        text = _("Turning on Wi-Fi…"),
-    }
+    local toggle_im = NetworkMgr:showWifiMessage(_("Turning on Wi-Fi…"))
     UIManager:show(toggle_im)
     UIManager:forceRePaint()
 
@@ -36,19 +34,14 @@ local function enableWifi()
 end
 
 local function disableWifi()
-    local toggle_im = InfoMessage:new{
-        text = _("Turning off Wi-Fi…"),
-    }
+    local toggle_im = NetworkMgr:showWifiMessage(_("Turning off Wi-Fi…"))
     UIManager:show(toggle_im)
     UIManager:forceRePaint()
 
     NetworkMgr:disableWifi(nil, true) -- flag it as interactive
 
     UIManager:close(toggle_im)
-    UIManager:show(InfoMessage:new{
-        text = _("Wi-Fi off."),
-        timeout = 1,
-    })
+    UIManager:show(NetworkMgr:showWifiMessage(_("Wi-Fi off."), 1))
 end
 
 function NetworkListener:onToggleWifi()
@@ -75,10 +68,7 @@ function NetworkListener:onInfoWifiOn()
         else
             info_text = _("Already connected.")
         end
-        UIManager:show(InfoMessage:new{
-            text = info_text,
-            timeout = 1,
-        })
+        UIManager:show(NetworkMgr:showWifiMessage(info_text, 1))
     end
 end
 
