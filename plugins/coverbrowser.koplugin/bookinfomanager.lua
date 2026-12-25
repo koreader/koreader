@@ -153,6 +153,12 @@ function BookInfoManager:getDbSize()
     return util.getFriendlySize(file_size)
 end
 
+function BookInfoManager:removeDbFiles()
+    os.remove(self.db_location)
+    os.remove(self.db_location .. "-wal")
+    os.remove(self.db_location .. "-shm")
+end
+
 function BookInfoManager:removeCompactTmp()
     os.remove(self.db_location .. ".compact")
     os.remove(self.db_location .. ".compact-journal")
@@ -163,11 +169,8 @@ function BookInfoManager:createDB()
     self:removeCompactTmp()
     local db_conn = SQ3.open(self.db_location)
     -- Make it WAL, if possible
-    if Device:canUseWAL() then
-        db_conn:exec("PRAGMA journal_mode=WAL;")
-    else
-        db_conn:exec("PRAGMA journal_mode=TRUNCATE;")
-    end
+    local journal_mode = Device:canUseWAL() and "PRAGMA journal_mode=WAL;" or "PRAGMA journal_mode=TRUNCATE;"
+    db_conn:exec(journal_mode)
     -- Less error cases to check if we do it that way
     -- Create it (noop if already there)
     db_conn:exec(BOOKINFO_DB_SCHEMA)
@@ -181,10 +184,11 @@ function BookInfoManager:createDB()
         self:loadSettings(db_conn)
 
         db_conn:close()
-        os.remove(self.db_location)
+        self:removeDbFiles()
 
         -- Re-create it
         db_conn = SQ3.open(self.db_location)
+        db_conn:exec(journal_mode)
         db_conn:exec(BOOKINFO_DB_SCHEMA)
 
         -- Restore non-deprecated settings
@@ -229,9 +233,11 @@ function BookInfoManager:closeDbConnection()
 end
 
 function BookInfoManager:deleteDb()
+    self:terminateBackgroundJobs(true)
     self:closeDbConnection()
-    os.remove(self.db_location)
+    self:removeDbFiles()
     self:removeCompactTmp()
+    self.settings = nil
     self.db_created = false
 end
 
@@ -705,11 +711,17 @@ end
 
 function BookInfoManager:terminateBackgroundJobs(wait)
     logger.dbg("terminating", #self.subprocesses_pids, "subprocesses")
-    for i=1, #self.subprocesses_pids do
-        FFIUtil.terminateSubProcess(self.subprocesses_pids[i])
+    for i = #self.subprocesses_pids, 1, -1 do
+        local pid = self.subprocesses_pids[i]
+        FFIUtil.terminateSubProcess(pid)
         if wait then
-            FFIUtil.isSubProcessDone(self.subprocesses_pids[i], true)
+            FFIUtil.isSubProcessDone(pid, true)
+            table.remove(self.subprocesses_pids, i)
+            UIManager:allowStandby()
         end
+    end
+    if wait and #self.subprocesses_pids == 0 then
+        Device:enableCPUCores(1)
     end
 end
 
