@@ -1062,17 +1062,18 @@ function ReaderView:onTogglePageChangeAnimation()
     G_reader_settings:flipNilOrFalse("swipe_animations")
 end
 
-function ReaderView:onReaderFooterVisibilityChange()
+function ReaderView:onReaderFooterVisibilityChange(force)
     -- Don't bother ReaderRolling with this nonsense, the footer's height is NOT handled via visible_area there ;)
     if self.ui.paging and self.state.page then
-        -- We don't need to do anything if reclaim is enabled ;).
-        if not self.footer.settings.reclaim_height then
+        -- We don't need to do anything if reclaim is enabled (unless forced, e.g. reclaim_height changed) ;).
+        if force or not self.footer.settings.reclaim_height then
             -- NOTE: Without reclaim, toggling the footer affects the available area,
             --       so we need to recompute the full layout.
             -- NOTE: ReaderView:recalculate will snap visible_area to page_area edges (depending on zoom direction).
             --       We don't actually want to move here, so save & restore our current visible_area *coordinates*...
-            local x, y = self.visible_area.x, self.visible_area.y
-            self.ui:handleEvent(Event:new("SetDimensions", Screen:getSize()))
+            local x, y, old_h = self.visible_area.x, self.visible_area.y, self.visible_area.h
+            -- Call setZoom directly instead of SetDimensions so ReaderMenu does not close and reopen open menus.
+            self.ui.zooming:setZoom()
             self.visible_area.x = x
             self.visible_area.y = y
             if not self.page_scroll then
@@ -1080,19 +1081,14 @@ function ReaderView:onReaderFooterVisibilityChange()
             end
 
             -- Now, for scroll mode, ReaderView:recalculate does *not* affect any of the actual page_states,
-            -- so we'll fudge the bottom page's visible area ourselves,
-            -- so as not to leave a blank area behind the footer when hiding it...
-            -- This might cause the next scroll to scroll a footer height's *less* than expected,
-            -- but that should be hardly noticeable, and since we scroll less, it won't skip over anything.
-            if self.page_scroll then
-                local bottom_page = self.page_states[#self.page_states]
-                -- Not sure if this can ever be `nil`...
-                if bottom_page then
-                    if self.footer_visible then
-                        bottom_page.visible_area.h = bottom_page.visible_area.h - self.footer:getHeight()
-                    else
-                        bottom_page.visible_area.h = bottom_page.visible_area.h + self.footer:getHeight()
-                    end
+            -- so regenerate them from the top page for the new visible_area height.
+            if self.page_scroll and self.page_states[1] and self.visible_area.h ~= old_h then
+                local blank_area = self.visible_area:copy()
+                self.page_states = self.ui.paging:genPageStatesFromTop(
+                    self.page_states[1], blank_area, Geom:new())
+                local bottom_page = self.page_states[#self.page_states].page
+                if bottom_page ~= self.ui.paging.current_page then
+                    self.ui.paging:_gotoPage(bottom_page, "scrolling")
                 end
             end
         end

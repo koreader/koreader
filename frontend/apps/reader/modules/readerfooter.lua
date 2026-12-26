@@ -2020,6 +2020,9 @@ function ReaderFooter:loadPreset(preset)
     G_reader_settings:saveSetting("reader_footer_custom_text", preset.reader_footer_custom_text)
     G_reader_settings:saveSetting("reader_footer_custom_text_repetitions", preset.reader_footer_custom_text_repetitions)
     self.settings = G_reader_settings:readSetting("footer")
+    self.height = Screen:scaleBySize(self.settings.container_height)
+    self.bottom_padding = Screen:scaleBySize(self.settings.container_bottom_padding)
+    self.reclaim_height = self.settings.reclaim_height
     self:set_mode_index()
     self:set_has_no_mode()
     self.custom_text = preset.reader_footer_custom_text
@@ -2668,11 +2671,13 @@ function ReaderFooter:refreshFooter(refresh, signal)
     -- We *do* need to ensure we at least re-compute the footer layout, though, especially when going from visible to invisible...
     self:onUpdateFooter(refresh and not signal, refresh and signal)
     if signal then
+        self.visibility_change = nil
         if self.ui.document.provider == "crengine" then
             -- This will ultimately trigger an UpdatePos, hence a ReaderUI repaint.
             self.ui:handleEvent(Event:new("SetPageBottomMargin", self.ui.document.configurable.b_page_margin))
         else
-            -- No fancy chain of events outside of CRe, just ask for a ReaderUI repaint ourselves ;).
+            -- Recalculate page area if footer height, visibility, or reclaim_height changed, then repaint.
+            self.ui:handleEvent(Event:new("ReaderFooterVisibilityChange", true))
             UIManager:setDirty(self.view.dialog, "partial")
         end
     end

@@ -842,7 +842,10 @@ function ReaderPaging:genPageStatesFromTop(top_page_state, blank_area, offset)
         if blank_area.h > 0 then
             current_page = self.ui.document:getNextPage(current_page)
             if current_page == 0 then break end -- end of document reached
-            self:_gotoPage(current_page, "scrolling")
+            -- Skip _gotoPage when already on current_page to avoid its direct footer repaint.
+            if current_page ~= self.current_page then
+                self:_gotoPage(current_page, "scrolling")
+            end
             state = self:getNextPageState(blank_area, Geom:new())
             table.insert(page_states, state)
         end
@@ -947,7 +950,6 @@ function ReaderPaging:onScrollPageRel(page_diff, no_page_turn)
         local blank_area = Geom:new()
         blank_area:setSizeTo(self.view.visible_area)
         local overlap = self.overlap
-        -- visible_area may extend past the end of the page (see ReaderView:onReaderFooterVisibilityChange).
         local to_page_end = last_page_state.page_area.y + last_page_state.page_area.h - last_visible_area.y
         local offset = Geom:new{
             x = 0,
