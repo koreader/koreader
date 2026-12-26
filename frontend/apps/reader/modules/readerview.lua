@@ -1080,31 +1080,14 @@ function ReaderView:onReaderFooterVisibilityChange(force)
             end
 
             -- Now, for scroll mode, ReaderView:recalculate does *not* affect any of the actual page_states,
-            -- so we'll fudge the bottom page's visible area ourselves,
-            -- so as not to leave a blank area behind the footer when hiding it...
-            -- This might cause the next scroll to scroll a footer height's *less* than expected,
-            -- but that should be hardly noticeable, and since we scroll less, it won't skip over anything.
-            if self.page_scroll and #self.page_states > 0 then
-                local delta = self.visible_area.h - old_h
-                if delta < 0 then
-                    local total_h = 0
-                    for i, state in ipairs(self.page_states) do
-                        total_h = total_h + state.visible_area.h + (i > 1 and self.page_gap.height or 0)
-                    end
-                    local excess = total_h - self.visible_area.h
-                    while excess > 0 do
-                        local bottom_page = self.page_states[#self.page_states]
-                        if bottom_page.visible_area.h > excess or #self.page_states == 1 then
-                            bottom_page.visible_area.h = math.max(1, bottom_page.visible_area.h - excess)
-                            break
-                        end
-                        excess = excess - bottom_page.visible_area.h - self.page_gap.height
-                        table.remove(self.page_states)
-                    end
-                elseif delta > 0 then
-                    local bottom_page = self.page_states[#self.page_states]
-                    local max_h = bottom_page.page_area.y + bottom_page.page_area.h - bottom_page.visible_area.y
-                    bottom_page.visible_area.h = math.min(max_h, bottom_page.visible_area.h + delta)
+            -- so regenerate them from the top page for the new visible_area height.
+            if self.page_scroll and self.page_states[1] and self.visible_area.h ~= old_h then
+                local blank_area = self.visible_area:copy()
+                self.page_states = self.ui.paging:genPageStatesFromTop(
+                    self.page_states[1], blank_area, Geom:new())
+                local bottom_page = self.page_states[#self.page_states].page
+                if bottom_page ~= self.ui.paging.current_page then
+                    self.ui.paging:_gotoPage(bottom_page, "scrolling")
                 end
             end
         end

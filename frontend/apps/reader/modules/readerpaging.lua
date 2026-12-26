@@ -842,7 +842,9 @@ function ReaderPaging:genPageStatesFromTop(top_page_state, blank_area, offset)
         if blank_area.h > 0 then
             current_page = self.ui.document:getNextPage(current_page)
             if current_page == 0 then break end -- end of document reached
-            self:_gotoPage(current_page, "scrolling")
+            if current_page ~= self.current_page then
+                self:_gotoPage(current_page, "scrolling")
+            end
             state = self:getNextPageState(blank_area, Geom:new())
             table.insert(page_states, state)
         end
