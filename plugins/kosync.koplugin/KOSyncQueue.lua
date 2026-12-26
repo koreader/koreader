@@ -9,6 +9,7 @@ local MAX_ENTRIES = 200 -- paranoia cap
 
 local KOSyncQueue = {
     _draining = nil,
+    _pending_done = nil,
 }
 
 function KOSyncQueue:_storage()
@@ -86,7 +87,13 @@ end
 -- @param done_func optional function(sent): called when the drain finishes
 function KOSyncQueue:drain(send_func, done_func)
     -- Network events may arrive while an asynchronous request is still in flight.
-    if self._draining then return end
+    if self._draining then
+        if done_func then
+            self._pending_done = self._pending_done or {}
+            table.insert(self._pending_done, done_func)
+        end
+        return
+    end
     local queue = self:load()
     if #queue == 0 then
         if done_func then done_func(0) end
@@ -103,9 +110,16 @@ function KOSyncQueue:drain(send_func, done_func)
         if settled then return end
         settled = true
         self._draining = nil
+        local pending = self._pending_done
+        self._pending_done = nil
         local ok, remaining = pcall(self.count, self)
         logger.info("KOSyncQueue: sent", sent, ", remaining", ok and remaining or "unknown")
         if done_func then done_func(sent) end
+        if pending then
+            for _, pending_done in ipairs(pending) do
+                pending_done(sent)
+            end
+        end
     end
 
     local function fail(err)
