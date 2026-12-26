@@ -692,6 +692,18 @@ function KoptInterface:getTextBoxes(doc, pageno)
 end
 
 --[[--
+Get text boxes in the coordinates of the page as displayed.
+
+These are the boxes text selection works with: reflowed ones in reflow mode, native ones otherwise.
+--]]
+function KoptInterface:getDisplayedTextBoxes(doc, pageno)
+    if doc.configurable.text_wrap == 1 then
+        return self:getReflowedTextBoxes(doc, pageno)
+    end
+    return self:getTextBoxes(doc, pageno)
+end
+
+--[[--
 Get text boxes in reflowed page via rectmaps in koptcontext.
 --]]
 function KoptInterface:getReflowedTextBoxes(doc, pageno)

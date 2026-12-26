@@ -201,6 +201,14 @@ describe("Readerhighlight module", function()
                 --- @fixme: OCR should automatically kicks in.
                 -- assert.Equals('that completely changes', readerui.annotation.annotations[1].text)
             end)
+            it("should show the selection being extended", function()
+                readerui.highlight:onHold(nil, { pos = Geom:new{ x = 150, y = 100 } })
+                local temp = readerui.view.highlight.temp
+                assert.Equals(1, #temp[28])
+                local w = temp[28][1].w
+                readerui.highlight:onHoldPan(nil, { pos = Geom:new{ x = 450, y = 100 } })
+                assert.is_true(temp[28][1].w > w)
+            end)
             it("should respond to tap gesture", function()
                 tap_highlight_text("readerhighlight_pdf_ocr_tap.png",
                                    Geom:new{ x = 500, y = 120 },

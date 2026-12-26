@@ -75,4 +75,13 @@ describe("DjVu document module", function()
             { "second", "line" },
         }, get_words(lines))
     end)
+
+    it("should return no text boxes for pages without a text layer", function()
+        local doc = {
+            _document = {
+                getPageText = function() error("table overflow") end,
+            },
+        }
+        assert.are_same({}, DjvuDocument.getPageTextBoxes(doc, 1))
+    end)
 end)

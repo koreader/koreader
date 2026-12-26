@@ -354,6 +354,11 @@ function Document:getTextBoxes(pageno)
     return nil
 end
 
+-- text boxes in the coordinates of the page as displayed, i.e. reflowed if reflow is on
+function Document:getDisplayedTextBoxes(pageno)
+    return nil
+end
+
 function Document:getOCRWord(pageno, rect)
     return nil
 end

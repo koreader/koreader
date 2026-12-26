@@ -1830,6 +1830,30 @@ function ReaderHighlight:onHold(arg, ges)
     return false
 end
 
+-- Moves the start of the ongoing selection to the given screen position (used by ReaderKeySelection,
+-- PDF/DjVu only). The selection itself is updated by the next onHoldPan().
+function ReaderHighlight:moveSelectionStart(pos)
+    self.hold_pos = self.view:screenToPageTransform(pos)
+end
+
+-- Empties the ongoing selection without ending it (used by ReaderKeySelection, PDF/DjVu only).
+function ReaderHighlight:clearSelectedText()
+    self.selected_text = nil
+    self.view.highlight.temp = {}
+    UIManager:setDirty(self.dialog, "ui")
+end
+
+-- Whether two selections, as lists of line boxes, start and end at the same place.
+local function haveSameExtent(boxes1, boxes2)
+    if not boxes1 or not boxes2 then return boxes1 == boxes2 end
+    if #boxes1 ~= #boxes2 then return false end
+    for _, i in ipairs{ 1, #boxes1 } do
+        local a, b = boxes1[i], boxes2[i]
+        if a and (a.x ~= b.x or a.y ~= b.y or a.w ~= b.w or a.h ~= b.h) then return false end
+    end
+    return true
+end
+
 function ReaderHighlight:onHoldPan(_, ges)
     local is_keyselection = ges and ges.from_keyselection or false
     if self._hold_from_keyselection ~= nil and self._hold_from_keyselection ~= is_keyselection then
@@ -1963,6 +1987,7 @@ function ReaderHighlight:onHoldPan(_, ges)
     end
 
     local old_text = self.selected_text and self.selected_text.text
+    local old_sboxes = self.selected_text and self.selected_text.sboxes
     self.selected_text = self.ui.document:getTextFromPositions(self.hold_pos, self.holdpan_pos)
     self.is_word_selection = false
 
@@ -1980,7 +2005,9 @@ function ReaderHighlight:onHoldPan(_, ges)
         end
     end
 
-    if self.selected_text and old_text and old_text == self.selected_text.text then
+    if self.selected_text and old_text and old_text == self.selected_text.text
+            -- the same text may be elsewhere on the page, and there is none on scanned pages
+            and (self.ui.rolling or haveSameExtent(old_sboxes, self.selected_text.sboxes)) then
         -- no modification
         return
     end

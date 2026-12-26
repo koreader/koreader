@@ -30,6 +30,7 @@ local IndicatorOverlay = InputContainer:extend{
     parent_ui = nil,
     handleEvent = true,
     indicator_rect = nil,
+    is_ibeam       = false, -- draw an I-beam instead of crosshairs
     _prev_rect     = nil,
     _saved_bb      = nil,
     covers_fullscreen = false,
@@ -50,13 +51,14 @@ local function getIndicatorSaveRect(rect, max_w, max_h)
     return save_r
 end
 
+-- Returns the area covering both rects, and each of them (nil if off screen), with their padding.
 local function getIndicatorDirtyRect(old_rect, new_rect, max_w, max_h)
     local old_save = getIndicatorSaveRect(old_rect, max_w, max_h)
     local new_save = getIndicatorSaveRect(new_rect, max_w, max_h)
     if old_save and new_save then
-        return Geom.boundingBox({ old_save, new_save })
+        return Geom.boundingBox({ old_save, new_save }), old_save, new_save
     end
-    return old_save or new_save
+    return old_save or new_save, old_save, new_save
 end
 
 function IndicatorOverlay:freeSavedBB()
@@ -100,6 +102,20 @@ function IndicatorOverlay:drawCrosshairs(bb, rect)
     )
 end
 
+-- I-beam text cursor: a bold vertical bar, with short serifs at both ends.
+local IBEAM_BAR_W = math.ceil(Size.border.thick * 1.5)
+local IBEAM_SERIF_W = math_max(1, math_floor(Size.border.thick / 2))
+local IBEAM_SERIF_H = Size.border.thick
+
+function IndicatorOverlay:drawIBeam(bb, rect)
+    local bar_x = rect.x + IBEAM_SERIF_W
+    bb:invertRect(bar_x, rect.y, IBEAM_BAR_W, rect.h)
+    for _, serif_y in ipairs{ rect.y, rect.y + rect.h - IBEAM_SERIF_H } do
+        bb:invertRect(rect.x, serif_y, IBEAM_SERIF_W, IBEAM_SERIF_H)
+        bb:invertRect(bar_x + IBEAM_BAR_W, serif_y, IBEAM_SERIF_W, IBEAM_SERIF_H)
+    end
+end
+
 function IndicatorOverlay:getSize()
     return self.dimen or Screen:getSize()
 end
@@ -137,8 +153,12 @@ function IndicatorOverlay:paintTo(bb, x, y, is_dirty)
         -- Copy clean background from screen
         self._saved_bb:blitFrom(bb, 0, 0, save_r.x, save_r.y, save_r.w, save_r.h)
 
-        -- Draw the crosshair natively overriding the background
-        self:drawCrosshairs(bb, self.indicator_rect)
+        -- Draw the indicator natively overriding the background
+        if self.is_ibeam then
+            self:drawIBeam(bb, self.indicator_rect)
+        else
+            self:drawCrosshairs(bb, self.indicator_rect)
+        end
         self._prev_rect = save_r
     else
         self._prev_rect = nil
@@ -180,7 +200,7 @@ end
 function ReaderKeySelection:onSetDimensions(dimen)
     self.screen_w, self.screen_h = dimen.w, dimen.h
     if self._indicator_overlay then
-        local overlay_rect = getIndicatorSaveRect(self._current_indicator_pos, dimen.w, dimen.h)
+        local overlay_rect = getIndicatorSaveRect(self._indicator_overlay.indicator_rect or self._current_indicator_pos, dimen.w, dimen.h)
         self._indicator_overlay.dimen = overlay_rect or Geom:new{ x = 0, y = 0, w = dimen.w, h = dimen.h }
         self._indicator_overlay:freeSavedBB()
     end
@@ -232,6 +252,19 @@ function ReaderKeySelection:addToMainMenu(menu_items)
             end,
         }
     end
+    local crosshairs_snap_item = {
+        text = _("Move by words and lines (PDF/DjVu)"),
+        help_text = _("When enabled, 'Left' and 'Right' move a text cursor to the previous or next word, and 'Up' and 'Down' to the previous or next line. When disabled, or if no text can be found on the page, crosshairs move freely across the screen."),
+        checked_func = function()
+            return self:snapToWordsActive()
+        end,
+        enabled_func = function()
+            return not self.view.highlight.disabled and not self.ui.rolling
+        end,
+        callback = function()
+            G_reader_settings:flipNilOrTrue("highlight_non_touch_snap_to_words")
+        end,
+    }
     -- We allow the user to select the rate at which the content selection tool moves
     -- through the screen. Keep local refs so isTouchDevice() can reuse them below.
     local crosshairs_speed_item = {
@@ -320,6 +353,7 @@ function ReaderKeySelection:addToMainMenu(menu_items)
         menu_items.selection_text = {
             text = text_label,
             sub_item_table = {
+                crosshairs_snap_item,
                 crosshairs_speed_item,
                 crosshairs_speedup_item,
                 crosshairs_interval_item,
@@ -345,6 +379,7 @@ function ReaderKeySelection:addToMainMenu(menu_items)
     }
 
     if menu_items.long_press then
+        table.insert(menu_items.long_press.sub_item_table, crosshairs_snap_item)
         table.insert(menu_items.long_press.sub_item_table, crosshairs_speed_item)
         table.insert(menu_items.long_press.sub_item_table, crosshairs_speedup_item)
         table.insert(menu_items.long_press.sub_item_table, crosshairs_interval_item)
@@ -434,6 +469,10 @@ function ReaderKeySelection:dictionaryModeActive()
     return G_reader_settings:isTrue("highlight_non_touch_dict_mode")
 end
 
+function ReaderKeySelection:snapToWordsActive()
+    return Device:hasDPad() and G_reader_settings:nilOrTrue("highlight_non_touch_snap_to_words")
+end
+
 function ReaderKeySelection:clearOverlay()
     if not self._indicator_overlay then return end
     self._indicator_overlay:freeSavedBB()
@@ -460,6 +499,15 @@ function ReaderKeySelection:startHighlightIndicator()
             rect.w = Size.item.height_default
             rect.h = rect.w
         end
+        local ibeam_rect
+        if self.ui.paging and self:snapToWordsActive() then
+            local lines = self:_getPagingLines()
+            local line_idx, word_idx = self:_getPagingWordAtRect(lines, rect)
+            if line_idx then
+                rect = self:_getPagingWordRect(lines, line_idx, word_idx, rect)
+                ibeam_rect = self:_getPagingIBeamRect(lines[line_idx], lines[line_idx].words[word_idx])
+            end
+        end
 
         -- Compute padded saved region (match paintTo padding)
         local max_w = self.screen_w or Screen:getWidth()
@@ -472,8 +520,7 @@ function ReaderKeySelection:startHighlightIndicator()
         self:_beginIndicator(rect, save_r)
         if self.ui.paging then
             self._last_indicator_move_args = {dx = 0, dy = 0, distance = 0, time = time:now()}
-            self._indicator_overlay.indicator_rect = rect
-            UIManager:setDirty(self._indicator_overlay, "ui", rect)
+            self:_setIndicatorRect(rect, ibeam_rect)
             return true
         end
         local center_x = rect.x + rect.w * 0.5
@@ -520,6 +567,7 @@ function ReaderKeySelection:_resetIndicatorState()
     self._edge_dx, self._edge_dy = nil, nil
     self._last_move_was_quick_move = nil
     self._fast_dict_mode = nil
+    self._paging_lines, self._paging_lines_key = nil, nil
     if self._indicator_overlay then
         self._indicator_overlay:freeSavedBB()
         UIManager:close(self._indicator_overlay)
@@ -540,8 +588,9 @@ function ReaderKeySelection:stopHighlightIndicator(need_clear_selection)
         end
         self.ui.highlight.highlight_idx = nil
     end
-    local rect = self._current_indicator_pos
-    self._previous_indicator_pos = rect
+    local rect = self._indicator_overlay and self._indicator_overlay.indicator_rect or self._current_indicator_pos
+    rect = getIndicatorSaveRect(rect, self.screen_w, self.screen_h) or rect
+    self._previous_indicator_pos = self._current_indicator_pos
     self:_resetIndicatorState()
     self._last_indicator_move_args = nil
     UIManager:setDirty(self.dialog, "ui", rect)
@@ -555,6 +604,10 @@ function ReaderKeySelection:highlightPress(skip_tap_check)
     if not self._current_indicator_pos then return false end
     self:clearFlashHighlight() -- delay may not have cleared it yet
     if self._start_indicator_highlight then
+        if self._selection_empty then -- back to where we started from: nothing to act on
+            self:stopHighlightIndicator(true)
+            return true
+        end
         self.ui.highlight:onHoldRelease(nil, self:_createHighlightGesture("hold_release"))
         self:stopHighlightIndicator()
         return true
@@ -581,7 +634,20 @@ function ReaderKeySelection:highlightPress(skip_tap_check)
     end
     -- no existing highlight at current indicator position: start hold
     self._start_indicator_highlight = true
+    self._selection_start = nil
+    self._selection_empty = false
     self.ui.highlight:onHold(nil, self:_createHighlightGesture("hold"))
+    if self.ui.paging and self.ui.highlight.hold_pos and self._indicator_overlay and self._indicator_overlay.is_ibeam then
+        -- Move the I-beam to the end of the word that has just been selected.
+        local lines = self:_getPagingLines()
+        local line_idx, word_idx = self:_getPagingWordAtRect(lines, self._current_indicator_pos)
+        if line_idx then
+            local line, word = lines[line_idx], lines[line_idx].words[word_idx]
+            self._selection_start = { page = line.page, line_no = line.line_no, word_no = word.word_no }
+            self:_setIndicatorRect(self._current_indicator_pos, self:_getPagingIBeamRect(line, word))
+            self:clearOverlay() -- the saved background doesn't have the selection
+        end
+    end
     return true
 end
 
@@ -591,6 +657,10 @@ function ReaderKeySelection:highlightModifierPress()
     if not self._start_indicator_highlight then
         self:highlightPress(true)
         return true -- don't trigger hotkeys during text selection
+    end
+    if self._selection_empty then
+        self:stopHighlightIndicator(true)
+        return true
     end
     -- Simulate very long-long press by setting the long hold flag. This will trigger the long-press dialog.
     self.ui.highlight:setLongHoldReached(true)
@@ -614,11 +684,24 @@ function ReaderKeySelection:moveHighlightIndicator(args)
     end
     local moved = false
 
-    -- PDF/DjVu uses the old free form text selector mode.
     if self.ui.paging then
-        moved = self:_moveIndicatorFreeFormPaging(dx, dy, quick_move)
+        local moved_by_word
+        if self:snapToWordsActive() then
+            moved_by_word = self:_moveIndicatorByWordPaging(dx, dy, quick_move)
+        end
+        if moved_by_word == nil then -- snapping disabled, or no text on this page
+            self._selection_empty = false
+            moved = self:_moveIndicatorFreeFormPaging(dx, dy, quick_move)
+        else
+            moved = moved_by_word
+        end
         if moved and self._start_indicator_highlight then
-            self.ui.highlight:onHoldPan(nil, self:_createHighlightGesture("hold_pan"))
+            if self._selection_empty then
+                self.ui.highlight:clearSelectedText()
+                self:clearOverlay()
+            else
+                self.ui.highlight:onHoldPan(nil, self:_createHighlightGesture("hold_pan"))
+            end
         end
         return true
     end
@@ -849,7 +932,9 @@ function ReaderKeySelection:_setIndicatorToWord(word)
     return true
 end
 
-function ReaderKeySelection:_setIndicatorRect(rect)
+-- rect is where we are pointing at; ibeam_rect, if any, is where to draw an I-beam in place
+-- of the crosshairs.
+function ReaderKeySelection:_setIndicatorRect(rect, ibeam_rect)
     if not self._indicator_overlay then
         -- Should be unreachable: _current_indicator_pos and _indicator_overlay are only
         -- ever created together (_beginIndicator) or torn down together (_resetIndicatorState).
@@ -857,14 +942,21 @@ function ReaderKeySelection:_setIndicatorRect(rect)
         logger.warn("ReaderKeySelection: _setIndicatorRect called with no overlay - indicator state is out of sync.")
         return
     end
-    local old_rect = self._current_indicator_pos
+    local old_rect = self._indicator_overlay.indicator_rect
     self._current_indicator_pos = rect
     logger.dbg("ReaderKeySelection: _setIndicatorRect: dirtying overlay, rect=", rect)
-    self._indicator_overlay.indicator_rect = rect
-    local dirty = getIndicatorDirtyRect(old_rect, rect, self.screen_w, self.screen_h)
+    self._indicator_overlay.is_ibeam = ibeam_rect ~= nil
+    self._indicator_overlay.indicator_rect = ibeam_rect or rect
+    local dirty, old_dirty, new_dirty = getIndicatorDirtyRect(old_rect, ibeam_rect or rect, self.screen_w, self.screen_h)
     if dirty then
         self._indicator_overlay.dimen = dirty
-        UIManager:setDirty(self._indicator_overlay, "fast", dirty)
+        -- Don't refresh what's in between (UIManager merges these if they overlap).
+        if old_dirty then
+            UIManager:setDirty(self._indicator_overlay, "fast", old_dirty)
+        end
+        if new_dirty then
+            UIManager:setDirty(self._indicator_overlay, "fast", new_dirty)
+        end
     else
         UIManager:setDirty(self._indicator_overlay, "fast", rect)
     end
@@ -1204,6 +1296,296 @@ function ReaderKeySelection:_getAdjacentLineWordRolling(word, direction, preferr
     end
 
     return best_word
+end
+
+-- Returns the text lines currently on screen (PDF/DjVu), in document order, each as
+-- { page, line_no, rect (on screen), words = { { word_no, x0, x1, y0, y1, x, y } } (visible ones only), is_rtl }.
+-- line_no and word_no are the indices in the page text boxes.
+-- They are kept until the view changes or the indicator is stopped: don't modify them.
+function ReaderKeySelection:_getPagingLines()
+    -- An ongoing selection can't leave the page it was started on.
+    local hold_pos = self._start_indicator_highlight and self.ui.highlight.hold_pos
+    local pages = {}
+    for _, page in ipairs(self.view:getCurrentPageList()) do
+        if not hold_pos or hold_pos.page == page then
+            table.insert(pages, page)
+        end
+    end
+    local key = self:_getPagingLinesKey(pages)
+    if self._paging_lines_key ~= key then
+        self._paging_lines = self:_buildPagingLines(pages)
+        self._paging_lines_key = key
+    end
+    return self._paging_lines
+end
+
+-- Identifies what the position of the lines on screen depends on.
+function ReaderKeySelection:_getPagingLinesKey(pages)
+    local key = { table.concat(pages, ","), self.view.page_scroll and "scroll" or "page" }
+    local function addState(state, visible_area)
+        for _, v in ipairs{ state.page, state.zoom, state.offset.x, state.offset.y,
+                visible_area.x, visible_area.y, visible_area.w, visible_area.h } do
+            table.insert(key, v)
+        end
+    end
+    if self.view.page_scroll then
+        for _, state in ipairs(self.view.page_states) do
+            addState(state, state.visible_area)
+        end
+    else
+        addState(self.view.state, self.view.visible_area)
+    end
+    self.ui.document.configurable:hash(key) -- reflow and OCR settings
+    return table.concat(key, "|")
+end
+
+function ReaderKeySelection:_buildPagingLines(pages)
+    local lines = {}
+    for _, page in ipairs(pages) do
+        local ok, boxes = pcall(self.ui.document.getDisplayedTextBoxes, self.ui.document, page)
+        if not ok then
+            logger.warn("ReaderKeySelection: failed getting text boxes:", boxes)
+            boxes = nil
+        end
+        local area = boxes and self.view:getScreenPageArea(page)
+        for line_no, line_box in ipairs(area and boxes or {}) do
+            local rect = #line_box > 0 and self:_pagingBoxToScreen(page, line_box)
+            if rect then
+                local words = {}
+                for word_no, word_box in ipairs(line_box) do
+                    local r = self:_pagingBoxToScreen(page, word_box)
+                    local x = r and r.x + r.w * 0.5
+                    local y = r and r.y + r.h * 0.5
+                    if r and x >= area.x and x < area.x + area.w and y >= area.y and y < area.y + area.h then
+                        table.insert(words, {
+                            word_no = word_no,
+                            x0 = r.x, x1 = r.x + r.w, y0 = r.y, y1 = r.y + r.h, x = x, y = y,
+                        })
+                    end
+                end
+                if #words > 0 then
+                    local first, last = line_box[1], line_box[#line_box]
+                    local line_dx = (last.x0 + last.x1) - (first.x0 + first.x1)
+                    local line_dy = (last.y0 + last.y1) - (first.y0 + first.y1)
+                    table.insert(lines, {
+                        page = page,
+                        line_no = line_no,
+                        rect = rect,
+                        words = words,
+                        is_rtl = line_dx < 0 and math_abs(line_dx) >= math_abs(line_dy),
+                    })
+                end
+            end
+        end
+    end
+    return lines
+end
+
+function ReaderKeySelection:_pagingBoxToScreen(page, box)
+    return self.view:pageToScreenTransform(page, Geom:new{
+        x = box.x0, y = box.y0, w = box.x1 - box.x0, h = box.y1 - box.y0,
+    })
+end
+
+-- Returns the indices of the line and word at (or nearest to) the center of rect.
+function ReaderKeySelection:_getPagingWordAtRect(lines, rect)
+    local x, y = rect.x + rect.w * 0.5, rect.y + rect.h * 0.5
+    local best_line, best_word, best_dist, best_center_dist
+    for i, line in ipairs(lines) do
+        for j, word in ipairs(line.words) do
+            local center_dist = (word.x - x)^2 + (word.y - y)^2
+            local inside = x >= word.x0 and x <= word.x1 and y >= word.y0 and y <= word.y1
+            local dist = inside and 0 or center_dist
+            -- Boxes may overlap: prefer the one we're centered on.
+            if not best_dist or dist < best_dist or (dist == best_dist and center_dist < best_center_dist) then
+                best_line, best_word, best_dist, best_center_dist = i, j, dist, center_dist
+            end
+        end
+    end
+    return best_line, best_word
+end
+
+-- Returns a copy of rect centered on the given word.
+function ReaderKeySelection:_getPagingWordRect(lines, line_idx, word_idx, rect)
+    local word = lines[line_idx].words[word_idx]
+    rect = rect:copy()
+    rect.x = word.x - rect.w * 0.5
+    rect.y = word.y - rect.h * 0.5
+    return rect
+end
+
+-- Returns the position of a word relative to the one the ongoing selection was started on:
+-- negative if before, 0 if same, positive if after, nil if there is no selection.
+function ReaderKeySelection:_compareToSelectionStart(line, word)
+    local start = self._start_indicator_highlight and self._selection_start
+    if not start or start.page ~= line.page then return end
+    if line.line_no ~= start.line_no then
+        return line.line_no - start.line_no
+    end
+    return word.word_no - start.word_no
+end
+
+-- A selection starts at the left side of the word it was started on (in left to right text): this
+-- word is included when selecting forward, but not when selecting backward.
+function ReaderKeySelection:_updateSelectionStart(lines, line, word)
+    local pos = self:_compareToSelectionStart(line, word)
+    if not pos or self._selection_empty then return end
+    local first, before_first
+    for _, l in ipairs(lines) do
+        for _, w in ipairs(l.words) do
+            local p = self:_compareToSelectionStart(l, w)
+            if p and p < 0 then
+                before_first = w
+            elseif p == 0 then
+                first = w
+            end
+        end
+    end
+    local from = pos < 0 and before_first or first
+    if from then
+        self.ui.highlight:moveSelectionStart({ x = from.x, y = from.y })
+    end
+end
+
+-- Returns where to draw the I-beam: before the word, or after it if it ends the ongoing selection.
+function ReaderKeySelection:_getPagingIBeamRect(line, word)
+    local pos = self:_compareToSelectionStart(line, word)
+    local at_end = pos ~= nil and pos >= 0 and not self._selection_empty
+    local rect = Geom:new{ w = IBEAM_BAR_W + 2 * IBEAM_SERIF_W, h = math.ceil(word.y1 - word.y0) }
+    local bar_x -- left side of the vertical bar, just outside of the word
+    if at_end ~= line.is_rtl then
+        bar_x = math.ceil(word.x1)
+    else
+        bar_x = math_floor(word.x0) - IBEAM_BAR_W
+    end
+    bar_x = math_max(0, math_min(bar_x, self.screen_w - IBEAM_BAR_W))
+    rect.x = bar_x - IBEAM_SERIF_W
+    rect.y = math_floor(word.y0)
+    return rect
+end
+
+local function getGap(pos, from, to)
+    return math_max(from - pos, pos - to, 0)
+end
+
+local function linesOverlapHorizontally(a, b)
+    return a.rect.x < b.rect.x + b.rect.w and b.rect.x < a.rect.x + a.rect.w
+end
+
+-- Returns the index of the line above (dy = -1) or below (dy = 1), at about the given distance
+-- (0: the closest one), preferring lines in the same column as the current one.
+function ReaderKeySelection:_getPagingAdjacentLine(lines, line_idx, dy, distance, anchor_x)
+    local current = lines[line_idx]
+    local function getOffset(line, from)
+        return ((line.rect.y + line.rect.h * 0.5) - (from.rect.y + from.rect.h * 0.5)) * dy
+    end
+    local function isPast(line, from)
+        return getOffset(line, from) > math_min(line.rect.h, from.rect.h) * 0.5
+    end
+    local function findClosest(filter)
+        local best, best_score
+        for i, line in ipairs(lines) do
+            if isPast(line, current) and filter(line) then
+                local score = math_abs(getOffset(line, current) - distance)
+                if not best or score < best_score then
+                    best, best_score = i, score
+                end
+            end
+        end
+        if not best then return end
+        -- Among the lines on that same row, take the one nearest to where we come from.
+        local row, best_gap = lines[best], nil
+        for i, line in ipairs(lines) do
+            if isPast(line, current) and not isPast(line, row) and not isPast(row, line) and filter(line) then
+                local gap = getGap(anchor_x, line.rect.x, line.rect.x + line.rect.w)
+                if not best_gap or gap < best_gap then
+                    best, best_gap = i, gap
+                end
+            end
+        end
+        return best
+    end
+
+    local target = findClosest(function(line) return linesOverlapHorizontally(line, current) end)
+    if not target then
+        return findClosest(function() return true end)
+    end
+    if distance == 0 then
+        -- We may have jumped over a line that is in this column, but not right below/above the
+        -- current one (e.g. a centered title after the short last line of a paragraph).
+        local target_line = lines[target]
+        return findClosest(function(line)
+            return isPast(target_line, line) and linesOverlapHorizontally(line, target_line)
+        end) or target
+    end
+    return target
+end
+
+-- Moves the indicator to an adjacent word or line.
+-- Returns whether it has moved, or nil if there is no text to move on.
+function ReaderKeySelection:_moveIndicatorByWordPaging(dx, dy, quick_move)
+    local lines = self:_getPagingLines()
+    local line_idx, word_idx = self:_getPagingWordAtRect(lines, self._current_indicator_pos)
+    if not line_idx then return end
+
+    local new_line_idx, new_word_idx = line_idx, word_idx
+    local was_empty = self._selection_empty
+    if dy ~= 0 then
+        if not self._last_move_was_vertical or not self._vertical_move_anchor_x then
+            -- remember x coordinate, so going through a short line doesn't make us drift
+            self._vertical_move_anchor_x = self._current_indicator_pos.x + self._current_indicator_pos.w * 0.5
+        end
+        self._last_move_was_vertical = true
+        local anchor_x = self._vertical_move_anchor_x
+        local distance = quick_move and self.view.visible_area.h * (1/5) or 0
+        new_line_idx = self:_getPagingAdjacentLine(lines, line_idx, dy, distance, anchor_x)
+        if not new_line_idx then return false end
+        self._selection_empty = false
+        local best_gap
+        for i, word in ipairs(lines[new_line_idx].words) do
+            local gap = getGap(anchor_x, word.x0, word.x1)
+            if not best_gap or gap < best_gap then
+                new_word_idx, best_gap = i, gap
+            end
+        end
+    else
+        self._last_move_was_vertical = false
+        self._vertical_move_anchor_x = nil
+        local step = lines[line_idx].is_rtl and -dx or dx
+        for _ = 1, quick_move and 4 or 1 do
+            local line = lines[new_line_idx]
+            local on_start = self:_compareToSelectionStart(line, line.words[new_word_idx]) == 0
+            if on_start and self._selection_empty and step > 0 then
+                self._selection_empty = false -- select the first word
+            elseif on_start and not self._selection_empty and step < 0 then
+                self._selection_empty = true -- unselect it
+            else
+                if line.words[new_word_idx + step] then
+                    new_word_idx = new_word_idx + step
+                elseif not quick_move and lines[new_line_idx + step] then
+                    -- wrap to the next/previous line
+                    new_line_idx = new_line_idx + step
+                    new_word_idx = step > 0 and 1 or #lines[new_line_idx].words
+                else
+                    break
+                end
+                line = lines[new_line_idx]
+                -- Coming back from before the first word: we're at its start.
+                self._selection_empty = step > 0
+                    and self:_compareToSelectionStart(line, line.words[new_word_idx]) == 0
+            end
+        end
+    end
+    if new_line_idx == line_idx and new_word_idx == word_idx and self._selection_empty == was_empty then
+        return false
+    end
+    local new_line = lines[new_line_idx]
+    self:_updateSelectionStart(lines, new_line, new_line.words[new_word_idx])
+    self:_setIndicatorRect(
+        self:_getPagingWordRect(lines, new_line_idx, new_word_idx, self._current_indicator_pos),
+        self:_getPagingIBeamRect(new_line, new_line.words[new_word_idx])
+    )
+    return true
 end
 
 function ReaderKeySelection:_moveIndicatorFreeFormPaging(dx, dy, quick_move)
