@@ -1830,6 +1830,19 @@ function ReaderHighlight:onHold(arg, ges)
     return false
 end
 
+-- Moves the start of the ongoing selection to the given screen position (used by ReaderKeySelection,
+-- PDF/DjVu only). The selection itself is updated by the next onHoldPan().
+function ReaderHighlight:moveSelectionStart(pos)
+    self.hold_pos = self.view:screenToPageTransform(pos)
+end
+
+-- Empties the ongoing selection without ending it (used by ReaderKeySelection, PDF/DjVu only).
+function ReaderHighlight:clearSelectedText()
+    self.selected_text = nil
+    self.view.highlight.temp = {}
+    UIManager:setDirty(self.dialog, "ui")
+end
+
 -- Whether two selections, as lists of line boxes, start and end at the same place.
 local function haveSameExtent(boxes1, boxes2)
     if not boxes1 or not boxes2 then return boxes1 == boxes2 end
