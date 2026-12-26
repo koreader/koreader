@@ -32,9 +32,8 @@ jobs:
       issues: read
     steps:
       - name: AgentScan
-        # Advisory only: never fail the pull request over it.
         continue-on-error: true
-        # Third-party action with write access: pinned to a commit.
+        # Third-party action with write access.
         uses: MatteoGabriele/agentscan-action@cf04c35d68aaf0f556a82d91f02d455a6e6d8823 # v2.8.1
         with:
           github-token: ${{ github.token }}
