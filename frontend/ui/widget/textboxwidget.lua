@@ -1114,12 +1114,15 @@ function TextBoxWidget:_renderImage(start_row_idx)
                 return -- no more on this page
             end
             local dismissed = image.load_bb_func() -- will update self.bb (or not if failure)
+            if not self.line_num_to_image then
+                return -- freed while loading (:free() can't cancel us, see below)
+            end
             if dismissed then
                 -- If dismissed, the dismiss event may be resent, we
                 -- may soon just go display another page. So delay this update a
                 -- bit to see if that happened
                 UIManager:scheduleIn(0.1, function()
-                    if scheduled_for_linenum == self.virtual_line_num then
+                    if self.line_num_to_image and scheduled_for_linenum == self.virtual_line_num then
                         -- we are still on the same page
                         self:update(true)
                         UIManager:setDirty(self.dialog or "all", function()
