@@ -12,6 +12,7 @@ in KOReader. And it will delete or archive them locally when you finish them els
 ]]
 
 local BD = require("ui/bidi")
+local ButtonDialog = require("ui/widget/buttondialog")
 local DataStorage = require("datastorage")
 local Dispatcher = require("dispatcher")
 local DocSettings = require("docsettings")
@@ -125,6 +126,10 @@ function Wallabag:init()
             self.archive_directory = ffiUtil.joinPath(self.directory, "archive")
         end
     end
+
+    self.sync_star_status = self.wb_settings.data.wallabag.sync_star_status or false
+    self.remote_star_threshold = self.wb_settings.data.wallabag.remote_star_threshold or 5
+    self.sync_star_rating_as_tag = self.wb_settings.data.wallabag.sync_star_rating_as_tag or false
 
     -- workaround for dateparser only available if newsdownloader is active
     self.is_dateparser_available = false
@@ -556,6 +561,53 @@ function Wallabag:addToMainMenu(menu_items)
                             self.updated = true
                         end,
                         separator = true,
+                    },
+                    {
+                        text_func = function()
+                            local stars = {}
+                            stars[0] = ": " .. _("disabled")
+                            for i = 1, 5 do
+                                stars[i] = " if ⩾ "..string.rep("★", i)..""
+                            end
+                            return T(_("Star entries in Wallabag%1"), stars[self.remote_star_threshold])
+                        end,
+                        help_text = _("Favorite articles on the server when syncing if they have at least this rating."),
+                        keep_menu_open = true,
+                        callback = function(touchmenu_instance)
+                            local buttons = {}
+                            for i = 5, 0, -1 do
+                                buttons[6 - i] = {{
+                                    text = i > 0 and string.rep("★", i) or _("Disable"),
+                                    align = "left",
+                                    callback = function()
+                                        self.sync_star_status = i > 0
+                                        self.remote_star_threshold = i
+                                        self:saveSettings()
+                                        touchmenu_instance:updateItems()
+                                        UIManager:close(self.buttondlg)
+                                    end,
+                                }}
+                            end
+                            self.buttondlg = ButtonDialog:new{
+                                title = "Threshold",
+                                title_align = "center",
+                                -- shrink_unneeded_width = true,
+                                width_factor = 0.33,
+                                buttons = buttons
+                               }
+                                UIManager:show(self.buttondlg)
+                            end,
+                    },
+                    {
+                        text = _("Tag entries in Wallabag with their star rating"),
+                        help_text = _("Sync star ratings to Wallabag as tags, regardless of threshold for marking entries as liked."),
+                        keep_menu_open = true,
+                        checked_func = function() return self.sync_star_rating_as_tag end,
+                        callback = function()
+                            self.sync_star_rating_as_tag = not self.sync_star_rating_as_tag
+                            self:saveSettings()
+                        end,
+                        seperator = true
                     },
                     {
                         text = _("Help"),
@@ -1383,8 +1435,39 @@ function Wallabag:archiveArticle(path)
             end
         else
             local body = { archive = 1 }
-            local bodyJSON = JSON.encode(body)
+            local tags = {}
+
             local headers = {
+                ["Content-type"] = "application/json",
+                ["Accept"] = "application/json, */*",
+                ["Authorization"] = "Bearer " .. self.access_token,
+            }
+
+            if self.sync_star_status then
+                local doc_settings = DocSettings:open(path)
+                local summary = doc_settings:readSetting("summary")
+                if summary and summary.rating then
+                    if summary.rating > 0 and self.sync_star_rating_as_tag == true then
+                        local ok, result = self:callAPI("GET", "/api/entries/"..id, headers)
+                        if ok and result and result.tags then
+                            local current_tags = result.tags
+                            for _, t in ipairs(current_tags) do
+                                table.insert(tags, t.label)
+                            end
+                        else
+                            logger.warn("Wallabag:archiveArticle:", id, "failed to get existing tags")
+                        end
+                        table.insert(tags, summary.rating .. "-star")
+                        body.tags = table.concat(tags,",")
+                    end
+                    if summary.rating >= self.remote_star_threshold then
+                        body.starred = 1
+                    end
+                end
+            end
+
+            local bodyJSON = JSON.encode(body)
+            headers = {
                 ["Content-type"] = "application/json",
                 ["Accept"] = "application/json, */*",
                 ["Content-Length"] = tostring(#bodyJSON),
