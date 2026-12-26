@@ -2,7 +2,7 @@ name: AgentScan
 
 # Labels pull requests whose author's public GitHub activity looks automated.
 # This is a heuristic about the account, not about the pull request itself:
-# see CONTRIBUTING.md.
+# see doc/Collaborating_with_Git.md.
 
 on:
   # NOTE: pull_request_target runs with a token that can label pull requests

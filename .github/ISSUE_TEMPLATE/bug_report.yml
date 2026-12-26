@@ -115,7 +115,7 @@ body:
     id: found
     attributes:
       label: How was the issue found?
-      description: Choose the last option if the issue was found by looking for bugs, even if it was reproduced afterwards. This helps us prioritize the issues that people run into ([more information](/koreader/koreader/blob/master/CONTRIBUTING.md#how-a-bug-was-found)).
+      description: Choose the last option if the issue was found by looking for bugs, even if it was reproduced afterwards. This helps us prioritize the issues that people run into ([more information](/koreader/koreader/blob/master/doc/Collaborating_with_Git.md#how-a-bug-was-found)).
       options:
         - By a user of KOReader (no AI assistance)
         - By a user of KOReader (with AI assistance)

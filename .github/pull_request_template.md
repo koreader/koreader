@@ -2,7 +2,7 @@
 
 <!-- This pull request may be closed if you did not write the description explaining the change yourself. A tool does not know why you want to make this change. -->
 
-<!-- If this fixes a bug, please keep and fill in the part below (see CONTRIBUTING.md). Otherwise, remove it. -->
+<!-- If this fixes a bug, please keep and fill in the part below (see doc/Collaborating_with_Git.md). Otherwise, remove it. -->
 
 How the bug was found:
 
