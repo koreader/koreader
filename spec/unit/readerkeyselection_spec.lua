@@ -313,6 +313,218 @@ describe("ReaderKeySelection module", function()
         end)
     end)
 
+    describe("selection in EPUB documents", function()
+        local readerui, keyselection, highlight
+        local orig = {}
+
+        setup(function()
+            readerui = ReaderUI:new{
+                dimen = Screen:getSize(),
+                document = DocumentRegistry:openDocument("spec/front/unit/data/juliet.epub"),
+                _testsuite = true,
+            }
+            keyselection = readerui.keyselection
+            highlight = readerui.highlight
+        end)
+        teardown(function()
+            readerui:onClose()
+        end)
+        before_each(function()
+            for _, name in ipairs{ "hasDPad", "isTouchDevice", "useDPadAsActionKeys" } do
+                orig[name] = Device[name]
+            end
+            Device.hasDPad = function() return true end
+            Device.isTouchDevice = function() return false end
+            Device.useDPadAsActionKeys = function() return true end
+            UIManager:quit()
+            UIManager:show(readerui)
+            readerui.rolling:onGotoPage(20)
+            keyselection._previous_indicator_pos = nil
+            keyselection:startHighlightIndicator()
+        end)
+        after_each(function()
+            keyselection:stopHighlightIndicator(true)
+            highlight:clear()
+            for name, func in pairs(orig) do
+                Device[name] = func
+            end
+            G_reader_settings:delSetting("highlight_non_touch_dict_mode")
+        end)
+
+        local function move(dx, dy, quick_move)
+            keyselection:moveHighlightIndicator({ dx, dy, quick_move })
+            return keyselection._previous_indicator_word
+        end
+
+        local function centerY()
+            local rect = keyselection._current_indicator_pos
+            return rect.y + rect.h / 2
+        end
+
+        it("should start on a word, with crosshairs", function()
+            assert.is_true(keyselection:isActive())
+            assert.is_truthy(keyselection._previous_indicator_word.word)
+            assert.is_false(keyselection._indicator_overlay.is_ibeam)
+            -- already started
+            assert.is_false(keyselection:startHighlightIndicator())
+        end)
+
+        it("should follow the text with Right, and come back with Left", function()
+            local document = readerui.document
+            local start_xp = keyselection._previous_indicator_word.pos0
+            local xp = start_xp
+            local moves = 0
+            for _ = 1, 15 do
+                local old_rect = keyselection._current_indicator_pos
+                local word = move(1, 0)
+                local rect = keyselection._current_indicator_pos
+                if rect.x ~= old_rect.x or rect.y ~= old_rect.y then -- not at the end of the page
+                    moves = moves + 1
+                end
+                if word.pos0 ~= xp then -- may be the other half of an hyphenated word
+                    assert.are.equal(document:getNextVisibleWordStart(xp), word.pos0)
+                    xp = word.pos0
+                end
+            end
+            assert.is_true(moves > 5)
+            for _ = 1, moves do
+                move(-1, 0)
+            end
+            assert.are.equal(start_xp, keyselection._previous_indicator_word.pos0)
+        end)
+
+        it("should move line by line with Down and Up", function()
+            local start_y = centerY()
+            local y = start_y
+            for _ = 1, 3 do
+                move(0, 1)
+                assert.is_true(centerY() > y)
+                y = centerY()
+            end
+            for _ = 1, 3 do
+                move(0, -1)
+                assert.is_true(centerY() < y)
+                y = centerY()
+            end
+            assert.are.equal(start_y, y)
+        end)
+
+        it("should move further with quick moves", function()
+            local start_y = centerY()
+            move(0, 1)
+            local line_height = centerY() - start_y
+            move(0, -1)
+            move(0, 1, true)
+            assert.is_true(centerY() - start_y > 2 * line_height)
+        end)
+
+        it("should stop at the end of the page", function()
+            for _ = 1, 100 do
+                move(0, 1)
+            end
+            local word = keyselection._previous_indicator_word
+            assert.are.equal(1, keyselection._edge_dy)
+            assert.are.equal(word, move(0, 1))
+            assert.is_true(readerui.document:isXPointerInCurrentPage(word.pos0))
+            -- other directions are not blocked
+            move(0, -1)
+            assert.are_not.equal(word.pos0, keyselection._previous_indicator_word.pos0)
+        end)
+
+        it("should extend the selection", function()
+            keyselection:highlightPress(true)
+            local first = highlight.selected_text.text
+            move(1, 0)
+            move(1, 0)
+            local text = highlight.selected_text.text
+            assert.are.equal(first, text:sub(1, #first))
+            assert.is_true(#text > #first)
+            keyselection:highlightPress()
+            assert.is_false(keyselection:isActive())
+            assert.is_nil(keyselection._indicator_overlay)
+        end)
+
+        it("should clear the selection when stopped with Back", function()
+            keyselection:highlightPress(true)
+            assert.is_truthy(highlight.selected_text)
+            keyselection:onStopHighlightIndicator(true)
+            assert.is_false(keyselection:isActive())
+            assert.is_nil(highlight.selected_text)
+            -- let Back do something else when there is nothing to stop
+            assert.is_false(keyselection:onStopHighlightIndicator(true))
+        end)
+
+        it("should start again where it was stopped", function()
+            move(0, 1)
+            local word = move(1, 0)
+            keyselection:stopHighlightIndicator()
+            keyselection:startHighlightIndicator()
+            assert.are.equal(word.pos0, keyselection._previous_indicator_word.pos0)
+        end)
+
+        it("should ignore keys when not active", function()
+            keyselection:stopHighlightIndicator()
+            assert.is_false(keyselection:moveHighlightIndicator({ 1, 0 }))
+            assert.is_false(keyselection:highlightPress())
+            assert.is_false(keyselection:highlightModifierPress())
+        end)
+
+        it("should start with Up or Down, then move", function()
+            keyselection:stopHighlightIndicator()
+            assert.is_true(keyselection:onStartOrMoveHighlightIndicator({ 0, 1 }))
+            assert.is_true(keyselection:isActive())
+            local y = centerY()
+            keyselection:onStartOrMoveHighlightIndicator({ 0, 1 })
+            assert.is_true(centerY() > y)
+        end)
+
+        it("should only use the fast dictionary mode with Down", function()
+            G_reader_settings:makeTrue("highlight_non_touch_dict_mode")
+            G_reader_settings:delSetting("highlight_action_on_single_word") -- open the dictionary directly
+            for dy, expected in pairs{ [1] = true, [-1] = false } do
+                keyselection:stopHighlightIndicator()
+                keyselection:onStartOrMoveHighlightIndicator({ 0, dy })
+                assert.are.equal(expected, keyselection._fast_dict_mode)
+            end
+            keyselection:stopHighlightIndicator()
+            assert.is_nil(keyselection._fast_dict_mode)
+        end)
+
+        it("should stay active when turning the page", function()
+            readerui.rolling:onGotoViewRel(1)
+            assert.is_true(keyselection:isActive())
+            assert.is_true(readerui.document:isXPointerInCurrentPage(keyselection._previous_indicator_word.pos0))
+        end)
+
+        it("should stop when a keyboard is disconnected", function()
+            keyselection:onPhysicalKeyboardDisconnected()
+            assert.is_false(keyselection:isActive())
+            keyselection:registerKeyEvents()
+        end)
+    end)
+
+    it("should add its settings to the menu", function()
+        local orig_isTouchDevice, orig_useDPadAsActionKeys = Device.isTouchDevice, Device.useDPadAsActionKeys
+        local keyselection = setmetatable({}, { __index = require("apps/reader/modules/readerkeyselection") })
+        local function getMenu(is_touch, use_dpad)
+            Device.isTouchDevice = function() return is_touch end
+            Device.useDPadAsActionKeys = function() return use_dpad end
+            local menu_items = {}
+            keyselection:addToMainMenu(menu_items)
+            return menu_items
+        end
+        local touch = getMenu(true, false)
+        local non_touch = getMenu(false, false)
+        local action_keys = getMenu(false, true)
+        Device.isTouchDevice, Device.useDPadAsActionKeys = orig_isTouchDevice, orig_useDPadAsActionKeys
+
+        assert.are.equal(4, #touch.selection_text.sub_item_table)
+        -- only needed when no key can start the selection
+        assert.is_nil(touch.start_content_selection)
+        assert.is_truthy(non_touch.start_content_selection)
+        assert.is_nil(action_keys.start_content_selection)
+    end)
+
     it("should remove the indicator when the document is closed", function()
         local orig_hasDPad = Device.hasDPad
         Device.hasDPad = function() return true end
