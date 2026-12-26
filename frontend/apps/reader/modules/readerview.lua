@@ -1072,6 +1072,7 @@ function ReaderView:onReaderFooterVisibilityChange(force)
             -- NOTE: ReaderView:recalculate will snap visible_area to page_area edges (depending on zoom direction).
             --       We don't actually want to move here, so save & restore our current visible_area *coordinates*...
             local x, y, old_h = self.visible_area.x, self.visible_area.y, self.visible_area.h
+            -- Call setZoom directly instead of SetDimensions so ReaderMenu does not close and reopen open menus.
             self.ui.zooming:setZoom()
             self.visible_area.x = x
             self.visible_area.y = y
