@@ -298,6 +298,9 @@ end
 
 function Profiles:getProfileMenuText(profile_name)
     local profile = self.data[profile_name]
+    if profile == nil then
+        return profile_name
+    end
     local prefix
     if profile.settings.show_as_quickmenu then
         prefix = "\u{F0CA} "
