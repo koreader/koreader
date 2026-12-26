@@ -435,12 +435,6 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
     local neglect_current_location = false
     local current_page
 
-    local function isSlowRegex(pattern)
-        if pattern:find("%[") or pattern:find("%*") or pattern:find("%?") or pattern:find("%.") then
-            return true
-        end
-        return false
-    end
     local do_search = function(search_func, search_term, param)
         return function()
             if self.ui.paging and zoom_to_page and not self.skim_mode then
@@ -448,7 +442,11 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
                 self.ui.paging:enterSkimMode() -- "page" view
             end
             local no_results = true -- for notification
-            local res = search_func(self, search_term, param, search_type, case_insensitive)
+            self.cancellable_search = true
+            local res, cancelled = search_func(self, search_term, param, search_type, case_insensitive)
+            if cancelled then
+                return true
+            end
             if res then
                 if self.ui.paging then
                     if not current_page then -- initial search
@@ -466,7 +464,7 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
                     -- sometimes even xpointers that resolve to no page.
                     -- We need to loop thru all the results until we find one suitable,
                     -- to follow its link and go to the next/prev page with occurrences.
-                    local valid_link
+                    local valid_link, hit_direction
                     -- If backward search, results are already in a reversed order, so we'll
                     -- start from the nearest to current page one.
                     for _, r in ipairs(res) do
@@ -481,11 +479,11 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
                         local bounds = {}
                         if self._expect_back_results then
                             -- Process end of occurrence first, which is nearest to current page
-                            table.insert(bounds, {r_end, r_end_page})
-                            table.insert(bounds, {r_start, r_start_page})
+                            table.insert(bounds, {r_end, r_end_page, 1})
+                            table.insert(bounds, {r_start, r_start_page, 0})
                         else
-                            table.insert(bounds, {r_start, r_start_page})
-                            table.insert(bounds, {r_end, r_end_page})
+                            table.insert(bounds, {r_start, r_start_page, 0})
+                            table.insert(bounds, {r_end, r_end_page, 1})
                         end
                         for _, b in ipairs(bounds) do
                             local xpointer = b[1]
@@ -510,6 +508,7 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
                                 end
                             end
                             if valid_link then
+                                hit_direction = b[3]
                                 break
                             end
                         end
@@ -520,6 +519,10 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
                     if valid_link then
                         no_results = false
                         self.ui.link:onGotoLink({xpointer=valid_link}, neglect_current_location)
+                        -- crengine highlights the hits as a side effect of findText, which was
+                        -- lost with the subprocess: redo it, from this page where we know there's
+                        -- one. Search from the page edge on the side of the hit we know is on it.
+                        self:findText(search_term, 0, hit_direction, search_type, case_insensitive)
                     end
                 end
                 if not neglect_current_location then
@@ -553,23 +556,10 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
             end
         end
     end
-    self.wait_button = ButtonDialog:new{
-        buttons = {{{ text = "⌛" }}},
-    }
-    local regex = search_type.regex
+    local Trapper = require("ui/trapper")
     local function search(func, pattern, param)
-        if regex and isSlowRegex(pattern) then
-            return function()
-                self.wait_button.alpha = 0.75
-                self.wait_button.movable:setMovedOffset(self.search_dialog.movable:getMovedOffset())
-                UIManager:show(self.wait_button)
-                UIManager:tickAfterNext(function()
-                    do_search(func, pattern, param)()
-                    UIManager:close(self.wait_button)
-                end)
-            end
-        else
-            return do_search(func, pattern, param)
+        return function()
+            Trapper:wrap(do_search(func, pattern, param))
         end
     end
     local _mirrored_ui = self.mirrored_ui
@@ -671,31 +661,22 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
             self:restorePageView()
         end,
     }
-    if regex and isSlowRegex(text) then
-        self.wait_button.alpha = nil
-        -- initial position: center of the screen
-        UIManager:show(self.wait_button)
-        UIManager:tickAfterNext(function()
-            do_search(self.searchFromCurrent, text, direction)()
-            UIManager:close(self.wait_button)
-            UIManager:show(self.search_dialog)
-            --- @todo regional
-            UIManager:setDirty(self.dialog, "partial")
-        end)
-    else
-        do_search(self.searchFromCurrent, text, direction)()
+    Trapper:wrap(function()
+        local cancelled = do_search(self.searchFromCurrent, text, direction)()
+        if cancelled then
+            self:restorePageView()
+            return
+        end
         UIManager:show(self.search_dialog)
         --- @todo regional
         UIManager:setDirty(self.dialog, "partial")
-    end
+    end)
 
     return true
 end
 
 -- if case == true or nil, the search is case insensitive
-function ReaderSearch:search(pattern, origin, search_type, case_insensitive)
-    logger.dbg("search pattern", pattern)
-    local direction = self.direction
+function ReaderSearch:findText(pattern, origin, direction, search_type, case_insensitive)
     local page = self.view.state.page
     if case_insensitive == nil then
         case_insensitive = true
@@ -711,17 +692,60 @@ function ReaderSearch:search(pattern, origin, search_type, case_insensitive)
         end
     end
     local regex = search_type and search_type.regex or false
-    Device:setIgnoreInput(true)
     local retval, words_found = self.ui.document:findText(pattern, origin, direction, case_insensitive, page, regex, self.max_hits, search_flags)
-    Device:setIgnoreInput(false)
-    self:showErrorNotification(words_found, regex, self.max_hits)
-    return retval
+    return { retval = retval, words_found = words_found, regex = regex,
+             regex_error = regex and self.ui.document:getAndClearRegexSearchError() }
 end
 
-function ReaderSearch:showErrorNotification(words_found, regex, max_hits)
+-- Returns the hits, or nil and true if the user cancelled the search
+function ReaderSearch:search(pattern, origin, search_type, case_insensitive)
+    logger.dbg("search pattern", pattern)
+    -- Opt-in set by the search buttons, which run us wrapped by Trapper
+    local cancellable = self.cancellable_search
+    self.cancellable_search = nil
+    local function find_text()
+        return self:findText(pattern, origin, self.direction, search_type, case_insensitive)
+    end
+    local result
+    if cancellable then
+        local Trapper = require("ui/trapper")
+        local info = InfoMessage:new{ text = _("Searching… (tap to cancel)"), show_delay = 0.5 }
+        -- To tell a dismissal from a subprocess that could not be started: Trapper
+        -- resumes us from inside onCloseWidget, while info is still in the window stack.
+        local dismissed
+        info.onCloseWidget = function(this)
+            dismissed = true
+            InfoMessage.onCloseWidget(this)
+        end
+        -- Swallow a double tap or key press made before the message can be seen
+        for _, handler in ipairs{ "onTapClose", "onAnyKeyPressed" } do
+            info[handler] = function(this)
+                if this.invisible then return true end
+                return InfoMessage[handler](this)
+            end
+        end
+        UIManager:show(info)
+        local completed, res = Trapper:dismissableRunInSubprocess(find_text, info)
+        if not completed and dismissed then
+            return nil, true
+        end
+        info.dismiss_callback = nil
+        UIManager:close(info)
+        result = res
+    end
+    if not result then -- synchronous search, or the subprocess failed
+        Device:setIgnoreInput(true)
+        result = find_text()
+        Device:setIgnoreInput(false)
+    end
+    self:showErrorNotification(result.words_found, result.regex, self.max_hits, result.regex_error)
+    return result.retval
+end
+
+function ReaderSearch:showErrorNotification(words_found, regex, max_hits, regex_retval)
     regex = regex or self.current_search_type.regex
     max_hits = max_hits or self.findall_max_hits
-    local regex_retval = regex and self.ui.document:getAndClearRegexSearchError()
+    regex_retval = regex and (regex_retval or self.ui.document:getAndClearRegexSearchError())
     if regex and regex_retval ~= 0 then
         local error_message
         if SRELL_ERROR_CODES[regex_retval] then
