@@ -99,8 +99,10 @@ function FileManagerHistory:onShowHist(search_info)
 end
 
 function FileManagerHistory:updateItemTable()
-    self.count = { all = #require("readhistory").hist,
-        reading = 0, abandoned = 0, complete = 0, deleted = 0, new = 0, }
+    self.count = { all = #require("readhistory").hist, deleted = 0, new = 0 }
+    for _, status in ipairs(BookList.reading_statuses) do
+        self.count[status] = 0
+    end
     local item_table = {}
     for _, v in ipairs(require("readhistory").hist) do
         if self:isItemMatch(v) then
@@ -108,7 +110,7 @@ function FileManagerHistory:updateItemTable()
             if item.select_enabled and ReadCollection:isFileInCollections(item.file) then
                 item.mandatory = "☆ " .. item.mandatory
             end
-            if self.is_frozen and item.status == "complete" then
+            if self.is_frozen and BookList.isFinishedOrAbandoned(item.status) then
                 item.mandatory_dim = true
             end
             table.insert(item_table, item)
@@ -225,7 +227,9 @@ function FileManagerHistory:onMenuHold(item)
         end
     end
     if not item.dim then
-        table.insert(buttons, filemanagerutil.genStatusButtonsRow(doc_settings_or_file, close_dialog_update_callback))
+        table.insert(buttons, {
+            filemanagerutil.genStatusButton(doc_settings_or_file, self, close_dialog_update_callback),
+        })
         table.insert(buttons, {}) -- separator
     end
     table.insert(buttons, {
@@ -323,11 +327,7 @@ function FileManagerHistory:showHistDialog()
         genFilterButton("new"),
         genFilterButton("deleted"),
     })
-    table.insert(buttons, {
-        genFilterButton("reading"),
-        genFilterButton("abandoned"),
-        genFilterButton("complete"),
-    })
+    util.arrayAppend(buttons, BookList.genStatusButtonRows(genFilterButton))
     table.insert(buttons, {
         {
             text = _("Filter by collections"),

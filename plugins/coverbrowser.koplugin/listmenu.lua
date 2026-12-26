@@ -1,5 +1,6 @@
 local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
+local BookList = require("ui/widget/booklist")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local Device = require("device")
 local Font = require("ui/font")
@@ -349,16 +350,18 @@ function ListMenuItem:update()
             end
             -- right widget, second line
             local pages_str = ""
-            if status == "complete" or status == "abandoned" then
+            if BookList.isFinishedOrAbandoned(status) or status == "abandoned" then
                 -- Display these instead of the read %
                 if pages then
                     if status == "complete" then
                         pages_str = T(N_("Finished – 1 page", "Finished – %1 pages", pages), pages)
+                    elseif status == "dnf" then
+                        pages_str = T(N_("Abandoned – 1 page", "Abandoned – %1 pages", pages), pages)
                     else
                         pages_str = T(N_("On hold – 1 page", "On hold – %1 pages", pages), pages)
                     end
                 else
-                    pages_str = status == "complete" and _("Finished") or _("On hold")
+                    pages_str = BookList.getBookStatusString(status, false, true)
                 end
             elseif percent_finished then
                 if pages then

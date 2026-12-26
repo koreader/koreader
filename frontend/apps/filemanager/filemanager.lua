@@ -267,7 +267,9 @@ function FileManager:setupLayout()
                         book_props.has_cover = true -- to enable "Book cover" button, we do not know if cover exists
                     end
                 end
-                table.insert(buttons, filemanagerutil.genStatusButtonsRow(doc_settings_or_file, close_dialog_refresh_callback))
+                table.insert(buttons, {
+                    filemanagerutil.genStatusButton(doc_settings_or_file, self, close_dialog_refresh_callback),
+                })
                 table.insert(buttons, {}) -- separator
                 table.insert(buttons, {
                     filemanagerutil.genResetSettingsButton(doc_settings_or_file, close_dialog_refresh_callback),
@@ -583,8 +585,10 @@ function FileManager:getPlusDialogButtons()
                 },
             },
             {}, -- separator
-            filemanagerutil.genMultipleStatusButtonsRow(self.selected_files,
-                close_dialog_toggle_select_mode_callback, not actions_enabled),
+        }
+        util.arrayAppend(buttons, filemanagerutil.genMultipleStatusButtonRows(self.selected_files,
+            close_dialog_toggle_select_mode_callback, not actions_enabled))
+        util.arrayAppend(buttons, {
             {}, -- separator
             {
                 filemanagerutil.genMultipleResetSettingsButton(self.selected_files,
@@ -596,6 +600,13 @@ function FileManager:getPlusDialogButtons()
                 self.collections:genExportHighlightsButton(self.selected_files, close_dialog_callback, not actions_enabled),
                 self.collections:genBookmarkBrowserButton(self.selected_files, close_dialog_callback, not actions_enabled),
             },
+        })
+        local refresh_button = self.coverbrowser
+            and self.coverbrowser:genMultipleRefreshBookInfoButton(close_dialog_toggle_select_mode_callback, not actions_enabled)
+        if refresh_button then
+            table.insert(buttons, refresh_button)
+        end
+        util.arrayAppend(buttons, {
             {}, -- separator
             {
                 {
@@ -645,13 +656,7 @@ function FileManager:getPlusDialogButtons()
                     end,
                 },
             },
-        }
-
-        local refresh_button = self.coverbrowser
-            and self.coverbrowser:genMultipleRefreshBookInfoButton(close_dialog_toggle_select_mode_callback, not actions_enabled)
-        if refresh_button ~= nil then
-            table.insert(buttons, 7, refresh_button) -- before 'select mode' buttons
-        end
+        })
 
     else -- no selected files
         local folder = self.file_chooser.path

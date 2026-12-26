@@ -274,7 +274,7 @@ function FileManagerMenu:setUpdateItemTable()
                         end,
                     },
                     {
-                        text = _("Freeze last read date of finished books"),
+                        text = _("Freeze last read date of finished and abandoned books"),
                         checked_func = function()
                             return G_reader_settings:isTrue("history_freeze_finished_books")
                         end,
@@ -891,7 +891,7 @@ dbg:guard(FileManagerMenu, 'setUpdateItemTable',
 
 function FileManagerMenu:getShowFilterMenuTable()
     local FileChooser = require("ui/widget/filechooser")
-    local statuses = { "new", "reading", "abandoned", "complete" }
+    local statuses = { "new", unpack(BookList.reading_statuses) }
     local sub_item_table = {
         {
             text = BookList.getBookStatusString("all"):lower(),

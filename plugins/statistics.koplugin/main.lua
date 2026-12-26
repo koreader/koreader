@@ -1,4 +1,5 @@
 local BD = require("ui/bidi")
+local BookList = require("ui/widget/booklist")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
@@ -153,7 +154,7 @@ end
 
 function ReaderStatistics:initData()
     self.is_doc = true
-    self.is_doc_not_finished = self.ui.doc_settings:readSetting("summary").status ~= "complete"
+    self.is_doc_not_finished = not BookList.isFinishedOrAbandoned(self.ui.doc_settings:readSetting("summary").status)
     self.is_doc_not_frozen = self.is_doc_not_finished or not self.settings.freeze_finished_books
 
     -- first execution
@@ -185,7 +186,8 @@ function ReaderStatistics:initData()
 end
 
 function ReaderStatistics:isEnabled()
-    return self.settings.is_enabled and self.is_doc
+    -- A book marked finished or abandoned before first opening has no stats when frozen.
+    return self.settings.is_enabled and self.is_doc and self.id_curr_book ~= nil
 end
 
 function ReaderStatistics:isEnabledAndNotFrozen()
@@ -751,7 +753,11 @@ function ReaderStatistics:getIdBookDB()
         end
     end
     if nr_id == 0 then
-        if not self.is_doc_not_frozen then return end
+        if not self.is_doc_not_frozen then
+            stmt:close()
+            conn:close()
+            return
+        end
         -- Not in the DB yet, initialize it
         stmt = conn:prepare("INSERT INTO book VALUES(NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);")
         stmt:reset():bind(self.data.title, self.data.authors, self.data.notes,
@@ -1104,7 +1110,7 @@ The max value ensures a page you stay on for a long time (because you fell aslee
                         keep_menu_open = true,
                     },
                     {
-                        text = _("Freeze statistics of finished books"),
+                        text = _("Freeze statistics of finished and abandoned books"),
                         checked_func = function() return self.settings.freeze_finished_books end,
                         callback = function()
                             self.settings.freeze_finished_books = not self.settings.freeze_finished_books
@@ -1604,9 +1610,11 @@ function ReaderStatistics:getCurrentStat()
         estimated_time_left = { _("Estimated reading time left") .. " ⓘ", time_to_read_string, callback = estimated_popup }
         estimated_finish_date = { _("Estimated finish date") .. " ⓘ", estimates_valid and T(N_("(in 1 day) %2", "(in %1 days) %2", estimate_days_to_read), estimate_days_to_read, estimate_end_of_read_date) or _("N/A"), callback = estimated_popup }
     else
-        estimated_time_left = { _("Estimated reading time left"), _("finished") }
-        local mark_date = self.ui.doc_settings:readSetting("summary").modified
-        estimated_finish_date = { _("Book marked as finished"), datetime.secondsToDate(datetime.stringToSeconds(mark_date), true) }
+        local summary = self.ui.doc_settings:readSetting("summary")
+        local abandoned = summary.status == "dnf"
+        estimated_time_left = { _("Estimated reading time left"), abandoned and _("abandoned") or _("finished") }
+        local label = abandoned and _("Book marked as abandoned") or _("Book marked as finished")
+        estimated_finish_date = { label, datetime.secondsToDate(datetime.stringToSeconds(summary.modified), true) }
     end
     estimated_time_left.separator = true
     estimated_finish_date.separator = true

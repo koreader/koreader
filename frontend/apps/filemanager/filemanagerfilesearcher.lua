@@ -459,7 +459,9 @@ function FileSearcher:onMenuHold(item)
                     book_props.has_cover = true
                 end
             end
-            table.insert(buttons, filemanagerutil.genStatusButtonsRow(doc_settings_or_file, close_dialog_update_callback))
+            table.insert(buttons, {
+                filemanagerutil.genStatusButton(doc_settings_or_file, self, close_dialog_update_callback),
+            })
             table.insert(buttons, {}) -- separator
             table.insert(buttons, {
                 filemanagerutil.genResetSettingsButton(doc_settings_or_file, close_dialog_update_callback, is_currently_opened),
