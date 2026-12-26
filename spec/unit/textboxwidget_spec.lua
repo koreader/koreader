@@ -199,15 +199,13 @@ describe("TextBoxWidget module", function()
         -- A widget with some selected text, and an image whose loading is interrupted by a yield
         local function newWidget(dismissed)
             local tw = TextBoxWidget:new{
-                dimen = require("ui/geometry"):new{x = 0, y = 0, w = 400, h = 300},
                 face = Font:getFace("cfont", 20),
-                width = 400,
-                height = 300,
+                height = 300, -- unscaled_size_check: ignore
                 text = ("some words to select "):rep(20),
                 highlight_text_selection = true,
                 images = {{
-                    width = 100,
-                    height = 80,
+                    width = 100, -- unscaled_size_check: ignore
+                    height = 80, -- unscaled_size_check: ignore
                     load_bb_func = function()
                         coroutine.yield()
                         return dismissed
