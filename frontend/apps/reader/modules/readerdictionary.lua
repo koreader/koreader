@@ -98,8 +98,20 @@ end
 --    end
 local function getDictionaryFixHtmlFunc(path)
     if lfs.attributes(path, "mode") == "file" then
-        local ok, func = pcall(dofile, path)
-        if ok and func then
+        -- These come with downloaded dictionaries, so don't give them access to anything but string handling.
+        local env = {
+            string = string, table = table, math = math,
+            pairs = pairs, ipairs = ipairs, next = next, select = select,
+            tonumber = tonumber, tostring = tostring, type = type, unpack = unpack,
+        }
+        local ok, func = false, nil
+        local chunk, err = loadfile(path, "t", env)
+        if chunk then
+            ok, func = pcall(chunk)
+        else
+            func = err
+        end
+        if ok and type(func) == "function" then
             return func
         else
             logger.warn("Dict's user provided file failed:", func)
