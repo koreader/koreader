@@ -84,6 +84,7 @@ function KOSync:init()
     self.push_timestamp = 0
     self.pull_timestamp = 0
     self.page_update_counter = 0
+    self.progress_changed = false
     self.last_page = -1
     self.last_page_turn_timestamp = 0
     self.periodic_push_scheduled = false
@@ -93,7 +94,7 @@ function KOSync:init()
         self.periodic_push_scheduled = false
         self.page_update_counter = 0
         -- We do *NOT* want to make sure networking is up here, as the nagging would be extremely annoying; we're leaving that to the network activity check...
-        self:updateProgress(false, false)
+        if self.progress_changed then self:updateProgress(false, false) end
     end
     self:loadSettings()
     self.device_id = G_reader_settings:readSetting("device_id")
@@ -717,6 +718,8 @@ function KOSync:syncToProgress(progress, percentage)
     else
         self.ui:handleEvent(Event:new("GotoXPointer", progress))
     end
+    -- Applying a remote position can itself emit PageUpdate.
+    self.progress_changed = false
 end
 
 function KOSync:updateProgress(ensure_networking, interactive, on_suspend)
@@ -816,6 +819,7 @@ function KOSync:updateProgress(ensure_networking, interactive, on_suspend)
         end
     end
 
+    self.progress_changed = false
     self.push_timestamp = now
 end
 
@@ -955,6 +959,7 @@ function KOSync:_onCloseDocument()
     --       and we handle those system focus events via... Suspend & Resume events, so we need to neuter those handlers early.
     self.onResume = nil
     self.onSuspend = nil
+    if not self.progress_changed then return end
     -- If we're already online, push normally.
     -- Otherwise, queue progress for later instead of blocking with goOnlineToRun.
     if NetworkMgr:isOnline() then
@@ -988,6 +993,7 @@ function KOSync:_onPageUpdate(page)
     end
 
     if self.last_page ~= page then
+        self.progress_changed = true
         self.last_page = page
         self.last_page_turn_timestamp = os.time()
         self.page_update_counter = self.page_update_counter + 1
@@ -1014,6 +1020,7 @@ function KOSync:_onResume()
 end
 
 function KOSync:_onSuspend()
+    if not self.progress_changed then return end
     logger.dbg("KOSync: onSuspend")
     -- We request an extra flashing refresh on success, to deal with potential ghosting left by the NetworkMgr UI
     self:updateProgress(true, false, true)
@@ -1043,21 +1050,44 @@ function KOSync:drainQueue(done_func)
         service_spec = self.path .. "/api.json"
     }
 
-    KOSyncQueue:drain(function(item, callback)
-        client:update_progress(
-            self.settings.username,
-            self.settings.userkey,
-            item.document,
-            item.metadata,
-            item.progress,
-            item.percentage,
-            item.device,
-            item.device_id,
-            callback)
+    local username, userkey = self.settings.username, self.settings.userkey
+    KOSyncQueue:drain(function(item, callback, still_queued)
+        -- A PUT replaces the server record and gives it a fresh timestamp.
+        -- Check first, even for books other than the one currently open.
+        client:get_progress(username, userkey, item.document, function(ok, body)
+            if not ok or type(body) ~= "table" then
+                callback(false)
+                return
+            end
+            local timestamp = tonumber(body.timestamp)
+            -- Earlier entries for this device may just have been replayed in this drain.
+            local percentage = tonumber(body.percentage)
+            if percentage and (not item.device_id or body.device_id ~= item.device_id) then
+                if timestamp and timestamp >= (item.queued_at or 0)
+                        or not timestamp and percentage >= (tonumber(item.percentage) or 0) then
+                    -- Retire obsolete retries and let the normal pull handle the conflict.
+                    callback(true, true)
+                    return
+                end
+            end
+            -- A manual push may have removed this entry while the GET was pending.
+            if not still_queued() then
+                callback(true, true)
+                return
+            end
+            local sent, err = pcall(client.update_progress, client, username, userkey,
+                item.document, item.metadata, item.progress, item.percentage,
+                item.device, item.device_id, function(success) callback(success) end)
+            if not sent then
+                logger.warn("KOSync: queued upload failed:", err)
+                callback(false)
+            end
+        end)
     end, done_func)
 end
 
 function KOSync:_onNetworkDisconnecting()
+    if not self.progress_changed then return end
     logger.dbg("KOSync: onNetworkDisconnecting")
     -- Network is supposed to be on already, don't wrap this in willRerunWhenOnline
     self:updateProgress(false, false)

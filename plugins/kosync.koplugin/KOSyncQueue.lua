@@ -82,7 +82,7 @@ function KOSyncQueue:remove(document)
 end
 
 --- Attempt to send all queued items in order, stopping on the first failure.
--- @param send_func function(item, callback): reports success through callback(bool)
+-- @param send_func function(item, callback, still_queued): reports completion via callback(ok, skipped)
 -- @param done_func optional function(sent): called when the drain finishes
 function KOSyncQueue:drain(send_func, done_func)
     -- Network events may arrive while an asynchronous request is still in flight.
@@ -131,18 +131,21 @@ function KOSyncQueue:drain(send_func, done_func)
             return
         end
         -- Do not send snapshot entries that have since been replaced or cleared.
-        local ok_load, current_queue = pcall(self.load, self)
-        if not ok_load then
-            fail(current_queue)
-            return
+        local function stillQueued()
+            local loaded, entries = pcall(self.load, self)
+            if not loaded then
+                fail(entries)
+                return false
+            end
+            return findItem(entries, item) ~= nil
         end
-        if not findItem(current_queue, item) then
+        if not stillQueued() then
             logger.dbg("KOSyncQueue: skipping replaced or cleared progress for", item.document)
             sendNext(i + 1)
             return
         end
         local completed = false
-        local function callback(ok)
+        local function callback(ok, skipped)
             if settled or completed then return end
             completed = true
             if not ok then
@@ -157,7 +160,7 @@ function KOSyncQueue:drain(send_func, done_func)
                     table.remove(current, index)
                     self:save(current)
                 end
-                sent = sent + 1
+                if not skipped then sent = sent + 1 end
             end)
             if not ok_book then
                 fail(err)
@@ -165,7 +168,7 @@ function KOSyncQueue:drain(send_func, done_func)
             end
             sendNext(i + 1)
         end
-        local ok, err = pcall(send_func, item, callback)
+        local ok, err = pcall(send_func, item, callback, stillQueued)
         if not ok then
             logger.warn("KOSyncQueue: failed to send queued progress:", err)
             callback(false)
