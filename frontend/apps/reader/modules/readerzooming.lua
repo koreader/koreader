@@ -97,6 +97,55 @@ function ReaderZooming:init()
     self:registerKeyEvents()
 end
 
+function ReaderZooming:onReaderReady()
+    self:setupTouchZones()
+end
+
+function ReaderZooming:setupTouchZones()
+    if not Device:isTouchDevice() then return end
+    local zone_fullscreen = {
+        ratio_x = 0, ratio_y = 0, ratio_w = 1, ratio_h = 1,
+    }
+    -- The Gesture manager's pinch and spread go first: see Gestures:setupGesture and Gestures:gestureAction
+    self.ui:registerTouchZones({
+        {
+            id = "paging_outward_pan",
+            ges = "outward_pan",
+            screen_zone = zone_fullscreen,
+            handler = function(ges) return self:pinchZoomMove(ges) end,
+        },
+        {
+            id = "paging_inward_pan",
+            ges = "inward_pan",
+            screen_zone = zone_fullscreen,
+            handler = function(ges) return self:pinchZoomMove(ges) end,
+        },
+        {
+            id = "paging_spread",
+            ges = "spread",
+            screen_zone = zone_fullscreen,
+            handler = function(ges) return self:pinchZoom(ges) end,
+        },
+        {
+            id = "paging_pinch",
+            ges = "pinch",
+            screen_zone = zone_fullscreen,
+            handler = function(ges) return self:pinchZoom(ges) end,
+        },
+        {
+            -- A pinch or spread lifted more slowly than a swipe
+            id = "paging_two_finger_pan_release",
+            ges = "two_finger_pan_release",
+            screen_zone = zone_fullscreen,
+            handler = function()
+                if self.pinch_zoom_ges then
+                    return self:pinchZoom(self.pinch_zoom_ges)
+                end
+            end,
+        },
+    })
+end
+
 function ReaderZooming:registerKeyEvents()
     if Device:hasKeyboard() then
         self.key_events = {
@@ -268,7 +317,7 @@ function ReaderZooming:onReadSettings(config)
 end
 
 function ReaderZooming:onSaveSettings()
-    self.ui.doc_settings:saveSetting("zoom_mode", self.orig_zoom_mode or self.zoom_mode)
+    self.ui.doc_settings:saveSetting("zoom_mode", self.orig_zoom_mode or self.free_zoom_base_mode or self.zoom_mode)
 end
 
 function ReaderZooming:onSpread(arg, ges)
@@ -289,6 +338,132 @@ function ReaderZooming:onPinch(arg, ges)
         self:genSetZoomModeCallBack("pagewidth")()
     elseif ges.direction == "vertical" then
         self:genSetZoomModeCallBack("pageheight")()
+    end
+    return true
+end
+
+-- Where the midpoint of the fingers was when a pinch or spread started, and where it is now
+-- (outward_pan and spread give the start as pos, inward_pan and pinch the current point: see GestureDetector)
+local function getPinchPoints(ges)
+    return ges.start_pos or ges.pos, ges.end_pos or ges.pos
+end
+
+--- Zoom asked for by a pinch or spread outside page flipping mode: the current zoom times the ratio of the distances
+--- between the fingers now and at the start, from the zoom of the mode we started from up to 10 times that zoom.
+--- Returns it with that mode and its zoom, or nothing where this zoom does not apply.
+function ReaderZooming:getPinchZoom(ges)
+    -- Reflow mode only allows the "page" zoom mode
+    if self.document.configurable.text_wrap == 1 or self.ui.paging.page_flipping_mode
+            or not (ges.span and ges.start_span and ges.start_span > 0) then
+        return
+    end
+    local base_mode = self.free_zoom_base_mode or self.zoom_mode
+    local base_zoom = self:getZoom(self.current_page, base_mode)
+    local new_zoom = math.min(self.zoom * ges.span / ges.start_span, math.max(10 * base_zoom, self.zoom))
+    return math.max(new_zoom, base_zoom), base_mode, base_zoom
+end
+
+--- Fingers moving apart or together: show the page scaled as they ask, until they are lifted (see pinchZoom).
+function ReaderZooming:pinchZoomMove(ges)
+    local new_zoom = self:getPinchZoom(ges)
+    if not new_zoom then return end
+    local view = self.view
+    if not self.pinch_zoom_ges then
+        -- Cancel a drag or scroll that the gesture detector may have started with the first finger
+        self.ui:handleEvent(Event:new("HandledAsSwipe"))
+        UIManager:scheduleIn(0.5, self.checkPinchZoomPreview, self)
+    end
+    self.pinch_zoom_ges = ges
+    local from, to = getPinchPoints(ges)
+    view:setZoomPreview(new_zoom / self.zoom, from.x - view.dimen.x, from.y - view.dimen.y,
+                        to.x - view.dimen.x, to.y - view.dimen.y)
+    return true
+end
+
+function ReaderZooming:checkPinchZoomPreview()
+    if Input.gesture_detector.contact_count > 0 then
+        UIManager:scheduleIn(0.5, self.checkPinchZoomPreview, self)
+    else
+        -- The fingers are up, but their gesture went elsewhere (e.g., it ended as a two-finger swipe)
+        self:endPinchZoomPreview()
+    end
+end
+
+function ReaderZooming:endPinchZoomPreview()
+    if self.pinch_zoom_ges then
+        UIManager:unschedule(self.checkPinchZoomPreview)
+        self.pinch_zoom_ges = nil
+        self.view:setZoomPreview()
+    end
+end
+
+--- Pinch or spread lifted: apply the zoom of getPinchZoom, with the page point that was under the fingers
+--- at the start under them now. Pinching back to the zoom of the mode we started from returns to that mode.
+function ReaderZooming:pinchZoom(ges)
+    self:endPinchZoomPreview()
+    local new_zoom, base_mode, base_zoom = self:getPinchZoom(ges)
+    if not new_zoom then return end
+    -- Cancel a drag or scroll that the gesture detector may have started with the first finger
+    self.ui:handleEvent(Event:new("HandledAsSwipe"))
+    local view = self.view
+    local from, to = getPinchPoints(ges)
+    local from_x = from.x - view.dimen.x
+    local from_y = from.y - view.dimen.y
+    local to_x = to.x - view.dimen.x
+    local to_y = to.y - view.dimen.y
+    if view.page_scroll then
+        return self:pinchZoomScroll(new_zoom, base_mode, base_zoom, from_x, from_y, to_x, to_y)
+    end
+    if new_zoom <= base_zoom then
+        if self.zoom_mode == "free" then
+            self:setZoomMode(base_mode)
+        end
+        return true
+    end
+
+    -- Page coordinates, at the current zoom, of the point under the fingers at the start
+    local page_x = view.visible_area.x + from_x - view.state.offset.x
+    local page_y = view.visible_area.y + from_y - view.state.offset.y
+
+    local old_zoom = self.zoom
+    self.zoom = new_zoom
+    if self.zoom_mode == "free" then
+        self:setZoom()
+    else
+        -- Not an event, so that ReaderKoptListener keeps the base mode as its normal zoom mode
+        self:onSetZoomMode("free")
+    end
+    local ratio = self.zoom / old_zoom -- setZoom may have lowered the zoom to fit in the cache
+
+    -- Center the view so that this point is under the fingers now
+    view:SetZoomCenter(page_x * ratio - (to_x - view.state.offset.x) + view.visible_area.w / 2,
+                       page_y * ratio - (to_y - view.state.offset.y) + view.visible_area.h / 2)
+    return true
+end
+
+--- pinchZoom in continuous view: the pages are drawn again from the one with the point under the fingers.
+function ReaderZooming:pinchZoomScroll(new_zoom, base_mode, base_zoom, from_x, from_y, to_x, to_y)
+    -- The point under the fingers at the start, on its page at zoom 1
+    local pos = self.view:getScrollPagePosition({ x = from_x, y = from_y })
+    if new_zoom <= base_zoom then
+        if self.zoom_mode ~= "free" then
+            return true
+        end
+        self:setZoomMode(base_mode, true)
+    else
+        self.zoom = new_zoom
+        if self.zoom_mode == "free" then
+            self:setZoom()
+        else
+            -- Not an event, so that ReaderKoptListener keeps the base mode as its normal zoom mode
+            self:onSetZoomMode("free")
+        end
+    end
+    if pos then
+        self.ui.paging:scrollToPagePoint(pos.page, pos.x, pos.y, to_x, to_y)
+    else
+        -- Fingers below the last page
+        self.ui:handleEvent(Event:new("InitScrollPageStates"))
     end
     return true
 end
@@ -442,6 +617,12 @@ function ReaderZooming:onSetZoomMode(new_mode)
     self.view.zoom_mode = new_mode
     if self.zoom_mode ~= new_mode then
         logger.info("setting zoom mode to", new_mode)
+        -- Remember the mode free zoom starts from, to return to it and to save it instead of "free"
+        if new_mode == "free" then
+            self.free_zoom_base_mode = self.zoom_mode
+        else
+            self.free_zoom_base_mode = nil
+        end
         self.ui:handleEvent(Event:new("ZoomModeUpdate", new_mode))
         self.zoom_mode = new_mode
         self:_updateConfigurable(new_mode)
@@ -506,6 +687,7 @@ function ReaderZooming:onEnterFlippingMode(zoom_mode)
     end
 
     self.orig_zoom_mode = self.zoom_mode
+    self.orig_free_zoom = self:getFreeZoom()
     if zoom_mode == "free" then
         self.ui:handleEvent(Event:new("SetZoomMode", "page"))
     else
@@ -518,14 +700,35 @@ function ReaderZooming:onExitFlippingMode(zoom_mode)
         self.ges_events = {}
     end
     self.orig_zoom_mode = nil
-    self.ui:handleEvent(Event:new("SetZoomMode", zoom_mode))
+    if zoom_mode == "free" and self.orig_free_zoom then
+        self:setFreeZoom(self.orig_free_zoom)
+    else
+        self.ui:handleEvent(Event:new("SetZoomMode", zoom_mode))
+    end
+    self.orig_free_zoom = nil
 end
 
-function ReaderZooming:getZoom(pageno)
+--- Returns the free zoom and the mode it started from, to come back to them with setFreeZoom;
+--- nil when not in free zoom.
+function ReaderZooming:getFreeZoom()
+    if self.zoom_mode == "free" then
+        return { zoom = self.zoom, base_mode = self.free_zoom_base_mode }
+    end
+end
+
+function ReaderZooming:setFreeZoom(free_zoom)
+    -- Through the base mode, which ReaderKoptListener keeps as its normal zoom mode (see pinchZoom)
+    self.ui:handleEvent(Event:new("SetZoomMode", free_zoom.base_mode))
+    self.zoom = free_zoom.zoom
+    self:onSetZoomMode("free")
+end
+
+function ReaderZooming:getZoom(pageno, zoom_mode)
+    zoom_mode = zoom_mode or self.zoom_mode
     -- check if we're in bbox mode and work on bbox if that's the case
     local zoom
     local page_size = self.ui.document:getNativePageDimensions(pageno)
-    if not (self.zoom_mode and self.zoom_mode:match("^page") or self.ui.document.configurable.trim_page == 3) then
+    if not (zoom_mode and zoom_mode:match("^page") or self.ui.document.configurable.trim_page == 3) then
         local ubbox_dimen = self.ui.document:getUsedBBoxDimensions(pageno, 1)
         -- if bbox is larger than the native page dimension render the full page
         -- See discussion in koreader/koreader#970.
@@ -554,17 +757,17 @@ function ReaderZooming:getZoom(pageno)
         zoom_w = zoom_w / page_size.h
         zoom_h = zoom_h / page_size.w
     end
-    if self.zoom_mode == "content" or self.zoom_mode == "page" then
+    if zoom_mode == "content" or zoom_mode == "page" then
         if zoom_w < zoom_h then
             zoom = zoom_w
         else
             zoom = zoom_h
         end
-    elseif self.zoom_mode == "contentwidth" or self.zoom_mode == "pagewidth" then
+    elseif zoom_mode == "contentwidth" or zoom_mode == "pagewidth" then
         zoom = zoom_w
-    elseif self.zoom_mode == "contentheight" or self.zoom_mode == "pageheight" then
+    elseif zoom_mode == "contentheight" or zoom_mode == "pageheight" then
         zoom = zoom_h
-    elseif self.zoom_mode == "free" then
+    elseif zoom_mode == "free" then
         zoom = self.zoom
     else
         local zoom_factor = self.ui.doc_settings:readSetting("kopt_zoom_factor")
