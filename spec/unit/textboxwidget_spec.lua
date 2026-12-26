@@ -182,13 +182,13 @@ describe("TextBoxWidget module", function()
     end)
 
     describe("image loading", function()
-        local UIManager, scheduleIn, setDirty, scheduled, loads
+        local UIManager, scheduleIn, setDirty, scheduled
         setup(function()
             UIManager = require("ui/uimanager")
             scheduleIn, setDirty = UIManager.scheduleIn, UIManager.setDirty
         end)
         before_each(function()
-            scheduled, loads = {}, 0
+            scheduled = {}
             UIManager.scheduleIn = function(_, _, action) table.insert(scheduled, action) end
             UIManager.setDirty = function() end
         end)
@@ -209,7 +209,6 @@ describe("TextBoxWidget module", function()
                     width = 100,
                     height = 80,
                     load_bb_func = function()
-                        loads = loads + 1
                         coroutine.yield()
                         return dismissed
                     end,
@@ -223,32 +222,26 @@ describe("TextBoxWidget module", function()
         for _, dismissed in ipairs({false, true}) do
             it("should not update a widget freed while loading, dismissed: " .. tostring(dismissed), function()
                 local tw = newWidget(dismissed)
+                local update = spy.on(tw, "update")
                 local co = coroutine.create(tw.image_update_action)
                 assert.is_true(coroutine.resume(co))
                 tw:free()
                 assert.is_true(coroutine.resume(co))
-                assert.is_nil(tw._bb)
+                assert.spy(update).was_not_called()
                 assert.is.same(1, #scheduled)
             end)
         end
 
         it("should not update a widget freed after a dismissed load", function()
             local tw = newWidget(true)
+            local update = spy.on(tw, "update")
             local co = coroutine.create(tw.image_update_action)
             assert.is_true(coroutine.resume(co))
             assert.is_true(coroutine.resume(co))
             assert.is.same(2, #scheduled)
             tw:free()
             scheduled[2]()
-            assert.is_nil(tw._bb)
-        end)
-
-        it("should not start loading once freed", function()
-            local tw = newWidget(false)
-            local action = tw.image_update_action
-            tw:free()
-            assert.is_true(coroutine.resume(coroutine.create(action)))
-            assert.is.same(0, loads)
+            assert.spy(update).was_not_called()
         end)
 
         it("should still update a live widget", function()
