@@ -1108,18 +1108,26 @@ function TextBoxWidget:_renderImage(start_row_idx)
         -- Remember on which page we were launched, so we can
         -- abort if page has changed
         local scheduled_for_linenum = start_row_idx
+        -- We may also have been freed in the meantime (e.g. popup closed while the
+        -- image was loading): :free() drops line_num_to_image
+        local still_relevant = function()
+            return self.line_num_to_image and scheduled_for_linenum == self.virtual_line_num
+        end
         self.image_update_action = function()
             self.image_update_action = nil
-            if scheduled_for_linenum ~= self.virtual_line_num then
+            if not still_relevant() then
                 return -- no more on this page
             end
             local dismissed = image.load_bb_func() -- will update self.bb (or not if failure)
+            if not self.line_num_to_image then
+                return -- freed while loading
+            end
             if dismissed then
                 -- If dismissed, the dismiss event may be resent, we
                 -- may soon just go display another page. So delay this update a
                 -- bit to see if that happened
                 UIManager:scheduleIn(0.1, function()
-                    if scheduled_for_linenum == self.virtual_line_num then
+                    if still_relevant() then
                         -- we are still on the same page
                         self:update(true)
                         UIManager:setDirty(self.dialog or "all", function()
