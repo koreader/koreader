@@ -75,7 +75,7 @@ describe("Koptinterface module", function()
         it("should get native text boxes from scratch", function()
             Koptinterface:getCachedContext(doc, 1)
             local boxes = Koptinterface:getNativeTextBoxesFromScratch(doc, 1)
-            assert.equal(60, #boxes)
+            assert.equal(59, #boxes) -- all but one, made of a single word that is too long
         end)
 
         it("should get reflow text boxes", function()
@@ -169,4 +169,47 @@ describe("Koptinterface module", function()
 
     end)
 
+    describe("word detection on pages without a text layer", function()
+        -- Returns how many words of the text layer were also detected from the image, and how many there are.
+        local function countDetected(file, pageno, min_width)
+            local doc = DocumentRegistry:openDocument("spec/front/unit/data/" .. file)
+            local detected = {}
+            for _, line in ipairs(Koptinterface:getNativeTextBoxesFromScratch(doc, pageno)) do
+                for _, word in ipairs(line) do
+                    assert.is_true(word.x0 >= line.x0 and word.x1 <= line.x1)
+                    assert.is_true(word.y0 >= line.y0 and word.y1 <= line.y1)
+                    table.insert(detected, word)
+                end
+            end
+            local nb_found, nb_words = 0, 0
+            for _, line in ipairs(doc:getPageTextBoxes(pageno)) do
+                for _, word in ipairs(line) do
+                    if word.word:match("%w%w") and word.x1 - word.x0 > min_width then
+                        nb_words = nb_words + 1
+                        local x, y = (word.x0 + word.x1) / 2, (word.y0 + word.y1) / 2
+                        for _, d in ipairs(detected) do
+                            if x >= d.x0 and x <= d.x1 and y >= d.y0 and y <= d.y1 then
+                                nb_found = nb_found + 1
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+            doc:close()
+            return nb_found, nb_words
+        end
+
+        it("should find long words in high resolution", function()
+            local nb_found, nb_words = countDetected("djvu3spec.djvu", 10, 300)
+            assert.is_true(nb_words > 0)
+            assert.is_true(nb_found >= 0.9 * nb_words)
+        end)
+
+        it("should find short words in low resolution", function()
+            local nb_found, nb_words = countDetected("paper.pdf", 2, 0)
+            assert.is_true(nb_words > 100)
+            assert.is_true(nb_found >= 0.9 * nb_words)
+        end)
+    end)
 end)

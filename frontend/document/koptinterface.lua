@@ -827,11 +827,30 @@ function KoptInterface:getNativeTextBoxesFromScratch(doc, pageno)
             y1 = page_size.h,
         }
         local kc = self:createContext(doc, pageno, bbox)
-        kc:setZoom(1.0)
+        -- libk2pdfopt only keeps what is between 10x10 and 300x100 pixels. This would drop most long words on pages
+        -- scanned in high resolution, and most short ones in PDFs (72 dpi): scale the page so that words usually fit.
+        -- (The height of a usual page is what matters: there may be two side by side, or a very tall one.)
+        local page_height = math.min(page_size.h, page_size.w * 1.5)
+        kc:setZoom(1700 / page_height)
         local page = doc._document:openPage(pageno)
         page:getPagePix(kc, doc.render_mode, doc.configurable.background_cleanup)
-        local boxes, nr_word = kc:getNativeWordBoxes("src", 0, 0, page_size.w, page_size.h)
+        -- Use the actual size, as asking for a single pixel more would abort.
+        local w, h = kc.src.width, kc.src.height
+        local boxes, nr_word = kc:getNativeWordBoxes("src", 0, 0, w, h)
         if boxes then
+            local scale_x, scale_y = page_size.w / w, page_size.h / h
+            if scale_x ~= 1 or scale_y ~= 1 then
+                local function scaleBox(box)
+                    box.x0, box.x1 = math.floor(box.x0 * scale_x), math.ceil(box.x1 * scale_x)
+                    box.y0, box.y1 = math.floor(box.y0 * scale_y), math.ceil(box.y1 * scale_y)
+                end
+                for _, line in ipairs(boxes) do
+                    scaleBox(line)
+                    for _, word in ipairs(line) do
+                        scaleBox(word)
+                    end
+                end
+            end
             DocCache:insert(hash, CacheItem:new{ scratchnativepgboxes = boxes, size = 192 * nr_word }) -- estimation
         end
         page:close()
