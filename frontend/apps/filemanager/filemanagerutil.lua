@@ -139,11 +139,7 @@ function filemanagerutil.genStatusButtonsRow(doc_settings_or_file, caller_callba
             end,
         }
     end
-    return {
-        genStatusButton("reading"),
-        genStatusButton("abandoned"),
-        genStatusButton("complete"),
-    }
+    return BookList.genStatusButtonsRow(genStatusButton)
 end
 
 function filemanagerutil.genMultipleStatusButtonsRow(files, caller_callback, button_disabled)
@@ -169,11 +165,7 @@ function filemanagerutil.genMultipleStatusButtonsRow(files, caller_callback, but
             end,
         }
     end
-    return {
-        genStatusButton("reading"),
-        genStatusButton("abandoned"),
-        genStatusButton("complete"),
-    }
+    return BookList.genStatusButtonsRow(genStatusButton)
 end
 
 -- Generate "Reset" file dialog button

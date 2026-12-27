@@ -481,6 +481,31 @@ function BookList.getBookStatus(file)
     return book_info.been_opened and book_info.status or "new"
 end
 
+-- Assignable statuses in display order. "New" is only a filter for unopened books.
+BookList.reading_statuses = { "reading", "abandoned", "complete" }
+
+function BookList.genStatusButtonsRow(genButton)
+    local buttons = {}
+    for i, status in ipairs(BookList.reading_statuses) do
+        buttons[i] = genButton(status)
+    end
+    return buttons
+end
+
+-- Keep status filters in two columns, with the extra filter first.
+function BookList.groupStatusButtons(buttons)
+    local rows = {}
+    local first = 1
+    if #buttons % 2 == 1 then
+        rows[1] = { buttons[1] }
+        first = 2
+    end
+    for i = first, #buttons, 2 do
+        table.insert(rows, { buttons[i], buttons[i+1] })
+    end
+    return rows
+end
+
 local status_strings = {
     all       = C_("Status of group of books", "All"),
     deleted   = C_("Status of group of books", "Deleted"),
