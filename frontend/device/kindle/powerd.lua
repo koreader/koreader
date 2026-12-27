@@ -1,6 +1,7 @@
 local BasePowerD = require("device/generic/powerd")
 local UIManager
 local WakeupMgr = require("device/wakeupmgr")
+local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local ffiUtil = require("ffi/util")
 -- liblipclua, see require below
@@ -214,7 +215,8 @@ function KindlePowerD:isChargedHW()
 end
 
 function KindlePowerD:hasHallSensor()
-    return self.hall_file ~= nil
+    -- The knob may be missing, depending on the driver: e.g., on the KT3 w/ FW 5.16.2.1.1
+    return self.hall_file ~= nil and lfs.attributes(self.hall_file, "mode") == "file"
 end
 
 function KindlePowerD:isHallSensorEnabled()
