@@ -99,8 +99,10 @@ function FileManagerHistory:onShowHist(search_info)
 end
 
 function FileManagerHistory:updateItemTable()
-    self.count = { all = #require("readhistory").hist,
-        reading = 0, abandoned = 0, complete = 0, deleted = 0, new = 0, }
+    self.count = { all = #require("readhistory").hist, deleted = 0 }
+    for _, status in ipairs(BookList.getBookStatuses(true)) do
+        self.count[status] = 0
+    end
     local item_table = {}
     for _, v in ipairs(require("readhistory").hist) do
         if self:isItemMatch(v) then
@@ -323,11 +325,7 @@ function FileManagerHistory:showHistDialog()
         genFilterButton("new"),
         genFilterButton("deleted"),
     })
-    table.insert(buttons, {
-        genFilterButton("reading"),
-        genFilterButton("abandoned"),
-        genFilterButton("complete"),
-    })
+    table.insert(buttons, BookList.genStatusButtonsRow(genFilterButton))
     table.insert(buttons, {
         {
             text = _("Filter by collections"),

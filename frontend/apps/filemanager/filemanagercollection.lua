@@ -517,7 +517,7 @@ function FileManagerCollection:showCollDialog()
                     util.tableRemoveValue(self, "match_table", "status", button_status)
                 else
                     util.tableSetValue(self, true, "match_table", "status", button_status)
-                    if util.tableSize(util.tableGetValue(self, "match_table", "status")) == 4 then -- all checked, no filter
+                    if util.tableSize(self.match_table.status) == #BookList.getBookStatuses(true) then
                         util.tableRemoveValue(self, "match_table", "status")
                     end
                 end
@@ -552,14 +552,10 @@ function FileManagerCollection:showCollDialog()
             end,
         }},
         {}, -- separator
-        {
-            genFilterByStatusButton("new"),
-            genFilterByStatusButton("reading"),
-        },
-        {
-            genFilterByStatusButton("abandoned"),
-            genFilterByStatusButton("complete"),
-        },
+    }
+    local filters = BookList.genStatusButtonsRow(genFilterByStatusButton, true)
+    util.arrayAppend(buttons, BookList.groupStatusButtons(filters))
+    util.arrayAppend(buttons, {
         {
             genFilterByMetadataButton("authors"),
             genFilterByMetadataButton("series"),
@@ -640,7 +636,7 @@ function FileManagerCollection:showCollDialog()
                 UIManager:show(path_chooser)
             end,
         }},
-    }
+    })
     if self.ui.document then
         local file = self.ui.document.file
         local is_in_collection = ReadCollection:isFileInCollection(file, collection_name)
@@ -1128,14 +1124,13 @@ end
 function FileManagerCollection:showCollFilterStatusDialog(item)
     local coll_name = item.name
     local coll_settings = ReadCollection.coll_settings[coll_name]
+    local values = {}
+    for _, status in ipairs(BookList.getBookStatuses(true)) do
+        table.insert(values, { BookList.getBookStatusString(status), status })
+    end
     UIManager:show(ButtonSelector:new{
         current_value = util.tableGetValue(coll_settings, "filter", "add", "status"),
-        values = {
-            { BookList.getBookStatusString("new"), "new" },
-            { BookList.getBookStatusString("reading"), "reading" },
-            { BookList.getBookStatusString("abandoned"), "abandoned" },
-            { BookList.getBookStatusString("complete"), "complete" },
-        },
+        values = values,
         multi_choice = true,
         callback = function(value)
             if value then
