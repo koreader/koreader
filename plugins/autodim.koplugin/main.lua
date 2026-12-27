@@ -303,7 +303,7 @@ function AutoDim:ramp_task()
         if self.ramp_event_countdown <= 0 then
             -- Update footer on every self.ramp_event_countdown call
             if self.ui.view then
-                self.ui.view.footer:maybeUpdateFooter()
+                self.ui.view.footer:maybeUpdateFooter({ "frontlight" })
             end
             self.ramp_event_countdown = self.ramp_event_countdown_startvalue
             self.last_ramp_scheduling_time = nil

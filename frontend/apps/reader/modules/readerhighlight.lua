@@ -2356,7 +2356,7 @@ function ReaderHighlight:saveHighlight(extend_to_sentence)
             item.epubcfi = self.document:getEPubCFIRangeFromXPointers(item.pos0, item.pos1)
         end
         local index = self.ui.annotation:addItem(item)
-        self.view.footer:maybeUpdateFooter()
+        self.view.footer:maybeUpdateFooter({ "bookmark_count" })
         self.ui:handleEvent(Event:new("AnnotationsModified",
             { item, nb_highlights_added = 1, index_modified = index, modify_datetime = self.selected_text.is_extended }))
         return index

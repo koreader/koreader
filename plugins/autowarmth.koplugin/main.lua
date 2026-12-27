@@ -609,7 +609,9 @@ end
 
 function AutoWarmth:updateItems(touchmenu_instance)
     touchmenu_instance:updateItems()
-    UIManager:broadcastEvent(Event:new("UpdateFooter", self.view and self.view.footer_visible or false))
+    if self.ui.view then
+        self.ui.view.footer:maybeUpdateFooter({ "frontlight", "frontlight_warmth" })
+    end
 end
 
 local about_text = _([[Set the frontlight warmth (if available) and night mode based on a time schedule or the sun's position.
@@ -788,7 +790,9 @@ function AutoWarmth:getActivateMenu()
                 self.activate = self.activate ~= activator and activator or 0
                 G_reader_settings:saveSetting("autowarmth_activate", self.activate)
                 self:scheduleMidnightUpdate()
-                UIManager:broadcastEvent(Event:new("UpdateFooter", self.view and self.view.footer_visible or false))
+                if self.ui.view then
+                    self.ui.view.footer:maybeUpdateFooter({ "frontlight", "frontlight_warmth" })
+                end
             end,
         }
     end
