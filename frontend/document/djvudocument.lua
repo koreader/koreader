@@ -210,6 +210,10 @@ function DjvuDocument:getTextBoxes(pageno)
     return self.koptinterface:getTextBoxes(self, pageno)
 end
 
+function DjvuDocument:getDisplayedTextBoxes(pageno)
+    return self.koptinterface:getDisplayedTextBoxes(self, pageno)
+end
+
 function DjvuDocument:getPanelFromPage(pageno, pos)
     return self.koptinterface:getPanelFromPage(self, pageno, pos)
 end

@@ -1830,6 +1830,23 @@ function ReaderHighlight:onHold(arg, ges)
     return false
 end
 
+-- Moves the start of the ongoing selection to the given screen position (used by ReaderKeySelection).
+-- The selection itself is updated by the next onHoldPan().
+function ReaderHighlight:moveSelectionStart(pos)
+    self.hold_pos = self.view:screenToPageTransform(pos)
+end
+
+-- Empties the ongoing selection without ending it (used by ReaderKeySelection).
+function ReaderHighlight:clearSelectedText()
+    self.selected_text = nil
+    if self.ui.paging then
+        self.view.highlight.temp = {}
+    else
+        self.ui.document:clearSelection()
+    end
+    UIManager:setDirty(self.dialog, "ui")
+end
+
 -- Whether two selections, as lists of line boxes, start and end at the same place.
 local function haveSameExtent(boxes1, boxes2)
     if not boxes1 or not boxes2 then return boxes1 == boxes2 end
