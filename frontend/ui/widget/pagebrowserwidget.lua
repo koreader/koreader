@@ -1233,7 +1233,7 @@ function PageBrowserWidget:onClose(close_all_parents)
         -- (we may have toggled bookmark for current page) and do a full flashing
         -- refresh to remove any ghost trace of thumbnails or black page slots
         self.ui.view.footer:setTocMarkers(true)
-        UIManager:broadcastEvent(Event:new("UpdateFooter"))
+        self.ui.view.footer:maybeUpdateFooter()
         self.ui.bookmark:onPageUpdate(self.ui:getCurrentPage())
         UIManager:setDirty(self.ui.dialog, "full")
     end

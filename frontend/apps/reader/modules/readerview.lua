@@ -996,7 +996,9 @@ function ReaderView:onReadSettings(config)
     else
         self.invert_ui_layout = G_reader_settings:isTrue("invert_ui_layout")
     end
-    self.footer:invertProgressBar(self.invert_ui_layout)
+    if self.invert_ui_layout then
+        self.footer:invertProgressBar(true)
+    end
     self.page_overlap_enable = config:isTrue("show_overlap_enable") or G_reader_settings:isTrue("page_overlap_enable") or G_defaults:readSetting("DSHOWOVERLAP")
     self.page_overlap_style = config:readSetting("page_overlap_style") or G_reader_settings:readSetting("page_overlap_style") or "dim"
     self.page_gap.height = Screen:scaleBySize(config:readSetting("kopt_page_gap_height")

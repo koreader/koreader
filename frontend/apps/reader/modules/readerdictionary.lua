@@ -1529,8 +1529,7 @@ function ReaderDictionary:showDict(word, results, boxes, link, dict_close_callba
             is_wiki = self.is_wiki,
             refresh_callback = function()
                 if self.view then
-                    -- update info in footer (time, battery, etc)
-                    self.view.footer:onUpdateFooter()
+                    self.view.footer:maybeUpdateFooter({ "time", "battery", "additional_content" })
                 end
             end,
             html_dictionary_link_tapped_callback = function(dictionary, html_link)

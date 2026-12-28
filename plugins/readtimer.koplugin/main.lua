@@ -245,7 +245,7 @@ function ReadTimer:removeAdditionalFooterContent()
     if self.ui.view then
         self.ui.view.footer:removeAdditionalFooterContent(self.additional_footer_content_func)
         self:update_status_bars()
-        UIManager:broadcastEvent(Event:new("UpdateFooter", true))
+        self.ui.view.footer:maybeUpdateFooter({ "additional_content" })
     end
 end
 

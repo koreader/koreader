@@ -97,7 +97,7 @@ function ReaderPaging:onReaderReady()
     self:setupTouchZones()
      -- Statistics plugin updates the footer later, if enabled
     if not (self.ui.statistics and self.ui.statistics.settings.is_enabled) then
-        self.view.footer:onUpdateFooter()
+        self.view.footer:maybeUpdateFooter() -- all, initial update
     end
 end
 
@@ -1107,7 +1107,7 @@ function ReaderPaging:onGotoPageRel(diff, no_page_turn)
     if self.current_page == prev_page then
         -- Page number haven't changed when panning inside a page,
         -- but time may: keep the footer updated
-        self.view.footer:onUpdateFooter(self.view.footer_visible)
+        self.view.footer:maybeUpdateFooter({ "time", "additional_content" })
     end
 
     -- signal panning update
@@ -1150,7 +1150,7 @@ function ReaderPaging:_gotoPage(number, orig_mode)
     if number == self.current_page or not number then
         -- update footer even if we stay on the same page (like when
         -- viewing the bottom part of a page from a top part view)
-        self.view.footer:onUpdateFooter(self.view.footer_visible)
+        self.view.footer:maybeUpdateFooter({ "time", "additional_content" })
         return true
     end
     if number > self.number_of_pages then
