@@ -1,19 +1,16 @@
 local BD = require("ui/bidi")
 local Blitbuffer = require("ffi/blitbuffer")
 local Device = require("device")
-local DoubleSpinWidget = require("ui/widget/doublespinwidget")
 local Geom = require("ui/geometry")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local ReaderHighlight = require("apps/reader/modules/readerhighlight")
 local Size = require("ui/size")
-local SpinWidget = require("ui/widget/spinwidget")
 local UIManager = require("ui/uimanager")
 local ffiUtil = require("ffi/util")
 local logger = require("logger")
 local time = require("ui/time")
 local _ = require("gettext")
 local Screen = Device.screen
-local N_ = _.ngettext
 local T = ffiUtil.template
 
 -- see https://www.lua.org/gems/sample.pdf for Lua Performance Tips
@@ -264,99 +261,18 @@ function ReaderKeySelection:addToMainMenu(menu_items)
         callback = function()
             G_reader_settings:flipNilOrFalse("highlight_non_touch_ibeam")
         end,
-    }
-    -- We allow the user to select the rate at which the content selection tool moves
-    -- through the screen. Keep local refs so isTouchDevice() can reuse them below.
-    local crosshairs_speed_item = {
-        text_func = function()
-            local reader_speed = G_reader_settings:readSetting("highlight_non_touch_factor") or 4
-            local dict_speed = G_reader_settings:readSetting("highlight_non_touch_factor_dict") or 3
-            return T(_("Crosshairs speed (reader/dict): %1 / %2"), reader_speed, dict_speed)
-        end,
-        callback = function(touchmenu_instance)
-            local reader_speed = G_reader_settings:readSetting("highlight_non_touch_factor") or 4
-            local dict_speed = G_reader_settings:readSetting("highlight_non_touch_factor_dict") or 3
-            local double_spin_widget = DoubleSpinWidget:new{
-                left_text = _("Reader") .. " PDF/DjVu",
-                left_value = reader_speed,
-                left_min = 0.25,
-                left_max = 5,
-                left_default = 4,
-                left_precision = "%.2f",
-                left_step = 0.25,
-                left_hold_step = 0.05,
-                right_text = _("Dictionary"),
-                right_value = dict_speed,
-                right_min = 0.25,
-                right_max = 5,
-                right_default = 3,
-                right_precision = "%.2f",
-                right_step = 0.25,
-                right_hold_step = 0.05,
-                title_text = _("Crosshairs speed"),
-                info_text = _("Select a decimal value from 0.25 to 5. A smaller value increases the travel distance of the crosshairs per keystroke. Font size and this value are inversely correlated, meaning a smaller font size requires a larger value and vice versa."),
-                callback = function(left_value, right_value)
-                    G_reader_settings:saveSetting("highlight_non_touch_factor", left_value)
-                    G_reader_settings:saveSetting("highlight_non_touch_factor_dict", right_value)
-                    if touchmenu_instance then touchmenu_instance:updateItems() end
-                end
-            }
-            UIManager:show(double_spin_widget)
-        end,
-    }
-    local crosshairs_speedup_item = {
-        text = _("Increase crosshairs speed on consecutive keystrokes"),
-        checked_func = function()
-            return G_reader_settings:nilOrTrue("highlight_non_touch_spedup")
-        end,
-        enabled_func = function()
-            return not self.view.highlight.disabled and not self.ui.rolling
-        end,
-        callback = function()
-            G_reader_settings:flipNilOrTrue("highlight_non_touch_spedup")
-        end,
-    }
-    local crosshairs_interval_item = {
-        text_func = function()
-            local highlight_non_touch_interval = G_reader_settings:readSetting("highlight_non_touch_interval") or 1
-            return T(N_("Interval for crosshairs speed increase: 1 second", "Interval for crosshairs speed increase: %1 seconds", highlight_non_touch_interval), highlight_non_touch_interval)
-        end,
         separator = true, -- needed as this is not the last item, readerlink adds another one
-        enabled_func = function()
-            return not self.ui.rolling and not self.view.highlight.disabled and G_reader_settings:nilOrTrue("highlight_non_touch_spedup")
-        end,
-        callback = function(touchmenu_instance)
-            local curr_val = G_reader_settings:readSetting("highlight_non_touch_interval") or 1
-            local spin_widget = SpinWidget:new{
-                value = curr_val,
-                value_min = 0.1,
-                value_max = 1,
-                precision = "%.1f",
-                value_step = 0.1,
-                default_value = 1,
-                title_text = _("Time interval"),
-                info_text = _("Select a decimal value up to 1 second. This defines the time period within which multiple keystrokes will trigger an increase in the crosshairs speed."),
-                callback = function(spin)
-                    G_reader_settings:saveSetting("highlight_non_touch_interval", spin.value)
-                    if touchmenu_instance then touchmenu_instance:updateItems() end
-                end
-            }
-            UIManager:show(spin_widget)
-        end,
     }
 
     local text_label = _("Text selection tools")
 
     if Device:isTouchDevice() then
         -- Dictionary/multi-word selection is already available under taps_and_gestures
-        -- on touch devices, so we only need to surface the indicator settings here.
+        -- on touch devices, so we only need to surface the indicator setting here.
         menu_items.selection_text = {
             text = text_label,
             sub_item_table = {
                 ibeam_item,
-                crosshairs_speed_item,
-                crosshairs_speedup_item,
-                crosshairs_interval_item,
             }
         }
         return true
@@ -380,9 +296,6 @@ function ReaderKeySelection:addToMainMenu(menu_items)
 
     if menu_items.long_press then
         table.insert(menu_items.long_press.sub_item_table, ibeam_item)
-        table.insert(menu_items.long_press.sub_item_table, crosshairs_speed_item)
-        table.insert(menu_items.long_press.sub_item_table, crosshairs_speedup_item)
-        table.insert(menu_items.long_press.sub_item_table, crosshairs_interval_item)
         -- Dictionary on single word selection won't be alone
         menu_items.long_press.sub_item_table[1].separator = false
         local long_press_action = ReaderHighlight.long_press_action
@@ -488,9 +401,6 @@ function ReaderKeySelection:clearFlashHighlight()
 end
 
 function ReaderKeySelection:startHighlightIndicator()
-    -- disable long-press icon (poke-ball), as it is triggered constantly due
-    -- to NT devices needing a workaround for text selection to work.
-    self.ui.highlight:disableLongHoldReachedAction()
     if self.view.visible_area and not self._current_indicator_pos then
         local rect = self._previous_indicator_pos
         -- set start position to centre of page
@@ -505,11 +415,16 @@ function ReaderKeySelection:startHighlightIndicator()
         if self.ui.paging then
             local lines = self:_getPagingLines()
             local line_idx, word_idx = self:_getPagingWordAtRect(lines, rect)
-            if line_idx then
-                rect = self:_getPagingWordRect(lines, line_idx, word_idx, rect)
-                ibeam_rect = self:_getPagingIBeamRect(lines[line_idx], lines[line_idx].words[word_idx])
+            if not line_idx then -- nothing to select on this page
+                self:_resetIndicatorState()
+                return true
             end
+            rect = self:_getPagingWordRect(lines, line_idx, word_idx, rect)
+            ibeam_rect = self:_getPagingIBeamRect(lines[line_idx], lines[line_idx].words[word_idx])
         end
+        -- disable long-press icon (poke-ball), as it is triggered constantly due
+        -- to NT devices needing a workaround for text selection to work.
+        self.ui.highlight:disableLongHoldReachedAction()
 
         -- Compute padded saved region (match paintTo padding)
         local max_w = self.screen_w or Screen:getWidth()
@@ -521,7 +436,6 @@ function ReaderKeySelection:startHighlightIndicator()
         end
         self:_beginIndicator(rect, save_r)
         if self.ui.paging then
-            self._last_indicator_move_args = {dx = 0, dy = 0, distance = 0, time = time:now()}
             self:_setIndicatorRect(rect, ibeam_rect)
             return true
         end
@@ -594,7 +508,6 @@ function ReaderKeySelection:stopHighlightIndicator(need_clear_selection)
     rect = getIndicatorSaveRect(rect, self.screen_w, self.screen_h) or rect
     self._previous_indicator_pos = self._current_indicator_pos
     self:_resetIndicatorState()
-    self._last_indicator_move_args = nil
     UIManager:setDirty(self.dialog, "ui", rect)
     if need_clear_selection then
         self.ui.highlight:clear()
@@ -695,10 +608,6 @@ function ReaderKeySelection:moveHighlightIndicator(args)
 
     if self.ui.paging then
         moved = self:_moveIndicatorByWordPaging(dx, dy, quick_move)
-        if moved == nil then -- no text on this page
-            self._selection_empty = false
-            moved = self:_moveIndicatorFreeFormPaging(dx, dy, quick_move)
-        end
         if moved and self._start_indicator_highlight then
             if self._selection_empty then
                 self.ui.highlight:clearSelectedText()
@@ -1623,11 +1532,11 @@ function ReaderKeySelection:_getPagingAdjacentLine(lines, line_idx, dy, distance
 end
 
 -- Moves the indicator to an adjacent word or line.
--- Returns whether it has moved, or nil if there is no text to move on.
+-- Returns whether it has moved.
 function ReaderKeySelection:_moveIndicatorByWordPaging(dx, dy, quick_move)
     local lines = self:_getPagingLines()
     local line_idx, word_idx = self:_getPagingWordAtRect(lines, self._current_indicator_pos)
-    if not line_idx then return end
+    if not line_idx then return false end -- no text on this page
 
     local new_line_idx, new_word_idx = line_idx, word_idx
     local was_empty = self._selection_empty
@@ -1687,55 +1596,6 @@ function ReaderKeySelection:_moveIndicatorByWordPaging(dx, dy, quick_move)
         self:_getPagingIBeamRect(new_line, new_line.words[new_word_idx])
     )
     return true
-end
-
-function ReaderKeySelection:_moveIndicatorFreeFormPaging(dx, dy, quick_move)
-    local quick_move_distance_dx = self.view.visible_area.w * (1/5) -- quick move distance: fifth of visible_area
-    local quick_move_distance_dy = self.view.visible_area.h * (1/5)
-    -- single move distance, user adjustable, default value (4) capable to move on word with small font size and narrow line height
-    local move_distance = Size.item.height_default / (G_reader_settings:readSetting("highlight_non_touch_factor") or 4)
-    local rect = self._current_indicator_pos:copy()
-    if quick_move then
-        rect.x = rect.x + quick_move_distance_dx * dx
-        rect.y = rect.y + quick_move_distance_dy * dy
-    else
-        local now = time:now()
-        if dx == self._last_indicator_move_args.dx and dy == self._last_indicator_move_args.dy then
-            local diff = now - self._last_indicator_move_args.time
-            -- if user presses same arrow key within 1 second (default, user adjustable), speed up
-            -- double press: 4 single move distances, usually move to next word or line
-            -- triple press: 16 single distances, usually skip several words or lines
-            -- quadruple press: 64 single distances, almost move to screen edge
-            if G_reader_settings:nilOrTrue("highlight_non_touch_spedup") then
-                -- user selects whether to use 'constant' or [this] 'sped up' rate (speed-up on by default)
-                local t_inter = G_reader_settings:readSetting("highlight_non_touch_interval") or 1
-                if diff < time.s( t_inter ) then
-                    move_distance = self._last_indicator_move_args.distance * 4
-                end
-            end
-        end
-        rect.x = rect.x + move_distance * dx
-        rect.y = rect.y + move_distance * dy
-        self._last_indicator_move_args.distance = move_distance
-        self._last_indicator_move_args.dx = dx
-        self._last_indicator_move_args.dy = dy
-        self._last_indicator_move_args.time = now
-    end
-    if rect.x < 0 then
-        rect.x = 0
-    end
-    if rect.x + rect.w > self.view.visible_area.w then
-        rect.x = self.view.visible_area.w - rect.w
-    end
-    if rect.y < 0 then
-        rect.y = 0
-    end
-    if rect.y + rect.h > self.view.visible_area.h then
-        rect.y = self.view.visible_area.h - rect.h
-    end
-    local moved = rect.x ~= self._current_indicator_pos.x or rect.y ~= self._current_indicator_pos.y
-    self:_setIndicatorRect(rect)
-    return moved
 end
 
 function ReaderKeySelection:_createHighlightGesture(gesture)
