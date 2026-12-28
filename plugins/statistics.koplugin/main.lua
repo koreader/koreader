@@ -185,7 +185,8 @@ function ReaderStatistics:initData()
 end
 
 function ReaderStatistics:isEnabled()
-    return self.settings.is_enabled and self.is_doc
+    -- A book marked finished before its first open may have no statistics when frozen.
+    return self.settings.is_enabled and self.is_doc and self.id_curr_book ~= nil
 end
 
 function ReaderStatistics:isEnabledAndNotFrozen()
@@ -751,7 +752,10 @@ function ReaderStatistics:getIdBookDB()
         end
     end
     if nr_id == 0 then
-        if not self.is_doc_not_frozen then return end
+        if not self.is_doc_not_frozen then
+            conn:close()
+            return
+        end
         -- Not in the DB yet, initialize it
         stmt = conn:prepare("INSERT INTO book VALUES(NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);")
         stmt:reset():bind(self.data.title, self.data.authors, self.data.notes,
@@ -1018,6 +1022,14 @@ function ReaderStatistics:getPageTimeTotalStats(id_book)
     return total_pages, total_time
 end
 
+-- Start counting from the current page when tracking begins mid-book.
+function ReaderStatistics:startRecording()
+    self:initData()
+    self.start_current_period = os.time()
+    self.curr_page = self.ui:getCurrentPage()
+    self:resetVolatileStats(self.start_current_period)
+end
+
 function ReaderStatistics:onToggleStatistics(arg)
     local no_notification, toggle
     if type(arg) == "table" then -- Dispatcher-enable/disable
@@ -1033,10 +1045,7 @@ function ReaderStatistics:onToggleStatistics(arg)
     self.settings.is_enabled = toggle
     if self.is_doc then
         if self.settings.is_enabled then
-            self:initData()
-            self.start_current_period = os.time()
-            self.curr_page = self.ui:getCurrentPage()
-            self:resetVolatileStats(self.start_current_period)
+            self:startRecording()
         end
         self.view.footer:maybeUpdateFooter({ "book_time_to_read", "chapter_time_to_read" })
     end
@@ -1110,6 +1119,10 @@ The max value ensures a page you stay on for a long time (because you fell aslee
                             self.settings.freeze_finished_books = not self.settings.freeze_finished_books
                             self.is_doc_not_frozen = self.is_doc
                                 and (self.is_doc_not_finished or not self.settings.freeze_finished_books)
+                            if self:isEnabledAndNotFrozen() and not self.id_curr_book then
+                                self:startRecording()
+                                self.view.footer:maybeUpdateFooter()
+                            end
                         end,
                         separator = true,
                     },
@@ -2343,7 +2356,7 @@ function ReaderStatistics:genResetBookSubItemTable()
         callback = function()
             self:resetCurrentBook()
         end,
-        enabled_func = function() return self:isEnabled() and self.id_curr_book end,
+        enabled_func = function() return self:isEnabled() end,
         separator = true,
     })
     table.insert(sub_item_table, {
@@ -3003,7 +3016,11 @@ function ReaderStatistics:onShowReaderProgress(get_widget)
 end
 
 function ReaderStatistics:onShowBookStats()
-    if not self:isEnabled() then return end
+    if not self:isEnabled() then
+        local Notification = require("ui/widget/notification")
+        Notification:notify(self.settings.is_enabled and _("No statistics available for this book.") or _("Statistics disabled"))
+        return
+    end
     self.kv = KeyValuePage:new{
         title = _("Current statistics"),
         kv_pairs = self:getCurrentStat(),
