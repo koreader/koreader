@@ -72,10 +72,14 @@ function ReaderSearch:init()
     self.findall_results_max_lines = G_reader_settings:readSetting("fulltext_search_results_max_lines")
     local search_type = G_reader_settings:readSetting("fulltext_search_type")
     if search_type then
-        self.current_search_type = {
-            flags = search_type.flags,
-            regex = search_type.regex,
-        }
+        if self.ui.paging then
+            self.current_search_type = self.default_search_type
+        else
+            self.current_search_type = {
+                flags = search_type.flags,
+                regex = search_type.regex,
+            }
+        end
         self.whole_words = search_type.whole_words
         self.case_insensitive = search_type.case_insensitive
     else
