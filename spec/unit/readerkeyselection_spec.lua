@@ -420,7 +420,7 @@ describe("ReaderKeySelection module", function()
         local action_keys = getMenu(false, true)
         Device.isTouchDevice, Device.useDPadAsActionKeys = orig_isTouchDevice, orig_useDPadAsActionKeys
 
-        assert.are.equal(4, #touch.selection_text.sub_item_table)
+        assert.are.equal(1, #touch.selection_text.sub_item_table)
         -- only needed when no key can start the selection
         assert.is_nil(touch.start_content_selection)
         assert.is_truthy(non_touch.start_content_selection)
@@ -693,18 +693,30 @@ describe("ReaderKeySelection module", function()
             assert.are.same(keyselection._current_indicator_pos, overlay.indicator_rect)
         end)
 
-        it("should move crosshairs freely on pages without words", function()
+        it("should not start, nor move, on pages without words", function()
             local document = readerui.document
+            local highlight = readerui.highlight
             local orig_getDisplayedTextBoxes = document.getDisplayedTextBoxes
-            finally(function() document.getDisplayedTextBoxes = orig_getDisplayedTextBoxes end)
-            keyselection:stopHighlightIndicator()
+            local orig_disableLongHoldReachedAction = highlight.disableLongHoldReachedAction
+            local is_disabled = false
+            finally(function()
+                document.getDisplayedTextBoxes = orig_getDisplayedTextBoxes
+                highlight.disableLongHoldReachedAction = orig_disableLongHoldReachedAction
+            end)
+            -- as when going to such a page
             document.getDisplayedTextBoxes = function() return {} end
-            keyselection:startHighlightIndicator()
-            assert.is_false(keyselection._indicator_overlay.is_ibeam)
+            keyselection._paging_lines_key = nil
             local rect = keyselection._current_indicator_pos
             keyselection:moveHighlightIndicator({0, 1})
-            assert.are.equal(rect.x, keyselection._current_indicator_pos.x)
-            assert.is_true(keyselection._current_indicator_pos.y > rect.y)
+            keyselection:moveHighlightIndicator({1, 0, true})
+            assert.are.equal(rect, keyselection._current_indicator_pos)
+            assert.is_true(keyselection:stopHighlightIndicator(true))
+
+            highlight.disableLongHoldReachedAction = function() is_disabled = true end
+            keyselection:startHighlightIndicator()
+            assert.is_false(keyselection:isActive())
+            assert.is_nil(keyselection._indicator_overlay)
+            assert.is_false(is_disabled)
         end)
 
         it("should only look for lines again when the view changes", function()
