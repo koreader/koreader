@@ -500,39 +500,61 @@ function HtmlBoxWidget:clearHighlight()
     return self:updateHighlight()
 end
 
+function HtmlBoxWidget:_loadPageBoxes()
+    -- getPageText is slow so we only call it when needed, and keep the result.
+    if self.page_boxes == nil then
+        local page = self.document:openPage(self.page_number)
+        self.page_boxes = page:getPageText()
+
+        -- In same cases MuPDF returns a visually single line of text as multiple lines.
+        -- Merge such lines to ensure that getSelectedText works properly.
+        local line_index = 2
+        while line_index <= #self.page_boxes do
+            local prev_line = self.page_boxes[line_index - 1]
+            local line = self.page_boxes[line_index]
+            if line.y0 == prev_line.y0 and line.y1 == prev_line.y1 then
+                if line.x0 < prev_line.x0 then
+                    prev_line.x0 = line.x0
+                end
+                if line.x1 > prev_line.x1 then
+                    prev_line.x1 = line.x1
+                end
+                for _, word in ipairs(line) do
+                    table.insert(prev_line, word)
+                end
+                table.remove(self.page_boxes, line_index)
+            else
+                line_index = line_index + 1
+            end
+        end
+
+        page:close()
+    end
+end
+
+-- Returns the lines of the page as lists of word rects (relative to this widget), for moving a cursor
+-- from word to word.
+function HtmlBoxWidget:getWordRects()
+    self:_loadPageBoxes()
+    local lines = {}
+    for _, line in ipairs(self.page_boxes) do
+        local words = {}
+        for _, word in ipairs(line) do
+            if type(word) == "table" then
+                table.insert(words, Geom:new{ x = word.x0, y = line.y0, w = word.x1 - word.x0, h = line.y1 - line.y0 })
+            end
+        end
+        if #words > 0 then
+            table.insert(lines, words)
+        end
+    end
+    return lines
+end
+
 -- Returns true if the highlight has changed.
 function HtmlBoxWidget:updateHighlight()
     if self.hold_start_pos and self.hold_end_pos then
-        -- getPageText is slow so we only call it when needed, and keep the result.
-        if self.page_boxes == nil then
-            local page = self.document:openPage(self.page_number)
-            self.page_boxes = page:getPageText()
-
-            -- In same cases MuPDF returns a visually single line of text as multiple lines.
-            -- Merge such lines to ensure that getSelectedText works properly.
-            local line_index = 2
-            while line_index <= #self.page_boxes do
-                local prev_line = self.page_boxes[line_index - 1]
-                local line = self.page_boxes[line_index]
-                if line.y0 == prev_line.y0 and line.y1 == prev_line.y1 then
-                    if line.x0 < prev_line.x0 then
-                        prev_line.x0 = line.x0
-                    end
-                    if line.x1 > prev_line.x1 then
-                        prev_line.x1 = line.x1
-                    end
-                    for _, word in ipairs(line) do
-                        table.insert(prev_line, word)
-                    end
-                    table.remove(self.page_boxes, line_index)
-                else
-                    line_index = line_index + 1
-                end
-            end
-
-            page:close()
-        end
-
+        self:_loadPageBoxes()
         local text, rects = getSelectedText(self.page_boxes, self.hold_start_pos, self.hold_end_pos)
         local changed = not areTextBoxesEqual(self.highlight_rects, self.highlight_text, rects, text)
         if changed then

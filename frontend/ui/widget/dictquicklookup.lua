@@ -1249,12 +1249,7 @@ function DictQuickLookup:_instantiateScrollWidget()
                 -- Call original paintTo from ScrollHtmlWidget
                 ScrollHtmlWidget.paintTo(widget, bb, x, y)
                 -- Draw our indicator on top if we have one
-                if self.nt_text_selector_indicator then
-                    local rect = self.nt_text_selector_indicator
-                    -- Draw indicator - use crosshairs style
-                    bb:paintRect(rect.x + x, rect.y + y + rect.h/2 - 1, rect.w, 2, Blitbuffer.COLOR_BLACK)
-                    bb:paintRect(rect.x + x + rect.w/2 - 1, rect.y + y, 2, rect.h, Blitbuffer.COLOR_BLACK)
-                end
+                self:_paintTextSelectorIndicator(bb)
             end or nil,
         }
         self.text_widget = self.shw_widget
@@ -1281,12 +1276,7 @@ function DictQuickLookup:_instantiateScrollWidget()
                 -- Call original paintTo from ScrollTextWidget
                 ScrollTextWidget.paintTo(widget, bb, x, y)
                 -- Draw our indicator on top if we have one
-                if self.nt_text_selector_indicator then
-                    local rect = self.nt_text_selector_indicator
-                    -- Draw indicator - use crosshairs style
-                    bb:paintRect(rect.x + x, rect.y + y + rect.h/2 - 1, rect.w, 2, Blitbuffer.COLOR_BLACK)
-                    bb:paintRect(rect.x + x + rect.w/2 - 1, rect.y + y, 2, rect.h, Blitbuffer.COLOR_BLACK)
-                end
+                self:_paintTextSelectorIndicator(bb)
             end or nil,
         }
         self.text_widget = self.stw_widget
@@ -1323,6 +1313,7 @@ function DictQuickLookup:update()
     end
 
     -- Update main text widgets
+    self._text_selector_view = nil -- these may be reused: have _checkTextSelectorView() look for words again
     if self.is_html and self.shw_widget then
         -- Reuse our ScrollHtmlWidget (self.shw_widget)
         -- NOTE: The recursive free via our WidgetContainer (self[1]) above already released the previous MµPDF document instance ;)
@@ -2328,11 +2319,26 @@ This function initializes and displays a text selection indicator in the diction
     1. Suspends focus management and key events in the button table during text selection
     2. Saves and clears the current focus position (FocusManager)
     3. Creates the indicator and updates the UI to show it on-screen
-@return boolean Returns true if the indicator was successfully started, false otherwise
+@return boolean Returns true if the indicator was successfully started, false otherwise (e.g. if there are no words)
 ]]
 function DictQuickLookup:onStartTextSelectorIndicator()
     if not self.definition_widget then return false end -- not yet set up
     if self.nt_text_selector_indicator then return false end -- already started
+    -- Create rect with coordinates relative to the content area
+    local rect = self._previous_indicator_pos
+    if not rect then
+        rect = Geom:new()
+        rect.x = math.floor((self.content_width - rect.w) / 2)
+        rect.y = math.floor((self.definition_height - rect.h) / 2)
+        rect.w = Size.item.height_default
+        rect.h = rect.w
+    end
+    self.nt_text_selector_indicator = rect
+    self._text_selection_started = false
+    if not self:_snapTextSelectorToWord() then -- nothing to select
+        self.nt_text_selector_indicator = nil
+        return false
+    end
     -- Suspend focus management from button_table instance to prevent the d-pad
     -- and press keys from moving focus during text selection.
     self.button_table.movement_allowed = { x = false, y = false }
@@ -2350,16 +2356,6 @@ function DictQuickLookup:onStartTextSelectorIndicator()
         self.button_table:moveFocusTo(1, 1)
         self.button_table:moveFocusTo(1, 1, FocusManager.NOT_FOCUS)
     end
-    -- Create rect with coordinates relative to the content area
-    local rect = self._previous_indicator_pos
-    if not rect then
-        rect = Geom:new()
-        rect.x = math.floor((self.content_width - rect.w) / 2)
-        rect.y = math.floor((self.definition_height - rect.h) / 2)
-        rect.w = Size.item.height_default
-        rect.h = rect.w
-    end
-    self.nt_text_selector_indicator = rect
     -- Mark the entire definition widget area as dirty to ensure the indicator is drawn
     UIManager:setDirty(self, function() return "ui", self.definition_widget.dimen end)
     return true
@@ -2385,6 +2381,10 @@ function DictQuickLookup:onStopTextSelectorIndicator(need_clear_selection)
     self._previous_indicator_pos = rect
     self._text_selection_started = false
     self.nt_text_selector_indicator = nil
+    self._text_selector_word = nil
+    self._text_selector_lines = nil
+    self._text_selector_widget = nil
+    self._text_selector_view = nil
     -- Mark definition widget area as dirty for clean re-draw
     UIManager:setDirty(self, function() return "ui", self.definition_widget.dimen end)
     if need_clear_selection then self:clearDictionaryHighlight() end
@@ -2393,8 +2393,8 @@ end
 
 --[[
 This function controls the positioning and movement of the text selection indicator,
-including both normal and quick movement modes. It ensures the indicator stays within
-the boundaries of the content area and updates the display accordingly.
+including both normal and quick movement modes. It goes from word to word horizontally,
+and from line to line vertically, among the words in view.
 @param args {table} Array containing movement parameters:
     - dx {number} Horizontal movement delta
     - dy {number} Vertical movement delta
@@ -2405,40 +2405,7 @@ the boundaries of the content area and updates the display accordingly.
 function DictQuickLookup:onMoveTextSelectorIndicator(args)
     if not (self.text_widget and self.nt_text_selector_indicator) then return false end
     local dx, dy, quick_move = unpack(args)
-    local move_distance = Size.item.height_default / (G_reader_settings:readSetting("highlight_non_touch_factor_dict") or 3)
-    local rect = self.nt_text_selector_indicator:copy()
-    local quick_move_distance_dx = self.content_width * (1/4)
-    local quick_move_distance_dy = self.definition_height * (1/4)
-    if quick_move then
-        rect.x = rect.x + quick_move_distance_dx * dx
-        rect.y = rect.y + quick_move_distance_dy * dy
-    else
-        rect.x = rect.x + move_distance * dx
-        rect.y = rect.y + move_distance * dy
-    end
-    -- Ensure the indicator stays within the content area.
-    if rect.x < 0 then rect.x = 0 end
-    if rect.x + rect.w > self.content_width then
-        if Device:hasFewKeys() then
-            rect.x = 0 -- wrap around to beginning when reaching end
-        else
-            rect.x = self.content_width - rect.w
-        end
-    end
-    if rect.y < 0 then rect.y = 0 end
-    if rect.y + rect.h > self.definition_height then
-        rect.y = self.definition_height - rect.h
-    end
-    -- Update widget state
-    self.nt_text_selector_indicator = rect
-    if self._text_selection_started then
-        local _, selection_widget = self:_getScrollAndContentWidgets()
-        if selection_widget then
-            selection_widget:onHoldPanText(nil, self:_createTextSelectionGesture("hold_pan"))
-        end
-    end
-    -- mark widget dirty to ensure the paintTo method that draws the crosshairs is called
-    UIManager:setDirty(self, function() return "ui", self.definition_widget.dimen end)
+    self:_moveTextSelectorByWord(dx, dy, quick_move)
     return true
 end
 
@@ -2453,18 +2420,15 @@ function DictQuickLookup:onTextSelectorPress()
     if not self.nt_text_selector_indicator then return false end
     local _, selection_widget = self:_getScrollAndContentWidgets()
     if not selection_widget then self:onStopTextSelectorIndicator() return end
+    self:_checkTextSelectorView()
+    if self:_stopIfNoWordSelected() then return true end
     if not self._text_selection_started then
         -- start text selection on first press
         self._text_selection_started = true
-        selection_widget:onHoldStartText(nil, self:_createTextSelectionGesture("hold"))
-        -- center indicator on selected text if available
-        if selection_widget.highlight_rects and #selection_widget.highlight_rects > 0 then
-            local highlight = selection_widget.highlight_rects[1]
-            local indicator = self.nt_text_selector_indicator
-            indicator.x = highlight.x + (highlight.w/2) - (indicator.w/2)
-            indicator.y = highlight.y + (highlight.h/2) - (indicator.h/2)
-            UIManager:setDirty(self, function() return "ui", self.definition_widget.dimen end)
-        end
+        local cursor = self._text_selector_word
+        cursor.start_line, cursor.start_word = cursor.line, cursor.word
+        cursor.is_empty = false
+        self:_updateWordSelection()
         return true
     end
     -- second press,
@@ -2483,6 +2447,8 @@ function DictQuickLookup:onTextSelectorModifierPress()
     if not self.nt_text_selector_indicator then return false end
     local _, selection_widget = self:_getScrollAndContentWidgets()
     if not selection_widget then return false end
+    self:_checkTextSelectorView()
+    if self:_stopIfNoWordSelected() then return true end
     -- If we have an active text selection (started via onTextSelectorPress), Mod+Press switches domain (Dict <-> Wiki)
     if self._text_selection_started then
         local selected_text
@@ -2502,6 +2468,192 @@ function DictQuickLookup:onTextSelectorModifierPress()
     end
     -- We explicitly do NOT fallback to self:onTap here, onTap would trigger a Next/Prev result.
     return true
+end
+
+-- I-beam: a bold vertical bar, with short serifs at both ends (as in ReaderKeySelection).
+local IBEAM_BAR_W = math.ceil(Size.border.thick * 1.5)
+local IBEAM_SERIF_W = math.max(1, math.floor(Size.border.thick / 2))
+local IBEAM_SERIF_H = Size.border.thick
+
+-- Same as ReaderKeySelection:useIBeam()
+function DictQuickLookup:_useIBeam()
+    return G_reader_settings:isTrue("highlight_non_touch_ibeam")
+end
+
+function DictQuickLookup:_paintTextSelectorIndicator(bb)
+    if not self.nt_text_selector_indicator then return end
+    self:_checkTextSelectorView()
+    local cursor = self._text_selector_word
+    if not cursor then return end -- showing another result, with no words
+    -- Words are relative to the content widget: the scroll bar is on its left in mirrored UIs.
+    local x, y = self._text_selector_widget.dimen.x, self._text_selector_widget.dimen.y
+    if not self:_useIBeam() then
+        -- Draw indicator - use crosshairs style
+        local rect = self.nt_text_selector_indicator
+        bb:paintRect(rect.x + x, rect.y + y + rect.h/2 - 1, rect.w, 2, Blitbuffer.COLOR_BLACK)
+        bb:paintRect(rect.x + x + rect.w/2 - 1, rect.y + y, 2, rect.h, Blitbuffer.COLOR_BLACK)
+        return
+    end
+    -- Draw it before the word, or after it if it ends the selection.
+    local line = self._text_selector_lines[cursor.line]
+    local word = line[cursor.word]
+    local is_rtl = line[1].x > line[#line].x
+    local at_end = self._text_selection_started and not cursor.is_empty and self:_compareToSelectionStart() >= 0
+    local bar_x = at_end ~= is_rtl and math.ceil(word.x + word.w) or math.floor(word.x) - IBEAM_BAR_W
+    bar_x = x + bar_x
+    local top, height = y + math.floor(word.y), math.ceil(word.h)
+    bb:paintRect(bar_x, top, IBEAM_BAR_W, height, Blitbuffer.COLOR_BLACK)
+    for _, serif_y in ipairs{ top, top + height - IBEAM_SERIF_H } do
+        bb:paintRect(bar_x - IBEAM_SERIF_W, serif_y, IBEAM_BAR_W + 2 * IBEAM_SERIF_W, IBEAM_SERIF_H, Blitbuffer.COLOR_BLACK)
+    end
+end
+
+-- Puts the indicator on the nearest word. Returns false if there is none.
+function DictQuickLookup:_snapTextSelectorToWord()
+    self._text_selector_word = nil
+    self._text_selector_lines = nil
+    local _, content_widget = self:_getScrollAndContentWidgets()
+    self._text_selector_widget = content_widget
+    self._text_selector_view = content_widget and (content_widget.virtual_line_num or content_widget.page_number)
+    local lines = content_widget and content_widget:getWordRects()
+    if not lines or #lines == 0 then return false end
+    local rect = self.nt_text_selector_indicator
+    local x, y = rect.x + rect.w / 2, rect.y + rect.h / 2
+    local best, best_dist
+    for i, line in ipairs(lines) do
+        for j, word in ipairs(line) do
+            local dist = (word.x + word.w / 2 - x)^2 + (word.y + word.h / 2 - y)^2
+            if not best_dist or dist < best_dist then
+                best, best_dist = { line = i, word = j }, dist
+            end
+        end
+    end
+    self._text_selector_lines = lines
+    self:_setTextSelectorWord(best)
+    return true
+end
+
+-- When showing another result, or after scrolling, the words we know are not there anymore.
+function DictQuickLookup:_checkTextSelectorView()
+    local _, content_widget = self:_getScrollAndContentWidgets()
+    if not content_widget then return end
+    if content_widget ~= self._text_selector_widget
+            or self._text_selector_view ~= (content_widget.virtual_line_num or content_widget.page_number) then
+        self._text_selection_started = false
+        self:_snapTextSelectorToWord()
+    end
+end
+
+function DictQuickLookup:_setTextSelectorWord(cursor)
+    self._text_selector_word = cursor
+    local word = self._text_selector_lines[cursor.line][cursor.word]
+    local rect = self.nt_text_selector_indicator:copy()
+    rect.x = word.x + word.w / 2 - rect.w / 2
+    rect.y = word.y + word.h / 2 - rect.h / 2
+    self.nt_text_selector_indicator = rect
+end
+
+-- Negative if the indicator is before the word the selection was started on, 0 if on it, else positive.
+function DictQuickLookup:_compareToSelectionStart()
+    local cursor = self._text_selector_word
+    if cursor.line ~= cursor.start_line then
+        return cursor.line - cursor.start_line
+    end
+    return cursor.word - cursor.start_word
+end
+
+function DictQuickLookup:_moveTextSelectorByWord(dx, dy, quick_move)
+    self:_checkTextSelectorView()
+    if not self._text_selector_word then return end
+    local lines = self._text_selector_lines
+    local cursor = self._text_selector_word
+    if dy ~= 0 then
+        -- Remember x, so going through a short line doesn't make us drift.
+        local word = lines[cursor.line][cursor.word]
+        cursor.anchor_x = cursor.anchor_x or word.x + word.w / 2
+        local min_distance = quick_move and self.definition_height / 4 or 0
+        local new_line = cursor.line
+        while lines[new_line + dy] do
+            new_line = new_line + dy
+            if math.abs(lines[new_line][1].y - word.y) >= min_distance then break end
+        end
+        if new_line == cursor.line then return end
+        cursor.line = new_line
+        cursor.is_empty = false
+        local best_gap
+        for i, w in ipairs(lines[new_line]) do
+            local gap = math.max(w.x - cursor.anchor_x, cursor.anchor_x - (w.x + w.w), 0)
+            if not best_gap or gap < best_gap then
+                cursor.word, best_gap = i, gap
+            end
+        end
+    else
+        cursor.anchor_x = nil
+        for _ = 1, quick_move and 4 or 1 do
+            local line = lines[cursor.line]
+            local step = line[1].x > line[#line].x and -dx or dx
+            local can_unselect = self._text_selection_started and self:_useIBeam()
+            local on_start = can_unselect and self:_compareToSelectionStart() == 0
+            if on_start and cursor.is_empty and step > 0 then
+                cursor.is_empty = false -- select the first word
+            elseif on_start and not cursor.is_empty and step < 0 then
+                cursor.is_empty = true -- unselect it
+            else
+                local is_wrapping = false
+                if line[cursor.word + step] then
+                    cursor.word = cursor.word + step
+                elseif Device:hasFewKeys() and dx > 0 then
+                    -- 'Left' doesn't move the indicator on these: go back to the start of this line.
+                    cursor.word = step > 0 and 1 or #line
+                    is_wrapping = true
+                elseif not quick_move and lines[cursor.line + step] then
+                    cursor.line = cursor.line + step
+                    cursor.word = step > 0 and 1 or #lines[cursor.line]
+                else
+                    break
+                end
+                -- Coming back from before the first word: we're at its start.
+                cursor.is_empty = can_unselect and step > 0 and not is_wrapping
+                    and self:_compareToSelectionStart() == 0
+            end
+        end
+    end
+    self:_setTextSelectorWord(cursor)
+    if self._text_selection_started then
+        self:_updateWordSelection()
+    end
+    UIManager:setDirty(self, function() return "ui", self.definition_widget.dimen end)
+end
+
+-- With an I-beam, the word the selection was started on is included when selecting forward, but not backward.
+function DictQuickLookup:_updateWordSelection()
+    local _, content_widget = self:_getScrollAndContentWidgets()
+    local cursor = self._text_selector_word
+    if cursor.is_empty then
+        if content_widget:clearHighlight() then
+            content_widget:redrawHighlight()
+        end
+        return
+    end
+    local lines = self._text_selector_lines
+    local line, word = cursor.start_line, cursor.start_word
+    if self:_useIBeam() and self:_compareToSelectionStart() < 0 then
+        word = word - 1
+        if word < 1 then
+            line = line - 1
+            word = #lines[line]
+        end
+    end
+    content_widget:onHoldStartText(nil, self:_createTextSelectionGesture("hold", lines[line][word]))
+    content_widget:onHoldPanText(nil, self:_createTextSelectionGesture("hold_pan"))
+end
+
+-- Nothing to act on if we went back to where the selection was started from, or if there are no words.
+function DictQuickLookup:_stopIfNoWordSelected()
+    local cursor = self._text_selector_word
+    if not cursor or (self._text_selection_started and cursor.is_empty) then
+        return self:onStopTextSelectorIndicator(true)
+    end
 end
 
 function DictQuickLookup:onStartOrMoveTextSelectorIndicator(args)
@@ -2548,11 +2700,17 @@ function DictQuickLookup:_getScrollAndContentWidgets()
     return scroll_widget, content_widget
 end
 
-function DictQuickLookup:_createTextSelectionGesture(gesture)
-    local point = self.nt_text_selector_indicator:copy()
-    -- Use text_widget abs position to ensure we account for container padding
-    point.x = point.x + point.w / 2 + self.text_widget.dimen.x
-    point.y = point.y + point.h / 2 + self.text_widget.dimen.y
+-- word_rect: the word to point at, defaults to where the indicator is
+function DictQuickLookup:_createTextSelectionGesture(gesture, word_rect)
+    local cursor = self._text_selector_word
+    if not word_rect then
+        word_rect = self._text_selector_lines[cursor.line][cursor.word]
+    end
+    local point = word_rect:copy()
+    -- Use the content widget abs position to ensure we account for container padding and a mirrored scroll bar
+    -- (Stay away from the end of the word, as this may select what follows.)
+    point.x = point.x + math.min(1, point.w / 2) + self._text_selector_widget.dimen.x
+    point.y = point.y + point.h / 2 + self._text_selector_widget.dimen.y
     point.w = 0
     point.h = 0
     return {
