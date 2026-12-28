@@ -327,9 +327,11 @@ function ReadHistory:addItem(file, ts, no_flush)
     local now = ts or os.time()
     local mtime = lfs.attributes(file, "modification")
     lfs.touch(file, now, mtime) -- update book access time for sorting by last read date
-    if index == 1 and not ts then -- last book, update access time only
+    if index == 1 and not ts then -- last book, update in place
         self.hist[1].time = now
         self.hist[1].mandatory = getMandatory(now)
+        self.hist[1].dim = false
+        self.hist[1].select_enabled = true
     else -- old or new book
         if index then -- old book
             table.remove(self.hist, index)
