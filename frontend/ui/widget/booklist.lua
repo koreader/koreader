@@ -238,8 +238,8 @@ BookList.collates = {
         end,
     },
     percent_natural = {
-        -- sort 90% > 50% > 0% > on hold > unopened > 100% or finished
-        text = _("percent – unopened – finished last"),
+        -- sort 90% > 50% > 0% > on hold > unopened > 100%, finished or abandoned
+        text = _("percent – unopened – finished or abandoned last"),
         menu_order = 90,
         init_sort_func = function(cache)
             local natsort
@@ -263,8 +263,8 @@ BookList.collates = {
             local percent_finished = book_info.percent_finished
             local sort_percent
             if item.opened then
-                -- books marked as "finished" or "on hold" should be considered the same as 100% and less than 0% respectively
-                if book_info.status == "complete" then
+                -- Use the status for sorting without changing the displayed progress.
+                if BookList.isFinishedOrAbandoned(book_info.status) then
                     sort_percent = 1.0
                 elseif book_info.status == "abandoned" then
                     sort_percent = -0.01
@@ -400,10 +400,7 @@ function BookList.setBookInfoCache(file, doc_settings)
         percent_finished = doc_settings:readSetting("percent_finished"),
     }
     local summary = doc_settings:readSetting("summary")
-    book_info.status = summary and summary.status
-    if BookList.getBookStatusString(book_info.status) == nil then
-        book_info.status = "reading"
-    end
+    book_info.status = BookList.normalizeReadingStatus(summary and summary.status)
     book_info.rating = summary and summary.rating or 0
     local annotations = doc_settings:readSetting("annotations")
     if annotations then
@@ -481,6 +478,47 @@ function BookList.getBookStatus(file)
     return book_info.been_opened and book_info.status or "new"
 end
 
+-- Existing sidecars use "abandoned" for "On hold". Keep it for compatibility.
+-- "dnf" (did not finish) is the distinct, user-visible "Abandoned" status.
+function BookList.getBookStatuses(include_new)
+    local statuses = { "reading", "abandoned", "complete", "dnf" }
+    if include_new then
+        table.insert(statuses, 1, "new")
+    end
+    return statuses
+end
+
+-- Only assignable statuses belong in a book's summary.
+function BookList.normalizeReadingStatus(status)
+    return util.arrayContains(BookList.getBookStatuses(), status) and status or "reading"
+end
+
+function BookList.isFinishedOrAbandoned(status)
+    return status == "complete" or status == "dnf"
+end
+
+function BookList.genStatusButtonsRow(genButton, include_new)
+    local buttons = {}
+    for i, status in ipairs(BookList.getBookStatuses(include_new)) do
+        buttons[i] = genButton(status)
+    end
+    return buttons
+end
+
+-- Keep status filters in two columns, with the extra filter first.
+function BookList.groupStatusButtons(buttons)
+    local rows = {}
+    local first = 1
+    if #buttons % 2 == 1 then
+        rows[1] = { buttons[1] }
+        first = 2
+    end
+    for i = first, #buttons, 2 do
+        table.insert(rows, { buttons[i], buttons[i+1] })
+    end
+    return rows
+end
+
 local status_strings = {
     all       = C_("Status of group of books", "All"),
     deleted   = C_("Status of group of books", "Deleted"),
@@ -488,17 +526,28 @@ local status_strings = {
     reading   = C_("Status of group of books", "Reading"),  -- doc_settings.summary.status
     abandoned = C_("Status of group of books", "On hold"),  -- doc_settings.summary.status
     complete  = C_("Status of group of books", "Finished"), -- doc_settings.summary.status
+    dnf       = C_("Status of group of books", "Abandoned"),
 }
 
 local status_strings_singular = {
     reading   = C_("Status of single book", "Reading"),
     abandoned = C_("Status of single book", "On hold"),
     complete  = C_("Status of single book", "Finished"),
+    dnf       = C_("Status of single book", "Abandoned"),
 }
 
 function BookList.getBookStatusString(status, with_prefix, singular)
     local status_string = status and (singular and status_strings_singular[status] or status_strings[status])
     return status_string and (with_prefix and T(_("Status: %1"), util.stringLower(status_string)) or status_string)
+end
+
+-- Filters include unopened books. Only the reading statuses can be assigned.
+function BookList.getStatusSelectorValues(for_filter)
+    local values = {}
+    for _, status in ipairs(BookList.getBookStatuses(for_filter)) do
+        table.insert(values, { BookList.getBookStatusString(status, false, not for_filter), status })
+    end
+    return values
 end
 
 function BookList.getBookRatingString(rating)
