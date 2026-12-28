@@ -121,27 +121,34 @@ describe("Readersearch module", function()
         end)
         it("should tell a cancelled search from one with no results", function()
             local Trapper = require("ui/trapper")
-            local UIManager = require("ui/uimanager")
             stub(Trapper, "dismissableRunInSubprocess", function(_, _, info)
-                UIManager:close(info) -- as a tap would do
+                info.invisible = nil -- as if the message had been shown
+                info:onTapDismiss()
                 return false
             end)
             rolling:onGotoPage(10)
-            search.cancellable_search = true
-            local words, cancelled = search:searchFromCurrent("Verona", 0)
+            local words, cancelled
+            Trapper:wrap(function()
+                words, cancelled = search:searchFromCurrent("Verona", 0)
+            end)
             Trapper.dismissableRunInSubprocess:revert()
             assert.is_nil(words)
             assert.is_true(cancelled)
         end)
         it("should search in-process if the subprocess can't be started", function()
             local Trapper = require("ui/trapper")
+            local tried
             stub(Trapper, "dismissableRunInSubprocess", function()
+                tried = true
                 return false
             end)
             rolling:onGotoPage(10)
-            search.cancellable_search = true
-            local words, cancelled = search:searchFromCurrent("Verona", 0)
+            local words, cancelled
+            Trapper:wrap(function()
+                words, cancelled = search:searchFromCurrent("Verona", 0)
+            end)
             Trapper.dismissableRunInSubprocess:revert()
+            assert.is_true(tried)
             assert.truthy(words)
             assert.falsy(cancelled)
         end)

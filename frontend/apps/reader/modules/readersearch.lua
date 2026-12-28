@@ -442,7 +442,6 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
                 self.ui.paging:enterSkimMode() -- "page" view
             end
             local no_results = true -- for notification
-            self.cancellable_search = true
             local res, cancelled = search_func(self, search_term, param, search_type, case_insensitive)
             if cancelled then
                 return true
@@ -700,36 +699,41 @@ end
 -- Returns the hits, or nil and true if the user cancelled the search
 function ReaderSearch:search(pattern, origin, search_type, case_insensitive)
     logger.dbg("search pattern", pattern)
-    -- Opt-in set by the search buttons, which run us wrapped by Trapper
-    local cancellable = self.cancellable_search
-    self.cancellable_search = nil
     local function find_text()
         return self:findText(pattern, origin, self.direction, search_type, case_insensitive)
     end
     local result
-    if cancellable then
-        local Trapper = require("ui/trapper")
-        local info = InfoMessage:new{ text = _("Searching… (tap to cancel)"), show_delay = 0.5 }
-        -- To tell a dismissal from a subprocess that could not be started: Trapper
-        -- resumes us from inside onCloseWidget, while info is still in the window stack.
-        local dismissed
-        info.onCloseWidget = function(this)
-            dismissed = true
-            InfoMessage.onCloseWidget(this)
+    local Trapper = require("ui/trapper")
+    if Trapper:isWrapped() then -- as done by the search buttons
+        local TrapWidget = require("ui/widget/trapwidget")
+        -- No text yet: it stays invisible for a moment, so fast searches don't flash it
+        local info = TrapWidget:new{}
+        local function show_message()
+            info.text = _("Searching… (tap to cancel)")
+            info.invisible = nil
+            info:init()
+            info:onShow()
         end
+        local dismissed
         -- Swallow a double tap or key press made before the message can be seen
-        for _, handler in ipairs{ "onTapClose", "onAnyKeyPressed" } do
-            info[handler] = function(this)
-                if this.invisible then return true end
-                return InfoMessage[handler](this)
-            end
+        info._dismissAndResend = function(this, ...)
+            if this.invisible then return true end
+            dismissed = true
+            return TrapWidget._dismissAndResend(this, ...)
+        end
+        -- But don't ignore a Close event, sent to all widgets on quit
+        info.onClose = function(this)
+            dismissed = true
+            return TrapWidget._dismissAndResend(this)
         end
         UIManager:show(info)
+        UIManager:scheduleIn(0.5, show_message)
         local completed, res = Trapper:dismissableRunInSubprocess(find_text, info)
+        UIManager:unschedule(show_message)
         if not completed and dismissed then
+            -- We are called from the TrapWidget, which closes itself when we return
             return nil, true
         end
-        info.dismiss_callback = nil
         UIManager:close(info)
         result = res
     end
