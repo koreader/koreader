@@ -178,7 +178,8 @@ function Device:init()
             elseif ev.code == C.APP_CMD_LOST_FOCUS
                 or ev.code == C.APP_CMD_TERM_WINDOW then
                 this.device.input:resetState()
-            elseif ev.code == C.APP_CMD_CONFIG_CHANGED then
+            elseif ev.code == C.APP_CMD_CONFIG_CHANGED
+                or ev.code == C.APP_CMD_WINDOW_RESIZED then -- some firmwares may only send this one
                 -- orientation and size changes
                 if android.screen.width ~= android.getScreenWidth()
                 or android.screen.height ~= android.getScreenHeight() then
