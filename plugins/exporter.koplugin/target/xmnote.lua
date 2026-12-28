@@ -191,6 +191,7 @@ function XMNoteExporter:createRequestBody(booknotes)
         reading = 2,
         complete = 3,
         abandoned = 4,
+        dnf = 4, -- use the same export value as On hold
     }
 
     local reading_status_changed_date

@@ -471,7 +471,7 @@ function FileChooser:getNextOrPreviousFileInFolder(curr_file, prev)
         if is_curr_file_found then
             local file = item_table[idx + step]
             if file and file.is_file and DocumentRegistry:hasProvider(file.path)
-                    and BookList.getBookStatus(file.path) ~= "complete" then
+                    and not BookList.isFinishedOrAbandoned(BookList.getBookStatus(file.path)) then
                 return file.path
             end
         end
