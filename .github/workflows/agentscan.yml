@@ -1,0 +1,45 @@
+name: AgentScan
+
+# Labels pull requests whose author's public GitHub activity looks automated.
+# This is a heuristic about the account, not about the pull request itself:
+# see doc/Collaborating_with_Git.md.
+
+on:
+  # NOTE: pull_request_target runs with a token that can label pull requests
+  # from forks. That is safe here only because nothing from the pull request
+  # is checked out or executed: keep it that way.
+  pull_request_target:
+    types:
+      - opened
+
+permissions: {}
+
+jobs:
+
+  agentscan:
+    name: Scan contributor activity
+    if: >-
+      github.repository == 'koreader/koreader' &&
+      github.run_attempt == 1 &&
+      github.event.pull_request.user.type != 'Bot' &&
+      github.event.pull_request.author_association != 'COLLABORATOR' &&
+      github.event.pull_request.author_association != 'MEMBER' &&
+      github.event.pull_request.author_association != 'OWNER'
+    runs-on: ubuntu-slim
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+    steps:
+      - name: AgentScan
+        continue-on-error: true
+        # Third-party action with write access.
+        uses: MatteoGabriele/agentscan-action@cf04c35d68aaf0f556a82d91f02d455a6e6d8823 # v2.8.1
+        with:
+          github-token: ${{ github.token }}
+          mode: labels
+          scan-pull-requests: true
+          scan-issues: false
+          auto-close: false
+          honeypot: false
+          trusted-author-associations: collaborator,member,owner

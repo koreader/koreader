@@ -136,3 +136,29 @@ Go to your github page and issue pull request
 * Follow the project's existing code style and conventions.
 * Keep changes focused; one logical change per pull request.
 * Ensure the build and tests pass before submitting.
+
+## How a bug was found
+
+When you report or fix a bug, please state in the issue or pull request how it was found:
+
+* By a user of KOReader (no AI assistance)
+* By a user of KOReader (with AI assistance)
+* Not by a user of KOReader (e.g. by looking for bugs with an AI agent or in the code)
+
+Choose the last option if the bug was found by looking for bugs, even if it was reproduced on a device or in the emulator afterwards.
+"With AI assistance" means that someone ran into the bug while using KOReader, and AI helped with the rest, e.g. to find the cause, write the fix or write the report.
+
+Please also state whether it was reproduced, and where:
+
+* Yes, on a device (and which one)
+* Yes, in the emulator
+* No, only from reading the code
+
+Never claim a reproduction or a test that did not happen. A unit test alone does not count as a reproduction.
+
+All of these are welcome. The answers help us prioritize the bugs that people actually run into, and tell us how much testing is still needed.
+
+## Automated accounts
+
+New pull requests from outside contributors are scanned with [AgentScan](https://github.com/MatteoGabriele/agentscan), which may add an `agentscan:` label when the author's public GitHub activity looks automated.
+It is a heuristic about the account, not a judgment of the pull request, and it only tells the maintainers where to look more closely.

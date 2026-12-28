@@ -100,6 +100,29 @@ body:
     validations:
       required: true
 
+  - type: dropdown
+    id: reproduced
+    attributes:
+      label: Was the issue reproduced in KOReader?
+      options:
+        - Yes, on the device above
+        - Yes, in the emulator
+        - No, only from reading the code
+    validations:
+      required: true
+
+  - type: dropdown
+    id: found
+    attributes:
+      label: How was the issue found?
+      description: Choose the last option if the issue was found by looking for bugs, even if it was reproduced afterwards. This helps us prioritize the issues that people run into ([more information](/koreader/koreader/blob/master/doc/Collaborating_with_Git.md#how-a-bug-was-found)).
+      options:
+        - By a user of KOReader (no AI assistance)
+        - By a user of KOReader (with AI assistance)
+        - Not by a user of KOReader (e.g. by looking for bugs with an AI agent or in the code)
+    validations:
+      required: true
+
   - type: textarea
     id: crash-log
     attributes:
