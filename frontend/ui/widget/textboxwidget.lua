@@ -2274,6 +2274,12 @@ end
 
 --- Text selection with Hold
 
+local function isSpaceOrPunctuation(char)
+    return char:match("^[%s%p%c]$") ~= nil
+        or char == "\u{00A0}" or char == "\u{00AB}" or char == "\u{00BB}" -- nbsp, « and »
+        or (char >= "\u{2000}" and char <= "\u{206F}") -- General Punctuation
+end
+
 -- Allow selection of a single word at hold position
 function TextBoxWidget:onHoldWord(callback, ges)
     if not callback then return end
@@ -2620,6 +2626,43 @@ function TextBoxWidget:getNonXtextHighlightRects(text_start_idx, text_end_idx, s
         end
     end
     return rects
+end
+
+-- Returns the lines in view as lists of word rects (relative to this widget), for moving a cursor
+-- from word to word, or nil if not available.
+-- Words are the ones selected by getXtextHighlightIndices(), without spaces and punctuation.
+function TextBoxWidget:getWordRects()
+    if not self.use_xtext then return end
+    local lines = {}
+    local last_line_num = math.min(self.virtual_line_num + self.lines_per_page - 1, #self.vertical_string_list)
+    for line_num = self.virtual_line_num, last_line_num do
+        local line = self.vertical_string_list[line_num]
+        local words = {}
+        if line.end_offset then
+            self:_shapeLine(line)
+            local idx = line.offset
+            while idx <= line.end_offset do
+                local word_end_idx = idx
+                if not isSpaceOrPunctuation(self._xtext:getText(idx, idx)) then
+                    word_end_idx = select(2, self._xtext:getSelectedWordIndices(idx, idx, 50))
+                    word_end_idx = math.max(idx, math.min(word_end_idx, line.end_offset))
+                    -- What follows a single char word is included: drop it.
+                    if word_end_idx > idx and isSpaceOrPunctuation(self._xtext:getText(word_end_idx, word_end_idx)) then
+                        word_end_idx = word_end_idx - 1
+                    end
+                    local rect = self:getXtextHighlightRects(idx, word_end_idx, line_num, line_num)[1]
+                    if rect then
+                        table.insert(words, rect)
+                    end
+                end
+                idx = word_end_idx + 1
+            end
+        end
+        if #words > 0 then
+            table.insert(lines, words)
+        end
+    end
+    return lines
 end
 
 -- Returns true if the highlight has changed.
