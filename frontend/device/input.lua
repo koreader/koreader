@@ -1615,7 +1615,6 @@ function Input:waitEvent(now, deadline)
             -- If we have timers set, we need to honor them once we're done draining the input events.
             while self.timer_callbacks[1] do
                 -- Choose the earliest deadline between the next timer deadline, and our full timeout deadline.
-                local deadline_is_timer = false
                 local with_timerfd = false
                 local poll_deadline
                 -- If the timer's deadline is handled via timerfd, that's easy
@@ -1627,11 +1626,9 @@ function Input:waitEvent(now, deadline)
                     if not deadline then
                         -- If we don't actually have a full timeout deadline, just honor the timer's.
                         poll_deadline = self.timer_callbacks[1].deadline
-                        deadline_is_timer = true
                     else
                         if self.timer_callbacks[1].deadline < deadline then
                             poll_deadline = self.timer_callbacks[1].deadline
-                            deadline_is_timer = true
                         else
                             poll_deadline = deadline
                         end
@@ -1670,16 +1667,9 @@ function Input:waitEvent(now, deadline)
                         -- and it also means that we're guaranteed to have reached its deadline.
                         consume_callback = true
                     elseif not with_timerfd then
-                        -- On systems where the timerfd backend is *NOT* in use, we have a few more cases to handle...
-                        if deadline_is_timer then
-                            -- We're only guaranteed to have blown the timer's deadline
-                            -- when our actual select deadline *was* the timer's!
-                            consume_callback = true
-                        elseif time.now() >= self.timer_callbacks[1].deadline then
-                            -- But if it was a task deadline instead, we to have to check the timer's against the current time,
-                            -- to double-check whether we blew it or not.
-                            consume_callback = true
-                        end
+                        -- On systems where the timerfd backend is *NOT* in use, the backend may have returned early (e.g., SDL),
+                        -- or we may have hit a task deadline instead, so check the timer's deadline against the clock.
+                        consume_callback = time.now() >= self.timer_callbacks[1].deadline
                     end
 
                     if consume_callback then
