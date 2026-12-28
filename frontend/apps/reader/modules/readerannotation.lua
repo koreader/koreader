@@ -161,12 +161,14 @@ function ReaderAnnotation:onReadSettings(config)
     end
     if self.ui.rolling then
         -- XPointers may no longer point to the highlighted text if the book file has been modified
-        local doc_mod_time = config:readSetting("doc_mod_time")
-        if doc_mod_time == nil then
-            config:saveSetting("doc_mod_time", self.document.mod_time)
-        elseif doc_mod_time ~= self.document.mod_time then
+        -- (check its size, as the modification time may change even if the content has not)
+        local doc_size = lfs.attributes(self.document.file, "size")
+        local previous_doc_size = config:readSetting("doc_size")
+        if previous_doc_size == nil then
+            config:saveSetting("doc_size", doc_size)
+        elseif previous_doc_size ~= doc_size then
             self.ui:registerPostReaderReadyCallback(function()
-                self:relocateHighlights()
+                self:relocateHighlights(doc_size)
             end)
         end
     end
@@ -437,7 +439,7 @@ function ReaderAnnotation:findRelocatedHighlights(misplaced)
     return relocated
 end
 
-function ReaderAnnotation:relocateHighlights()
+function ReaderAnnotation:relocateHighlights(doc_size)
     if self.ui.rolling.using_non_normalized_xpointers and self.ui.doc_settings:nilOrFalse("cre_keep_old_dom_version") then
         -- ReaderRolling:checkXPointersAndProposeDOMVersionUpgrade() is about to check and migrate
         -- the current xpointers: wait for this upgrade to be done or declined.
@@ -467,7 +469,7 @@ function ReaderAnnotation:relocateHighlights()
             })
         end
         self:updateAnnotations(true) -- page numbers may have changed, even with valid xpointers
-        self.ui.doc_settings:saveSetting("doc_mod_time", self.document.mod_time)
+        self.ui.doc_settings:saveSetting("doc_size", doc_size)
     end)
 end
 

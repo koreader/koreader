@@ -263,6 +263,17 @@ describe("ReaderAnnotation highlights relocation", function()
         assert.are.same({}, messages)
     end)
 
+    it("should not check highlights when only the modification time of the book file has changed", function()
+        highlight_text("has some bold words")
+        local previous_mod_time = readerui.document.mod_time
+        write_book(body)
+        local relocate_highlights = spy.on(ReaderAnnotation, "relocateHighlights")
+        open_book()
+        relocate_highlights:revert()
+        assert.are_not.equal(previous_mod_time, readerui.document.mod_time)
+        assert.spy(relocate_highlights).was_not_called()
+    end)
+
     it("should not search for highlights still in place in a modified book", function()
         highlight_text("has some bold words")
         write_book(body .. "<p>An appendix added to the book.</p>")
@@ -272,7 +283,7 @@ describe("ReaderAnnotation highlights relocation", function()
         assert.spy(find_relocated_highlights).was_not_called()
         assert.are.same({ "has some bold words" }, get_highlighted_texts())
         assert.are.same({}, messages)
-        assert.are.equal(mod_time, readerui.doc_settings:readSetting("doc_mod_time"))
+        assert.are.equal(lfs.attributes(filepath, "size"), readerui.doc_settings:readSetting("doc_size"))
     end)
 
     it("should relocate a highlight when text has been added before it", function()
@@ -286,7 +297,7 @@ describe("ReaderAnnotation highlights relocation", function()
         assert.are.equal(readerui.document:getEPubCFIRangeFromXPointers(item.pos0, item.pos1), item.epubcfi)
         assert.are.same({ "has some bold words" }, get_highlighted_texts())
         assert_message(1, 0)
-        assert.are.equal(mod_time, readerui.doc_settings:readSetting("doc_mod_time"))
+        assert.are.equal(lfs.attributes(filepath, "size"), readerui.doc_settings:readSetting("doc_size"))
     end)
 
     it("should relocate a highlight spanning multiple paragraphs", function()
@@ -399,12 +410,12 @@ describe("ReaderAnnotation highlights relocation", function()
 
     it("should wait for a proposed DOM version upgrade", function()
         local pos0 = highlight_text("has some bold words").pos0
-        local previous_mod_time = mod_time
+        local previous_size = lfs.attributes(filepath, "size")
         readerui.doc_settings:saveSetting("cre_dom_version", readerui.document:getOldestDomVersion())
         write_book(intro .. body)
         open_book()
         assert.are.equal(pos0, readerui.annotation.annotations[1].pos0)
-        assert.are.equal(previous_mod_time, readerui.doc_settings:readSetting("doc_mod_time"))
+        assert.are.equal(previous_size, readerui.doc_settings:readSetting("doc_size"))
     end)
 
     it("should leave a highlight alone when its text has been edited", function()
@@ -420,13 +431,27 @@ describe("ReaderAnnotation highlights relocation", function()
 
     it("should try again at next opening when the search has been cancelled", function()
         local pos0 = highlight_text("has some bold words").pos0
-        local previous_mod_time = mod_time
+        local previous_size = lfs.attributes(filepath, "size")
         write_book(intro .. body)
         is_search_completed = false
         open_book()
         assert.are.equal(pos0, readerui.annotation.annotations[1].pos0)
-        assert.are.equal(previous_mod_time, readerui.doc_settings:readSetting("doc_mod_time"))
+        assert.are.equal(previous_size, readerui.doc_settings:readSetting("doc_size"))
         is_search_completed = true
+        open_book()
+        assert.are.same({ "has some bold words" }, get_highlighted_texts())
+    end)
+
+    it("should check again at next opening when the book file has been modified during the search", function()
+        highlight_text("has some bold words")
+        write_book(intro .. body)
+        local findRelocatedHighlights = ReaderAnnotation.findRelocatedHighlights
+        stub(ReaderAnnotation, "findRelocatedHighlights", function(...)
+            write_book(intro .. intro .. body)
+            return findRelocatedHighlights(...)
+        end)
+        open_book()
+        ReaderAnnotation.findRelocatedHighlights:revert()
         open_book()
         assert.are.same({ "has some bold words" }, get_highlighted_texts())
     end)
