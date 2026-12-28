@@ -208,6 +208,11 @@ function SortWidget:init()
                 self:onGoToPage(1)
             end
         end,
+        hold_callback = function()
+            if self.marked > 0 then
+                self:moveItem(1 - self.marked) -- move to pos 1
+            end
+        end,
         bordersize = 0,
         radius = 0,
         show_parent = self,
@@ -220,6 +225,11 @@ function SortWidget:init()
                 self:moveItem(1)
             else
                 self:onGoToPage(self.pages)
+            end
+        end,
+        hold_callback = function()
+            if self.marked > 0 then
+                self:moveItem(#self.item_table - self.marked) -- move to last pos
             end
         end,
         bordersize = 0,
