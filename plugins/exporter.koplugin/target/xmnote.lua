@@ -190,7 +190,8 @@ function XMNoteExporter:createRequestBody(booknotes)
     local reading_status_map = {
         reading = 2,
         complete = 3,
-        abandoned = 4,
+        abandoned = 5, -- On hold (搁置)
+        dnf = 4, -- Abandoned (弃读)
     }
 
     local reading_status_changed_date

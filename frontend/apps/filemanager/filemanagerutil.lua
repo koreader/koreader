@@ -115,34 +115,65 @@ function filemanagerutil.saveSummary(doc_settings_or_file, summary)
     return doc_settings_or_file
 end
 
--- Generate all book status file dialog buttons in a row
-function filemanagerutil.genStatusButtonsRow(doc_settings_or_file, caller_callback)
+local function getStatusAction(doc_settings_or_file, caller_callback)
     local file, summary, status
     if type(doc_settings_or_file) == "table" then
         file = doc_settings_or_file:readSetting("doc_path")
         summary = doc_settings_or_file:readSetting("summary") or {}
-        status = summary.status
+        status = BookList.normalizeReadingStatus(summary.status)
     else
         file = doc_settings_or_file
         summary = {}
         status = BookList.getBookStatus(file)
     end
-    local function genStatusButton(to_status)
+    local function setStatus(to_status)
+        summary.status = to_status
+        filemanagerutil.saveSummary(doc_settings_or_file, summary)
+        BookList.setBookInfoCacheProperty(file, "status", to_status)
+        caller_callback()
+    end
+    return status, setStatus
+end
+
+local function genStatusButtonsRow(genButton)
+    local buttons = {}
+    for i, status in ipairs(BookList.getBookStatuses()) do
+        buttons[i] = genButton(status)
+    end
+    return buttons
+end
+
+-- Keep the flat row API for user patches and plugins that build their own dialogs.
+function filemanagerutil.genStatusButtonsRow(doc_settings_or_file, caller_callback)
+    local status, setStatus = getStatusAction(doc_settings_or_file, caller_callback)
+    return genStatusButtonsRow(function(to_status)
         return {
             text = BookList.getBookStatusString(to_status, false, true) .. (status == to_status and "  ✓" or ""),
             enabled = status ~= to_status,
-            callback = function()
-                summary.status = to_status
-                filemanagerutil.saveSummary(doc_settings_or_file, summary)
-                BookList.setBookInfoCacheProperty(file, "status", to_status)
-                caller_callback()
-            end,
+            callback = function() setStatus(to_status) end,
         }
-    end
+    end)
+end
+
+function filemanagerutil.genStatusButton(doc_settings_or_file, caller, caller_callback)
+    local status, setStatus = getStatusAction(doc_settings_or_file, caller_callback)
     return {
-        genStatusButton("reading"),
-        genStatusButton("abandoned"),
-        genStatusButton("complete"),
+        id = "book_status",
+        text = BookList.getBookStatusString(status, false, true) .. " ▾",
+        callback = function()
+            local ButtonSelector = require("ui/widget/buttonselector")
+            local dimen = caller.file_dialog:getButtonById("book_status").dimen
+            local width = math.floor(dimen.w * 0.6)
+            UIManager:show(ButtonSelector:new{
+                values = BookList.getStatusSelectorValues(),
+                current_value = status,
+                width = width,
+                anchor = function()
+                    return { y = dimen.y, w = width, h = dimen.h }, true
+                end,
+                callback = setStatus,
+            })
+        end,
     }
 end
 
@@ -169,11 +200,7 @@ function filemanagerutil.genMultipleStatusButtonsRow(files, caller_callback, but
             end,
         }
     end
-    return {
-        genStatusButton("reading"),
-        genStatusButton("abandoned"),
-        genStatusButton("complete"),
-    }
+    return genStatusButtonsRow(genStatusButton)
 end
 
 -- Generate "Reset" file dialog button
