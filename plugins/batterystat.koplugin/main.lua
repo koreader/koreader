@@ -107,6 +107,12 @@ end
 local BatteryStat = {
     settings = LuaSettings:open(BatteryStatWidget.settings_file),
     kv_page = nil,
+    -- The ongoing charge, nil when unplugged. It is only shown, i.e., it only replaces self.charging, once the battery
+    -- level has gone up since the device was plugged in.
+    -- As nothing is counted while KO is turned off, a charge also remembers the battery levels at which it started
+    -- (from), and at which the device was last plugged in (plugged) and unplugged (to).
+    charge = nil,
+    previous_charging = nil,
 }
 
 function BatteryStat:init()
@@ -124,18 +130,34 @@ function BatteryStat:init()
     self.was_suspending = false
     -- Whether the device was charging before current timestamp.
     self.was_charging = PowerD:isCharging()
-    if self.was_charging then
-        self:reset(true, false)
-    end
-    -- Check if the battery was charging when KO was turned off.
+    -- Check what happened to the battery while KO was turned off.
+    local percentage = self.awake_state.percentage
     local battery_before_off = self.settings:readSetting("awake_state")
-    if battery_before_off and battery_before_off.percentage
-        and self.awake_state.percentage > battery_before_off.percentage then
+    local percentage_before_off = battery_before_off and battery_before_off.percentage or percentage
+    -- Don't count what was charged in the meantime, as we don't know how long it took.
+    local charged = math.max(0, percentage - percentage_before_off)
+    local charge = self.settings:readSetting("charge")
+    if charge and charge.from and charge.plugged then
+        -- It was charging. It is still the same charge, unless the device has been unplugged since.
+        self.charge = Usage:new(charge)
+        self.charge.from = self.charge.from + charged
+        self.previous_charging = Usage:new(self.settings:readSetting("previous_charging"))
+        self:updateCharging(percentage_before_off + charged)
+        if not self.was_charging or percentage < percentage_before_off then
+            self:endCharge(percentage_before_off + charged)
+        end
+    elseif not self.was_charging and charged > 0 then
+        self.charging.to = nil
         self:reset(false, true)
+    end
+    if self.was_charging and not self.charge then
+        self:startCharge(math.min(percentage, percentage_before_off))
+        self.charge.from = self.charge.from + charged
     end
 end
 
 function BatteryStat:onFlushSettings()
+    self:accumulate()
     self.settings:reset({
         charging = self.charging,
         discharging = self.discharging,
@@ -143,6 +165,8 @@ function BatteryStat:onFlushSettings()
         sleeping = self.sleeping,
         charging_state = self.charging_state,
         awake_state = self.awake_state,
+        charge = self.charge,
+        previous_charging = self.previous_charging,
     })
     self.settings:flush()
 end
@@ -157,7 +181,11 @@ function BatteryStat:accumulate()
     end
     if self.was_charging then
         -- Decharging to charging.
-        self.charging:append(self.charging_state)
+        local charge, curr = self.charge, State:new()
+        charge.time = charge.time + curr.timestamp - self.charging_state.timestamp
+        charge.from = math.min(charge.from, curr.percentage)
+        charge.percentage = math.max(charge.percentage, curr.percentage - charge.from)
+        self:updateCharging(curr.percentage)
     else
         self.discharging:append(self.charging_state)
     end
@@ -179,18 +207,46 @@ function BatteryStat:onResume()
     self.was_suspending = false
 end
 
+function BatteryStat:updateCharging(percentage)
+    local has_charged = self.charge.percentage > 0 and percentage > self.charge.plugged
+    self.charging = has_charged and self.charge or self.previous_charging
+end
+
+function BatteryStat:startCharge(percentage)
+    local last = self.charging
+    -- Plugged in again right after the last charge, e.g., because of a loose cable: it is still the same one.
+    local is_same = last.to and math.abs(percentage - last.to) <= 1
+    self.charge = Usage:new{
+        percentage = is_same and last.percentage or 0,
+        time = is_same and last.time or 0,
+        from = is_same and last.from or percentage,
+        plugged = percentage,
+    }
+    self.previous_charging = last
+end
+
+function BatteryStat:endCharge(percentage)
+    -- If nothing was charged, do as if the device had never been plugged in.
+    if percentage > self.charge.plugged then
+        self.charging.to = self.charging == self.charge and percentage or nil
+        self:reset(false, true)
+    end
+    self.charge = nil
+    self.previous_charging = nil
+end
+
 function BatteryStat:onCharging()
     if not self.was_charging then
-        self:reset(true, true)
         self:accumulate()
+        self:startCharge(self.charging_state.percentage)
     end
     self.was_charging = true
 end
 
 function BatteryStat:onNotCharging()
     if self.was_charging then
-        self:reset(false, true)
         self:accumulate()
+        self:endCharge(self.charging_state.percentage)
     end
     self.was_charging = false
 end
@@ -242,6 +298,9 @@ function BatteryStat:resetAll()
     self:reset(true, true)
     self.charging_state = State:new()
     self.awake_state = State:new()
+    if self.charge then
+        self:startCharge(self.charging_state.percentage)
+    end
 end
 
 function BatteryStat:restart()
