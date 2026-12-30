@@ -50,7 +50,7 @@ local OPDS = WidgetContainer:extend{
         },
         {
             title = "Wolne Lektury (Polish)",
-            url = "https://wolnelektury.pl/opds",
+            url = "https://wolnelektury.pl/opds/",
         },
     },
 }
