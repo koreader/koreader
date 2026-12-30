@@ -12,6 +12,13 @@ describe("Book status", function()
         BookList.resetBookInfoCache(file)
     end)
 
+    it("treats previously opened books without a summary or status as reading", function()
+        BookList.setBookInfoCache(file, LuaSettings:wrap{})
+        assert.are.equal("reading", BookList.getBookStatus(file))
+        BookList.setBookInfoCache(file, LuaSettings:wrap{ summary = { rating = 4 } })
+        assert.are.equal("reading", BookList.getBookStatus(file))
+    end)
+
     it("skips finished and abandoned books in both directions, but keeps on-hold books", function()
         local FileChooser = require("ui/widget/filechooser")
         local items = {}
