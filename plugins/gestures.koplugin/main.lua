@@ -295,6 +295,7 @@ local Gestures = WidgetContainer:extend{
     app = nil,
     gestures = nil,
     defaults = nil,
+    zones = nil,
     has_multitouch = Device:hasMultitouch(),
 }
 
@@ -360,11 +361,12 @@ end
 
 function Gestures:init()
     self.app = self.app or (self.ui.document == nil and Gestures.apps.gesture_fm or Gestures.apps.gesture_reader)
+    self.zones = {}
     self:loadSettings()
     Dispatcher:init()
     if self.app.is_ui_root then
         self.ui.menu:registerToMainMenu(self)
-        self:initGesture()
+        self:attach(self.ui)
         -- Overload InputContainer's stub to allow it to recognize "always active" gestures
         InputContainer.isGestureAlwaysActive = function(this, ges, multiswipe_directions)
             return self:isGestureAlwaysActive(ges, multiswipe_directions)
@@ -435,7 +437,31 @@ function Gestures:loadSettings()
     end
 end
 
+function Gestures:attach(ui)
+    local zones = {}
+    for ges, _ in pairs(gestures_list) do
+        self:setupGesture(ui, zones, ges)
+    end
+    logger.dbg("Attaching gestures to UI", self.app.key, "->", ui.name or ui.id or tostring(ui))
+    ui:registerTouchZones(zones)
+    table.insert(self.zones, { ui = ui, zones = zones })
+end
+
+function Gestures:detach(ui)
+    local remaining = {}
+    for _, item in ipairs(self.zones) do
+        if ui == nil or ui == item.ui then
+            logger.dbg("Detaching gestures from UI", self.app.key, "-/->", item.ui.name or item.ui.id or tostring(item.ui))
+            item.ui:unRegisterTouchZones(item.zones)
+        else
+            table.insert(remaining, item)
+        end
+    end
+    self.zones = remaining
+end
+
 function Gestures:onCloseWidget()
+    self:detach()
     if self.app.is_ui_root then
         -- Restore the stub implementation on teardown, to avoid pinning a stale instance of ourselves
         InputContainer.isGestureAlwaysActive = InputContainer._isGestureAlwaysActive
@@ -746,7 +772,7 @@ function Gestures:onShowGestureOverview()
     add_section("tap_corner")
     add_section("hold_corner")
     add_section("one_finger_swipe")
-    if self.ui.disable_double_tap ~= true then
+    if not self.ui or self.ui.disable_double_tap ~= true then
         add_section("double_tap")
     end
     if self.has_multitouch then
@@ -1020,7 +1046,7 @@ function Gestures:addToMainMenu(menu_items)
                 sub_item_table = self:genSubItemTable(section_items.one_finger_swipe),
             }),
             prepare_section_item("double_tap", {
-                enabled_func = function() return self.ui.disable_double_tap ~= true end,
+                enabled_func = function() return not self.ui or self.ui.disable_double_tap ~= true end,
                 sub_item_table = self:genSubItemTable(section_items.double_tap),
             }),
         },
@@ -1064,13 +1090,7 @@ function Gestures:addToMainMenu(menu_items)
     if self.app.is_ui_root then self:addIntervals(menu_items) end
 end
 
-function Gestures:initGesture()
-    for ges, _ in pairs(gestures_list) do
-        self:setupGesture(ges)
-    end
-end
-
-function Gestures:setupGesture(ges)
+function Gestures:setupGesture(ui, target_list, ges)
     local ges_group, ges_type
     local zone
     local direction, distance
@@ -1325,39 +1345,38 @@ function Gestures:setupGesture(ges)
     else return
     end
     local app_overrides = self.app.overrides[ges] or self.app.overrides[ges_group] or self.app.overrides[ges_type]
-    self:registerGesture(ges, ges_type, zone, app_overrides, direction, distance)
+    table.insert(target_list, self:registerGesture(ui, ges, ges_type, zone, app_overrides, direction, distance))
     -- make dummy zone to disable panning and panning_release when gesture is swipe
     if ges_type == "swipe" and ges ~= "short_diagonal_swipe" then
         local pan_gesture = ges.."_pan"
         local pan_release_gesture = ges.."_pan_release"
-        self:registerGesture(pan_gesture, "pan", zone, self.app.overrides.swipe_pan, direction, distance)
-        self:registerGesture(pan_release_gesture, "pan_release", zone, self.app.overrides.swipe_pan_release, direction, distance)
+        table.insert(target_list, self:registerGesture(ui, pan_gesture, "pan", zone, self.app.overrides.swipe_pan, direction, distance))
+        table.insert(target_list, self:registerGesture(ui, pan_release_gesture, "pan_release", zone, self.app.overrides.swipe_pan_release, direction, distance))
     end
 end
 
-function Gestures:registerGesture(ges, ges_type, zone, overrides, direction, distance)
+function Gestures:registerGesture(ui, ges, ges_type, zone, overrides, direction, distance)
     local id = self.app.is_ui_root and ges or self.app.key .. "/" .. ges
-    self.ui:registerTouchZones({
-        {
-            id = id,
-            ges = ges_type,
-            screen_zone = zone,
-            handler = function(gest)
-                if distance == "short" and gest.distance > Screen:scaleBySize(300) then return end
-                if direction and not direction[gest.direction] then return end
+    local zone = {
+        id = id,
+        ges = ges_type,
+        screen_zone = zone,
+        handler = function(gest)
+            if distance == "short" and gest.distance > Screen:scaleBySize(300) then return end
+            if direction and not direction[gest.direction] then return end
 
-                if ges == "multiswipe" then
-                    return self:multiswipeAction(gest.multiswipe_directions, gest)
-                end
+            if ges == "multiswipe" then
+                return self:multiswipeAction(ui, gest.multiswipe_directions, gest)
+            end
 
-                return self:gestureAction(ges, gest)
-            end,
-            overrides = overrides,
-        },
-    })
+            return self:gestureAction(ui, ges, gest)
+        end,
+        overrides = overrides,
+    }
+    return zone
 end
 
-function Gestures:gestureAction(action, ges)
+function Gestures:gestureAction(ui, action, ges)
     if G_reader_settings:isTrue("gestures_migrated") then
         UIManager:show(InfoMessage:new{
             text = _("Gestures have been upgraded. You may now set more than one action per gesture."),
@@ -1371,7 +1390,7 @@ function Gestures:gestureAction(action, ges)
         or (ges.ges == "hold" and Gestures.ignore_hold_corners) then
         return
     else
-        self.ui:handleEvent(Event:new("HandledAsSwipe"))
+        ui:handleEvent(Event:new("HandledAsSwipe"))
         local exec_props = { gesture = ges }
         if action_list.settings and action_list.settings.anchor_quickmenu then
             exec_props.qm_anchor = ges.end_pos or ges.pos
@@ -1381,7 +1400,7 @@ function Gestures:gestureAction(action, ges)
     return true
 end
 
-function Gestures:multiswipeAction(multiswipe_directions, ges)
+function Gestures:multiswipeAction(ui, multiswipe_directions, ges)
     if Gestures.multiswipes_enabled == nil then
         UIManager:show(ConfirmBox:new{
             text = _("You have just performed your first multiswipe gesture.") .."\n\n".. multiswipes_info_text,
@@ -1400,7 +1419,7 @@ function Gestures:multiswipeAction(multiswipe_directions, ges)
     else
         if not Gestures.multiswipes_enabled then return end
         local multiswipe_gesture_name = "multiswipe_"..Gestures.safeMultiswipeName(multiswipe_directions)
-        return self:gestureAction(multiswipe_gesture_name, ges)
+        return self:gestureAction(ui, multiswipe_gesture_name, ges)
     end
 end
 
