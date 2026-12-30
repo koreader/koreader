@@ -186,13 +186,16 @@ function Migration.migrateGestures(caller)
         end
     end
 
-    local custom_multiswipes_path = DataStorage:getSettingsDir().."/multiswipes.lua"
-    local custom_multiswipes = LuaData:open(custom_multiswipes_path, "MultiSwipes")
-    local custom_multiswipes_table = custom_multiswipes:readSetting("multiswipes")
-    if custom_multiswipes_table then
-        for k, v in pairs(custom_multiswipes_table) do
-            local multiswipe = "multiswipe_" .. caller.safeMultiswipeName(v)
-            caller.settings.data.custom_multiswipes[multiswipe] = true
+    if not G_reader_settings:isTrue("gestures_migrated") then
+        local custom_multiswipes_path = DataStorage:getSettingsDir().."/multiswipes.lua"
+        local custom_multiswipes = LuaData:open(custom_multiswipes_path, "MultiSwipes")
+        local custom_multiswipes_table = custom_multiswipes:readSetting("multiswipes")
+        if custom_multiswipes_table then
+            logger.dbg("Migrate old custom multiswipes")
+            for k, v in pairs(custom_multiswipes_table) do
+                local multiswipe = "multiswipe_" .. caller.safeMultiswipeName(v)
+                caller.settings.data.custom_multiswipes[multiswipe] = true
+            end
         end
     end
 
