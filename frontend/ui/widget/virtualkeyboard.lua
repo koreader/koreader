@@ -29,6 +29,24 @@ local keyboard_state = {
 
 local DEFAULT_LABEL_SIZE = 22
 
+-- Label of the extra key that hands typing over to the Android system keyboard.
+-- Defined here so VirtualKey and VirtualKeyboard agree on it.
+local SYSTEM_KEYBOARD_KEY_LABEL = "IME"
+
+-- Whether this build has the Android bridge to the system keyboard (IME).
+-- Only Android launchers that provide android.showSystemKeyboard do.
+local android_has_system_keyboard
+local function hasAndroidSystemKeyboard()
+    if android_has_system_keyboard == nil then
+        android_has_system_keyboard = false
+        if Device:isAndroid() then
+            local ok, mod = pcall(require, "android")
+            android_has_system_keyboard = ok and mod ~= nil and mod.showSystemKeyboard ~= nil
+        end
+    end
+    return android_has_system_keyboard
+end
+
 local VirtualKeyPopup
 
 local VirtualKey = InputContainer:extend{
@@ -164,6 +182,11 @@ function VirtualKey:init()
         self.hold_callback = function()
             self.ignore_key_release = true
             self.keyboard:scrollDown()
+        end
+    elseif self.label == SYSTEM_KEYBOARD_KEY_LABEL then
+        -- Hand typing over to the Android system keyboard (IME).
+        self.callback = function()
+            self.keyboard:onSwitchToSystemKeyboard()
         end
     else
         self.callback = function()
@@ -870,6 +893,9 @@ function VirtualKeyboard:init()
     local keyboard_layout = self.lang_to_keyboard_layout[lang] or self.lang_to_keyboard_layout["en"]
     local keyboard = require("ui/data/keyboardlayouts/" .. keyboard_layout)
     self.KEYS = keyboard.keys or {}
+    if hasAndroidSystemKeyboard() then
+        self:addSystemKeyboardKey()
+    end
     self.shiftmode_keys = keyboard.shiftmode_keys or {}
     self.symbolmode_keys = keyboard.symbolmode_keys or {}
     self.utf8mode_keys = keyboard.utf8mode_keys or {}
@@ -1021,6 +1047,55 @@ end
 function VirtualKeyboard:hideKeyboard()
     if self:isVisible() then
         self:setVisibility(false)
+    end
+end
+
+-- Add the "IME" key to the last key row, so the system keyboard can be used
+-- without enabling it for every text field. The row is rebuilt (the layout
+-- tables are shared with the other keyboard instances) and the spacebar is
+-- shortened to keep the row the same width.
+function VirtualKeyboard:addSystemKeyboardKey()
+    local row_index = #self.KEYS
+    local row = self.KEYS[row_index]
+    if not row then return end
+    for _, k in ipairs(row) do
+        if type(k) == "table" and k.label == SYSTEM_KEYBOARD_KEY_LABEL then
+            return -- already added
+        end
+    end
+    local widest_index, widest_width
+    for i, k in ipairs(row) do
+        local width = type(k) == "table" and k.width or 1
+        if width > (widest_width or 1) then
+            widest_index, widest_width = i, width
+        end
+    end
+    if not widest_index or widest_width < 2 then
+        return -- no spacebar to shrink, leave the layout alone
+    end
+    local new_row = {}
+    for i, k in ipairs(row) do
+        if i == widest_index then
+            local shorter = {}
+            for key, value in pairs(k) do
+                shorter[key] = value
+            end
+            shorter.width = widest_width - 1
+            table.insert(new_row, shorter)
+        else
+            table.insert(new_row, k)
+        end
+    end
+    table.insert(new_row, { label = SYSTEM_KEYBOARD_KEY_LABEL, width = 1.0 })
+    self.KEYS[row_index] = new_row
+end
+
+-- Hand the text entry over to the Android system keyboard (IME).
+-- InputText:showSystemKeyboard() hides this keyboard and starts mirroring the
+-- IME content into the text field.
+function VirtualKeyboard:onSwitchToSystemKeyboard()
+    if self.inputbox and self.inputbox.showSystemKeyboard then
+        self.inputbox:showSystemKeyboard()
     end
 end
 
