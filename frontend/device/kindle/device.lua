@@ -384,6 +384,20 @@ local function frameworkStopped()
     end
 end
 
+-- USBMS is delegated to the system's volumd by our launcher script (c.f., platform/kindle/koreader.sh),
+-- so we need volumd to be there...
+local function isMassStorageSupported()
+    return lfs.attributes("/etc/upstart/volumd.conf", "mode") == "file"
+        or lfs.attributes("/etc/init.d/volumd", "mode") == "file"
+end
+
+-- volumd is also what drives USBNet: when it's setup (as evidenced by the usb0 interface),
+-- handing the userstore over to it wouldn't export anything.
+-- NOTE: Not a static capability, because USBNet can be toggled while we run.
+local function isUsbNetEnabled()
+    return lfs.attributes("/sys/class/net/usb0", "mode") ~= nil
+end
+
 local Kindle = Generic:extend{
     model = "Kindle",
     isKindle = yes,
@@ -402,6 +416,8 @@ local Kindle = Generic:extend{
     canTurnFrontlightOff = yes,
     -- NOTE: Via powerd.toggleSuspend
     canSuspend = yes,
+    canToggleMassStorage = isMassStorageSupported() and yes or no,
+    isUsbNetEnabled = isUsbNetEnabled,
     home_dir = "/mnt/us",
     -- New devices are REAGL-aware, default to REAGL
     isREAGL = yes,
@@ -735,14 +751,20 @@ function Kindle:setDateTime(year, month, day, hour, min, sec)
 end
 
 function Kindle:usbPlugIn()
-    -- NOTE: We cannot support running in USBMS mode (we cannot, we live on the partition being exported!).
-    --       But since that's the default state of the Kindle system, we have to try to make nice...
-    --       To that end, we're currently SIGSTOPping volumd to inhibit the system's USBMS mode handling.
-    --       It's not perfect (e.g., if the system is setup for USBMS and not USBNet,
-    --       the frontlight will be turned off when plugged in), but it at least prevents users from completely
-    --       shooting themselves in the foot (c.f., https://github.com/koreader/koreader/issues/3220)!
-    --       On the upside, we don't have to bother waking up the WM to show us the USBMS screen :D.
+    -- NOTE: We cannot run *during* an USBMS session (we live on the partition being exported!).
+    --       So, the launcher SIGSTOPs volumd to inhibit the system's own USBMS handling while we run
+    --       (c.f., https://github.com/koreader/koreader/issues/3220).
+    --       Instead, when the user requests it, we exit with a dedicated return code (86),
+    --       and the launcher hands the userstore back to volumd for the duration of the session,
+    --       before restarting us once it's remounted.
     -- NOTE: If the device is put in USBNet mode before we even start, everything's peachy, though :).
+    -- NOTE: This is only called on the hal's usbConfigured, so we know it's a computer, not a charger.
+    if not self:canToggleMassStorage() or self:isUsbNetEnabled() or self.screen_saver_mode then
+        return
+    end
+    -- Potentially start an USBMS session
+    local MassStorage = require("ui/elements/mass_storage")
+    MassStorage:start()
 end
 
 -- Hopefully, the event sources are fairly portable...
@@ -838,7 +860,12 @@ end
 function Kindle:exitingScreenSaver() end
 
 function Kindle:usbPlugOut()
-    -- NOTE: See usbPlugIn(), we don't have anything fancy to do here either.
+    if not self:canToggleMassStorage() then
+        return
+    end
+    -- Potentially dismiss the USBMS ConfirmBox
+    local MassStorage = require("ui/elements/mass_storage")
+    MassStorage:dismiss()
 end
 
 function Kindle:wakeupFromSuspend(ts)
@@ -888,11 +915,16 @@ function Kindle:setEventHandlers(uimgr)
     end
     UIManager.event_handlers.Charging = function()
         self:_beforeCharging()
-        self:usbPlugIn()
     end
     UIManager.event_handlers.NotCharging = function()
-        self:usbPlugOut()
         self:_afterNotCharging()
+    end
+    -- USB plug events with a data-aware host (i.e., the hal's usbConfigured & usbUnconfigured)
+    UIManager.event_handlers.UsbPlugIn = function()
+        self:usbPlugIn()
+    end
+    UIManager.event_handlers.UsbPlugOut = function()
+        self:usbPlugOut()
     end
     UIManager.event_handlers.WakeupFromSuspend = function(input_event)
         local arg = table.remove(self.input.fake_event_args[input_event])

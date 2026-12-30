@@ -128,6 +128,8 @@ local Device = {
     hasGSensor = no,
     isGSensorLocked = no,
     canToggleMassStorage = no,
+    -- Whether USB is currently set up for networking instead of storage (Kindle only, so far)
+    isUsbNetEnabled = no,
     canToggleChargingLED = no,
     _updateChargingLED = nil,
     canUseWAL = yes, -- requires mmap'ed I/O on the target FS
