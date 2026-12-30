@@ -48,6 +48,10 @@ local OPDS = WidgetContainer:extend{
             title = "Gallica (French)",
             url = "https://gallica.bnf.fr/opds",
         },
+        {
+            title = "Wolne Lektury (Polish)",
+            url = "https://wolnelektury.pl/opds/",
+        },
     },
 }
 
