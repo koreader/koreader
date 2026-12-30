@@ -277,7 +277,9 @@ function FileManagerCollection:onMenuHold(item)
             doc_settings_or_file = file
         end
     end
-    table.insert(buttons, filemanagerutil.genStatusButtonsRow(doc_settings_or_file, close_dialog_update_callback))
+    table.insert(buttons, {
+        filemanagerutil.genStatusButton(doc_settings_or_file, self, close_dialog_update_callback),
+    })
     table.insert(buttons, {}) -- separator
     table.insert(buttons, {
         filemanagerutil.genResetSettingsButton(doc_settings_or_file, close_dialog_update_callback, is_currently_opened),
@@ -517,7 +519,7 @@ function FileManagerCollection:showCollDialog()
                     util.tableRemoveValue(self, "match_table", "status", button_status)
                 else
                     util.tableSetValue(self, true, "match_table", "status", button_status)
-                    if util.tableSize(util.tableGetValue(self, "match_table", "status")) == 4 then -- all checked, no filter
+                    if util.tableSize(self.match_table.status) == #BookList.getBookStatuses(true) then
                         util.tableRemoveValue(self, "match_table", "status")
                     end
                 end
@@ -554,11 +556,14 @@ function FileManagerCollection:showCollDialog()
         {}, -- separator
         {
             genFilterByStatusButton("new"),
-            genFilterByStatusButton("reading"),
         },
         {
+            genFilterByStatusButton("reading"),
             genFilterByStatusButton("abandoned"),
+        },
+        {
             genFilterByStatusButton("complete"),
+            genFilterByStatusButton("dnf"),
         },
         {
             genFilterByMetadataButton("authors"),
@@ -1130,12 +1135,7 @@ function FileManagerCollection:showCollFilterStatusDialog(item)
     local coll_settings = ReadCollection.coll_settings[coll_name]
     UIManager:show(ButtonSelector:new{
         current_value = util.tableGetValue(coll_settings, "filter", "add", "status"),
-        values = {
-            { BookList.getBookStatusString("new"), "new" },
-            { BookList.getBookStatusString("reading"), "reading" },
-            { BookList.getBookStatusString("abandoned"), "abandoned" },
-            { BookList.getBookStatusString("complete"), "complete" },
-        },
+        values = BookList.getStatusSelectorValues(true),
         multi_choice = true,
         callback = function(value)
             if value then
