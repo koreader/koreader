@@ -19,6 +19,7 @@ local Screen = require("device").screen
 local SpinWidget = require("ui/widget/spinwidget")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local PluginShare = require("pluginshare")
 local ffiUtil = require("ffi/util")
 local logger = require("logger")
 local time = require("ui/time")
@@ -199,6 +200,7 @@ local Gestures = WidgetContainer:extend{
         gesture_fm = {
             key = "gesture_fm",
             menu_title = _("Gestures in file browser"),
+            is_ui_root = true,
             disable_action = {
                 tap_top_left_corner = true,
                 tap_top_right_corner = true,
@@ -227,6 +229,7 @@ local Gestures = WidgetContainer:extend{
         gesture_reader = {
             key = "gesture_reader",
             menu_title = _("Gestures in reader"),
+            is_ui_root = true,
             disable_action = {},
             hide_section = {},
             overrides = {
@@ -310,6 +313,31 @@ function Gestures.hasOldSettings()
     return false
 end
 
+function Gestures.defineApp(app)
+    assert(type(app.key) == "string", "App must have key")
+    assert(util.stringStartsWith(app.key, "gesture_"), "App key must start with 'gesture_'")
+    assert(Gestures.apps[app.key] == nil, "Gestures app already defined")
+    assert(type(app.menu_title) == "string", "App must have menu title")
+    if not app.disable_action then app.disable_action = {} end
+    if not app.hide_section then app.hide_section = {} end
+    if not app.overrides then app.overrides = {} end
+    Gestures.apps[app.key] = app
+    if Gestures.settings then
+        Gestures.migrate()
+        if not Gestures.data[app.key] then Gestures.data[app.key] = {} end
+    end
+    return app
+end
+
+function Gestures.migrate()
+    if Gestures.hasOldSettings() then
+        logger.info("Migrate old gestures")
+        local Migration = require("migration")
+        Migration.migrateGestures(Gestures)
+        Gestures.updated = true
+    end
+end
+
 -- If the gesture contains "toggle_touch_input" or "touch_input_on" actions, or is set "Always active" manually,
 -- mark it "always active" to make sure that InputContainer won't block it after the IgnoreTouchInput Event.
 function Gestures:isGestureAlwaysActive(ges, multiswipe_directions)
@@ -331,14 +359,16 @@ function Gestures:isGestureAlwaysActive(ges, multiswipe_directions)
 end
 
 function Gestures:init()
-    self.app = self.ui.document == nil and Gestures.apps.gesture_fm or Gestures.apps.gesture_reader
+    self.app = self.app or (self.ui.document == nil and Gestures.apps.gesture_fm or Gestures.apps.gesture_reader)
     self:loadSettings()
-    self.ui.menu:registerToMainMenu(self)
     Dispatcher:init()
-    self:initGesture()
-    -- Overload InputContainer's stub to allow it to recognize "always active" gestures
-    InputContainer.isGestureAlwaysActive = function(this, ges, multiswipe_directions)
-        return self:isGestureAlwaysActive(ges, multiswipe_directions)
+    if self.app.is_ui_root then
+        self.ui.menu:registerToMainMenu(self)
+        self:initGesture()
+        -- Overload InputContainer's stub to allow it to recognize "always active" gestures
+        InputContainer.isGestureAlwaysActive = function(this, ges, multiswipe_directions)
+            return self:isGestureAlwaysActive(ges, multiswipe_directions)
+        end
     end
 end
 
@@ -351,20 +381,16 @@ function Gestures:loadSettings()
             Gestures.settings.data = util.tableDeepCopy(Gestures.default_settings.data)
             Gestures.updated = true
         end
-        if Gestures.hasOldSettings() then
-            logger.info("Migrate old gestures")
-            local Migration = require("migration")
-            Migration.migrateGestures(Gestures)
-            Gestures.updated = true
-        end
+        Gestures.migrate()
         Gestures.rtl_applied = {}
         Gestures.data = Gestures.settings.data
+        if not Gestures.data[self.app.key] then Gestures.data[self.app.key] = {} end
         Gestures.custom_multiswipes = Gestures.data["custom_multiswipes"]
         Gestures.multiswipes_enabled = G_reader_settings:isTrue("multiswipes_enabled")
         Gestures.ignore_hold_corners = G_reader_settings:isTrue("ignore_hold_corners")
     end
 
-    self.defaults = Gestures.default_settings.data[self.app.key]
+    self.defaults = Gestures.default_settings.data[self.app.key] or {}
     self.gestures = Gestures.data[self.app.key]
 
     if Gestures.rtl_applied[self.app.key] then return end
@@ -410,8 +436,10 @@ function Gestures:loadSettings()
 end
 
 function Gestures:onCloseWidget()
-    -- Restore the stub implementation on teardown, to avoid pinning a stale instance of ourselves
-    InputContainer.isGestureAlwaysActive = InputContainer._isGestureAlwaysActive
+    if self.app.is_ui_root then
+        -- Restore the stub implementation on teardown, to avoid pinning a stale instance of ourselves
+        InputContainer.isGestureAlwaysActive = InputContainer._isGestureAlwaysActive
+    end
 end
 
 function Gestures:gestureTitleFunc(ges)
@@ -978,7 +1006,7 @@ function Gestures:addToMainMenu(menu_items)
                 enabled_func = function() return Gestures.multiswipes_enabled end,
             }),
             prepare_section_item("custom_multiswipes", {
-                sub_item_table = self:genCustomMultiswipeSubmenu(),
+                sub_item_table_func = function() return self:genCustomMultiswipeSubmenu() end,
                 enabled_func = function() return Gestures.multiswipes_enabled end,
                 separator = true,
             }),
@@ -1033,7 +1061,7 @@ function Gestures:addToMainMenu(menu_items)
         end,
     }
 
-    self:addIntervals(menu_items)
+    if self.app.is_ui_root then self:addIntervals(menu_items) end
 end
 
 function Gestures:initGesture()
@@ -1308,9 +1336,10 @@ function Gestures:setupGesture(ges)
 end
 
 function Gestures:registerGesture(ges, ges_type, zone, overrides, direction, distance)
+    local id = self.app.is_ui_root and ges or self.app.key .. "/" .. ges
     self.ui:registerTouchZones({
         {
-            id = ges,
+            id = id,
             ges = ges_type,
             screen_zone = zone,
             handler = function(gest)
@@ -1478,4 +1507,5 @@ function Gestures:onDispatcherActionValueChanged(action)
     end
 end
 
+PluginShare.Gestures = Gestures
 return Gestures
