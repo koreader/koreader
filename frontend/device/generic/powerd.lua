@@ -21,6 +21,13 @@ local BasePowerD = {
     fl_was_on = nil,                  -- whether the frontlight *was* on before suspend
 }
 
+function BasePowerD:extend(o)
+    o = o or {}
+    setmetatable(o, self)
+    self.__index = self
+    return o
+end
+
 function BasePowerD:new(o)
     o = o or {}
     setmetatable(o, self)
