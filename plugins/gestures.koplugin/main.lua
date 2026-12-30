@@ -609,6 +609,7 @@ function Gestures:multiswipeRecorder(touchmenu_instance)
     multiswipe_recorder = InputDialog:new{
         title = _("Multiswipe recorder"),
         input_hint = _("Make a multiswipe gesture"),
+        is_movable = false,
         buttons = {
             {
                 {
