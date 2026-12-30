@@ -78,8 +78,8 @@ local sub_item_table = {
                         end,
                     },
                     {
-                        text = _("For finished books"),
-                        help_text = _("When the device is locked and the current book has been marked as finished, both the cover and sleep screen message of the book will not be shown."),
+                        text = _("For finished and abandoned books"),
+                        help_text = _("When the device is locked and the current book has been marked as finished or abandoned, both the cover and sleep screen message of the book will not be shown."),
                         checked_func = function()
                             return G_reader_settings:isTrue("screensaver_exclude_finished_books")
                         end,
