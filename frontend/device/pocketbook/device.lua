@@ -202,6 +202,8 @@ function PocketBook:init()
             [-C.IV_KEY_MENU] = "Menu",
             [-C.IV_KEY_PREV] = "LPgBack",
             [-C.IV_KEY_NEXT] = "LPgFwd",
+            [-C.IV_KEY_PREV2] = "RPgBack",
+            [-C.IV_KEY_NEXT2] = "RPgFwd",
             [-C.IV_KEY_UP] = "Up",
             [-C.IV_KEY_DOWN] = "Down",
             [-C.IV_KEY_LEFT] = "Left",
@@ -982,6 +984,14 @@ local PocketBook1040 = PocketBook:extend{
     hasNaturalLight = yes,
 }
 
+-- PocketBook Q (5084)
+local PocketBook5084 = PocketBook:extend{
+    model = "PB5084",
+    display_dpi = 300,
+    hasNaturalLight = yes,
+    ota_model = "pocketbookhf",
+}
+
 local full_codename = PocketBook:getDeviceModel()
 
 -- Pocketbook codenames are all over the place:
@@ -1077,6 +1087,8 @@ elseif codename == "1030" then
     return PocketBook1030
 elseif codename == "1040" then
     return PocketBook1040
+elseif codename == "5084" then
+    return PocketBook5084
 elseif codename == "Color Lux" then
     return PocketBookColorLux
 else
