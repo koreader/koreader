@@ -189,7 +189,7 @@ function Migration.migrateGestures(caller)
     local custom_multiswipes_table = custom_multiswipes:readSetting("multiswipes")
     if custom_multiswipes_table then
         for k, v in pairs(custom_multiswipes_table) do
-            local multiswipe = "multiswipe_" .. caller:safeMultiswipeName(v)
+            local multiswipe = "multiswipe_" .. caller.safeMultiswipeName(v)
             caller.settings.data.custom_multiswipes[multiswipe] = true
         end
     end

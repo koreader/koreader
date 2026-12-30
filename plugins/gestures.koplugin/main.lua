@@ -27,21 +27,6 @@ local _ = require("gettext")
 local C_ = _.pgettext
 local T = ffiUtil.template
 
-local Gestures = WidgetContainer:extend{
-    -- static
-    name = "gestures",
-    settings_file = DataStorage:getSettingsDir() .. "/gestures.lua",
-    settings = nil,
-    data = nil, -- direct access to the settings table
-    custom_multiswipes = nil,
-    updated = false,
-
-    -- instance
-    gestures = nil,
-    defaults = nil,
-    has_multitouch = Device:hasMultitouch(),
-}
-
 local section_titles = {
     tap_corner          = _("Tap corner"),
     hold_corner         = _("Long-press on corner"),
@@ -191,10 +176,44 @@ local gestures_list = {
     multiswipe_southeast_northeast_northwest = "⬊ ⬈ ⬉",
 }
 
+local multiswipe_to_arrow = {
+    east = "➡",
+    west = "⬅",
+    north = "⬆",
+    south = "⬇",
+    northeast = "⬈",
+    northwest = "⬉",
+    southeast = "⬊",
+    southwest = "⬋",
+}
+
 local multiswipes_info_text = _([[
 Multiswipes allow you to perform complex gestures built up out of multiple swipe directions, never losing touch with the screen.
 
 These advanced gestures consist of either straight swipes or diagonal swipes. To ensure accuracy, they can't be mixed.]])
+
+local Gestures = WidgetContainer:extend{
+    -- static
+    name = "gestures",
+    settings_file = DataStorage:getSettingsDir() .. "/gestures.lua",
+    settings = nil,
+    data = nil, -- direct access to the settings table
+    custom_multiswipes = nil,
+    updated = false,
+
+    -- instance
+    gestures = nil,
+    defaults = nil,
+    has_multitouch = Device:hasMultitouch(),
+}
+
+function Gestures.safeMultiswipeName(multiswipe)
+    return multiswipe:gsub(" ", "_")
+end
+
+function Gestures.friendlyMultiswipeName(multiswipe)
+    return multiswipe:gsub("multiswipe", ""):gsub("_", " "):gsub("%S+", multiswipe_to_arrow)
+end
 
 -- If the gesture contains "toggle_touch_input" or "touch_input_on" actions, or is set "Always active" manually,
 -- mark it "always active" to make sure that InputContainer won't block it after the IgnoreTouchInput Event.
@@ -203,9 +222,9 @@ function Gestures:isGestureAlwaysActive(ges, multiswipe_directions)
     -- NOTE: This is a bit clunky, as ges comes from the list of registered touch zones,
     --       while multiswipe_directions comes from the actual input event.
     --       Alas, all our multiswipe gestures are handled by a single "multiswipe" zone.
-    if self.multiswipes_enabled then
+    if Gestures.multiswipes_enabled then
         if ges == "multiswipe" and multiswipe_directions then
-            ges = "multiswipe_" .. self:safeMultiswipeName(multiswipe_directions)
+            ges = "multiswipe_" .. Gestures.safeMultiswipeName(multiswipe_directions)
         end
     end
 
@@ -245,10 +264,10 @@ function Gestures:loadSettings()
         Gestures.rtl_applied = {}
         Gestures.data = Gestures.settings.data
         Gestures.custom_multiswipes = Gestures.data["custom_multiswipes"]
+        Gestures.multiswipes_enabled = G_reader_settings:isTrue("multiswipes_enabled")
+        Gestures.ignore_hold_corners = G_reader_settings:isTrue("ignore_hold_corners")
     end
 
-    self.ignore_hold_corners = G_reader_settings:isTrue("ignore_hold_corners")
-    self.multiswipes_enabled = G_reader_settings:isTrue("multiswipes_enabled")
     self.is_docless = self.ui.document == nil
     self.ges_mode = self.is_docless and "gesture_fm" or "gesture_reader"
     self.defaults = Gestures.default_settings.data[self.ges_mode]
@@ -302,7 +321,7 @@ function Gestures:onCloseWidget()
 end
 
 function Gestures:gestureTitleFunc(ges)
-    local title = gestures_list[ges] or self:friendlyMultiswipeName(ges)
+    local title = gestures_list[ges] or Gestures.friendlyMultiswipeName(ges)
     return T(_("%1   (%2)"), title, Dispatcher:menuTextFunc(self.gestures[ges], true)) -- honor cycle
 end
 
@@ -438,24 +457,6 @@ function Gestures:genMultiswipeMenu(get_list)
     return sub_item_table
 end
 
-local multiswipe_to_arrow = {
-    east = "➡",
-    west = "⬅",
-    north = "⬆",
-    south = "⬇",
-    northeast = "⬈",
-    northwest = "⬉",
-    southeast = "⬊",
-    southwest = "⬋",
-}
-function Gestures:friendlyMultiswipeName(multiswipe)
-    return multiswipe:gsub("multiswipe", ""):gsub("_", " "):gsub("%S+", multiswipe_to_arrow)
-end
-
-function Gestures:safeMultiswipeName(multiswipe)
-    return multiswipe:gsub(" ", "_")
-end
-
 function Gestures:multiswipeRecorder(touchmenu_instance)
     local multiswipe_recorder
     multiswipe_recorder = InputDialog:new{
@@ -519,8 +520,8 @@ function Gestures:multiswipeRecorder(touchmenu_instance)
     }
 
     function multiswipe_recorder:onMultiswipe(arg, ges)
-        multiswipe_recorder._raw_multiswipe = "multiswipe_" .. Gestures:safeMultiswipeName(ges.multiswipe_directions)
-        multiswipe_recorder:setInputText(Gestures:friendlyMultiswipeName(ges.multiswipe_directions))
+        multiswipe_recorder._raw_multiswipe = "multiswipe_" .. Gestures.safeMultiswipeName(ges.multiswipe_directions)
+        multiswipe_recorder:setInputText(Gestures.friendlyMultiswipeName(ges.multiswipe_directions))
     end
 
     UIManager:show(multiswipe_recorder)
@@ -540,7 +541,7 @@ function Gestures:genCustomMultiswipeSubmenu()
     for item in ffiUtil.orderedPairs(Gestures.custom_multiswipes) do
         local hold_callback = function(touchmenu_instance)
             UIManager:show(ConfirmBox:new{
-                text = T(_("Remove custom multiswipe %1?"), self:friendlyMultiswipeName(item)),
+                text = T(_("Remove custom multiswipe %1?"), Gestures.friendlyMultiswipeName(item)),
                 ok_text = _("Remove"),
                 ok_callback = function()
                     -- remove from list of custom multiswipes
@@ -585,7 +586,7 @@ function Gestures:onShowGestureOverview()
             if gest then
                 local value = Dispatcher:menuTextFunc(gest, true) -- honor cycle
                 if value ~= nothing then
-                    local key = gestures_list[ges_name] or self:friendlyMultiswipeName(ges_name)
+                    local key = gestures_list[ges_name] or Gestures.friendlyMultiswipeName(ges_name)
                     local callback
                     if Dispatcher:_itemsCount(gest) > 1 then -- multi-action gesture
                         local text = {}
@@ -631,7 +632,7 @@ function Gestures:onShowGestureOverview()
         add_section("spread_and_pinch")
         add_section("two_finger_rotation")
     end
-    if self.multiswipes_enabled then
+    if Gestures.multiswipes_enabled then
         add_section("multiswipes", self:genMultiswipeMenu(true))
         if next(Gestures.custom_multiswipes) then
             local items = {}
@@ -858,22 +859,22 @@ function Gestures:addToMainMenu(menu_items)
             max_per_page = 11,
             {
                 text = _("Turn on multiswipes"),
-                checked_func = function() return self.multiswipes_enabled end,
+                checked_func = function() return Gestures.multiswipes_enabled end,
                 callback = function()
                     G_reader_settings:toggle("multiswipes_enabled")
-                    self.multiswipes_enabled = G_reader_settings:isTrue("multiswipes_enabled")
+                    Gestures.multiswipes_enabled = G_reader_settings:isTrue("multiswipes_enabled")
                 end,
                 help_text = multiswipes_info_text,
             },
             {
                 text = section_titles.multiswipes,
                 sub_item_table = self:genMultiswipeMenu(),
-                enabled_func = function() return self.multiswipes_enabled end,
+                enabled_func = function() return Gestures.multiswipes_enabled end,
             },
             {
                 text = section_titles.custom_multiswipes,
                 sub_item_table = self:genCustomMultiswipeSubmenu(),
-                enabled_func = function() return self.multiswipes_enabled end,
+                enabled_func = function() return Gestures.multiswipes_enabled end,
                 separator = true,
             },
             {
@@ -1322,7 +1323,7 @@ function Gestures:gestureAction(action, ges)
     end
     local action_list = self.gestures[action]
     if action_list == nil
-        or (ges.ges == "hold" and self.ignore_hold_corners) then
+        or (ges.ges == "hold" and Gestures.ignore_hold_corners) then
         return
     else
         self.ui:handleEvent(Event:new("HandledAsSwipe"))
@@ -1336,24 +1337,24 @@ function Gestures:gestureAction(action, ges)
 end
 
 function Gestures:multiswipeAction(multiswipe_directions, ges)
-    if self.multiswipes_enabled == nil then
+    if Gestures.multiswipes_enabled == nil then
         UIManager:show(ConfirmBox:new{
             text = _("You have just performed your first multiswipe gesture.") .."\n\n".. multiswipes_info_text,
             ok_text = _("Turn on"),
             ok_callback = function()
                 G_reader_settings:makeTrue("multiswipes_enabled")
-                self.multiswipes_enabled = true
+                Gestures.multiswipes_enabled = true
             end,
             cancel_text = _("Turn off"),
             cancel_callback = function()
                 G_reader_settings:makeFalse("multiswipes_enabled")
-                self.multiswipes_enabled = false
+                Gestures.multiswipes_enabled = false
             end,
         })
         return
     else
-        if not self.multiswipes_enabled then return end
-        local multiswipe_gesture_name = "multiswipe_"..self:safeMultiswipeName(multiswipe_directions)
+        if not Gestures.multiswipes_enabled then return end
+        local multiswipe_gesture_name = "multiswipe_"..Gestures.safeMultiswipeName(multiswipe_directions)
         return self:gestureAction(multiswipe_gesture_name, ges)
     end
 end
@@ -1364,7 +1365,7 @@ function Gestures:onIgnoreHoldCorners(ignore_hold_corners, no_notification)
     else
         G_reader_settings:saveSetting("ignore_hold_corners", ignore_hold_corners)
     end
-    self.ignore_hold_corners = G_reader_settings:isTrue("ignore_hold_corners")
+    Gestures.ignore_hold_corners = G_reader_settings:isTrue("ignore_hold_corners")
 
     if no_notification then return true end
 
