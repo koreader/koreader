@@ -25,6 +25,11 @@ function ReaderTypeset:init()
 end
 
 function ReaderTypeset:onReadSettings(config)
+    -- Vertical (tategaki) writing, for CJK books
+    if self.ui.document.setVerticalWriting then
+        self:setVerticalWriting(config:readSetting("vertical_writing") or false)
+    end
+
     self.css = config:readSetting("css")
     if not self.css then
         if self.ui.document.is_fb2 then
@@ -453,6 +458,45 @@ function ReaderTypeset:addToMainMenu(menu_items)
         text = self.css_menu_title,
         sub_item_table = self:genStyleSheetMenu(),
     }
+    -- CJK vertical writing (tategaki): upright characters, top-to-bottom
+    -- columns laid out from right to left, like 静读天下/Moon+ Reader.
+    menu_items.vertical_writing = {
+        text = _("Vertical writing (experimental)"),
+        checked_func = function()
+            return self.vertical_writing
+        end,
+        callback = function()
+            self:onToggleVerticalWriting()
+        end,
+    }
+end
+
+function ReaderTypeset:onToggleVerticalWriting()
+    self:setVerticalWriting(not self.vertical_writing)
+    self.ui.doc_settings:saveSetting("vertical_writing", self.vertical_writing)
+    self.ui:handleEvent(Event:new("UpdatePos"))
+    return true
+end
+
+-- Value coming from the bottom config menu (0 = off, 1 = on).
+function ReaderTypeset:onSetVerticalWriting(enable)
+    self:setVerticalWriting(enable == 1)
+    self.ui.doc_settings:saveSetting("vertical_writing", self.vertical_writing)
+    self.ui:handleEvent(Event:new("UpdatePos"))
+    return true
+end
+
+function ReaderTypeset:setVerticalWriting(enable)
+    self.vertical_writing = enable and true or false
+    -- Keep the bottom config menu toggle (see ui/data/creoptions.lua) in sync
+    -- when this is changed from the top menu, a gesture or the document.
+    local configurable = self.ui.document.configurable
+    if configurable then
+        configurable.vertical_writing = self.vertical_writing and 1 or 0
+    end
+    if self.ui.document.setVerticalWriting then
+        self.ui.document:setVerticalWriting(self.vertical_writing)
+    end
 end
 
 function ReaderTypeset:makeDefaultStyleSheet(css, name, description, touchmenu_instance)

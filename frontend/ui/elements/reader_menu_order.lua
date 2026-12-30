@@ -46,6 +46,7 @@ local order = {
         "document_settings",
         "----------------------------",
         "set_render_style",
+        "vertical_writing",
         "style_tweaks",
         "----------------------------",
         "change_font",
