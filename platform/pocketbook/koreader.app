@@ -86,7 +86,7 @@ ko_update_check() {
 
 # Move everything in directory $1 that does not exist in directory $2 there.
 ko_merge_dir() {
-    for src in "$1"/* "$1"/.[!.]*; do
+    for src in "$1"/* "$1"/.[!.]* "$1"/..?*; do
         [ -e "${src}" ] || [ -L "${src}" ] || continue
         dst="$2/${src##*/}"
         if [ ! -e "${dst}" ] && [ ! -L "${dst}" ]; then
@@ -110,7 +110,9 @@ ko_migrate_check() {
     # Drop the previous install, so only the user's files are left (anything
     # removed from KOReader since must not find its way to the new install).
     if [ -f "${OLD_KOREADER_DIR}/ota/package.index" ]; then
-        (cd "${UNPACK_DIR}" && sed 's,^../,,' "${OLD_KOREADER_DIR}/ota/package.index" | grep '^applications/koreader/' | xargs -r rm -f)
+        # Keep each path intact, including spaces, and restrict cleanup to the old tree.
+        (cd "${UNPACK_DIR}" && sed -n 's,^\.\./,,; /^applications\/koreader\//{ /\/\.\.\//d; p; }' \
+            "${OLD_KOREADER_DIR}/ota/package.index" | tr '\n' '\0' | xargs -0 -r rm -f)
         find "${OLD_KOREADER_DIR}" -depth -type d -exec rmdir {} \; 2>/dev/null
     fi
     # Files are moved, not copied: it's fast, does not need any free space,
