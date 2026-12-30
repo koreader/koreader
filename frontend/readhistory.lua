@@ -19,7 +19,7 @@ local ReadHistory = {
 
 local function getMandatory(date_time)
     return G_reader_settings:isTrue("history_datetime_short")
-        and os.date(C_("Date string", "%y-%m-%d"), date_time) or datetime.secondsToDateTime(date_time)
+        and os.date(C_("Date string", "%y-%m-%d"), date_time) or datetime.secondsToDateTime(date_time, nil, true)
 end
 
 local function buildEntry(input_time, input_file)
@@ -197,16 +197,39 @@ end
 
 --- Updates the history list after renaming/moving a folder.
 function ReadHistory:updateItemsByPath(old_path, new_path)
-    local len = #old_path
+    local old_path1 = old_path .. "/"
+    local len1 = #old_path1
     local history_updated
     for i, v in ipairs(self.hist) do
-        if v.file:sub(1, len) == old_path then
-            self.hist[i].file = new_path .. v.file:sub(len + 1)
+        if v.file:sub(1, len1) == old_path1 then
+            self.hist[i].file = new_path .. v.file:sub(len1)
             history_updated = true
         end
     end
     if history_updated then
         self:_flush()
+    end
+end
+
+--- Updates the history list after deleting a folder.
+function ReadHistory:folderDeleted(old_path)
+    local old_path1 = old_path .. "/"
+    local len1 = #old_path1
+    local history_updated
+    for i = #self.hist, 1, -1 do
+        local file = self.hist[i].file
+        if file:sub(1, len1) == old_path1 then
+            self:fileDeleted(i)
+            history_updated = true
+            DocSettings.updateLocation(file) -- remove sdr if not in book location
+        end
+    end
+    if history_updated then
+        if G_reader_settings:isTrue("autoremove_deleted_items_from_history") then
+            self:_flush()
+        else
+            self:ensureLastFile()
+        end
     end
 end
 
@@ -228,26 +251,6 @@ function ReadHistory:fileDeleted(path_or_index)
             if is_single then
                 self:ensureLastFile()
             end
-        end
-    end
-end
-
---- Updates the history list after deleting a folder.
-function ReadHistory:folderDeleted(path)
-    local history_updated
-    for i = #self.hist, 1, -1 do
-        local file = self.hist[i].file
-        if util.stringStartsWith(file, path) then
-            self:fileDeleted(i)
-            history_updated = true
-            DocSettings.updateLocation(file) -- remove sdr if not in book location
-        end
-    end
-    if history_updated then
-        if G_reader_settings:isTrue("autoremove_deleted_items_from_history") then
-            self:_flush()
-        else
-            self:ensureLastFile()
         end
     end
 end
@@ -300,8 +303,10 @@ function ReadHistory:removeItemByPath(path)
 end
 
 function ReadHistory:removeItem(item, idx, no_flush)
-    local index = idx or self:getIndexByTime(item.time, item.file:gsub(".*/", ""))
-    table.remove(self.hist, index)
+    local index = idx or self:getIndexByFile(item.file)
+    if index then
+        table.remove(self.hist, index)
+    end
     os.remove(DocSettings:getHistoryPath(item.file))
     if not no_flush then
         self:_flush()
@@ -322,9 +327,11 @@ function ReadHistory:addItem(file, ts, no_flush)
     local now = ts or os.time()
     local mtime = lfs.attributes(file, "modification")
     lfs.touch(file, now, mtime) -- update book access time for sorting by last read date
-    if index == 1 and not ts then -- last book, update access time only
+    if index == 1 and not ts then -- last book, update in place
         self.hist[1].time = now
         self.hist[1].mandatory = getMandatory(now)
+        self.hist[1].dim = false
+        self.hist[1].select_enabled = true
     else -- old or new book
         if index then -- old book
             table.remove(self.hist, index)

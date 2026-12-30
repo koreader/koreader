@@ -73,9 +73,7 @@ function ConfirmBox:init()
                 }
             }
         end
-        if Device:hasKeys() then
-            self.key_events.Close = { { Device.input.group.Back } }
-        end
+        self:registerKeyEvents()
     end
 
     self.text_widget_width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 2/3)
@@ -200,6 +198,13 @@ function ConfirmBox:init()
         end
     end
 end
+
+function ConfirmBox:registerKeyEvents()
+    if self.dismissable and Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+    end
+end
+ConfirmBox.onPhysicalKeyboardConnected = ConfirmBox.registerKeyEvents
 
 function ConfirmBox:addWidget(widget)
     if self._added_widgets then

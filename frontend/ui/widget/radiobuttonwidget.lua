@@ -80,9 +80,7 @@ function RadioButtonWidget:init()
         end
         self.width = math.floor(math.min(self.screen_width, self.screen_height) * self.width_factor)
     end
-    if Device:hasKeys() then
-        self.key_events.Close = { { Device.input.group.Back } }
-    end
+    self:registerKeyEvents()
     self.ges_events.TapClose = {
         GestureRange:new{
             ges = "tap",
@@ -246,6 +244,13 @@ function RadioButtonWidget:update()
         return self.colorful and "full" or "ui", self.widget_frame.dimen
     end)
 end
+
+function RadioButtonWidget:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+    end
+end
+-- RadioButtonWidget.onPhysicalKeyboardConnected handled by FocusManager
 
 function RadioButtonWidget:getButtonIndex(provider)
     for i = 1, #self.radio_buttons do -- rows

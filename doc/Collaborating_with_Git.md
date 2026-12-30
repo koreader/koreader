@@ -122,3 +122,43 @@ dpavlin git@github.com:dpavlin/koreader.git (push)
 ```
 
 Go to your github page and issue pull request
+
+## Before opening a pull request
+
+* **Check for existing pull requests before opening a new one.**
+  * If a PR already covers the same functionality, don't open a duplicate.
+    Instead, review it, leave feedback, or ask to take it over.
+  * If a related PR exists but is stale or incomplete, consider reviving or building on it rather than starting from scratch.
+  * Only open a new PR when the change is genuinely new or the existing PR cannot be reused.
+* **Write your own commit messages and Pull Request descriptions.** Those explain why you are making the change, which is the part a tool cannot know.
+  * Respond to review comments yourself. If you cannot discuss your own patch with a reviewer, it will not be merged. There's no reason for us to read that which you don't care to write.
+* Reference the existing PR or issue number in your PR description when your work is related to prior efforts.
+* Follow the project's existing code style and conventions.
+* Keep changes focused; one logical change per pull request.
+* Ensure the build and tests pass before submitting.
+
+## How a bug was found
+
+When you report or fix a bug, please state in the issue or pull request how it was found:
+
+* By a user of KOReader (no AI assistance)
+* By a user of KOReader (with AI assistance)
+* Not by a user of KOReader (e.g. by looking for bugs with an AI agent or in the code)
+
+Choose the last option if the bug was found by looking for bugs, even if it was reproduced on a device or in the emulator afterwards.
+"With AI assistance" means that someone ran into the bug while using KOReader, and AI helped with the rest, e.g. to find the cause, write the fix or write the report.
+
+Please also state whether it was reproduced, and where:
+
+* Yes, on a device (and which one)
+* Yes, in the emulator
+* No, only from reading the code
+
+Never claim a reproduction or a test that did not happen. A unit test alone does not count as a reproduction.
+
+All of these are welcome. The answers help us prioritize the bugs that people actually run into, and tell us how much testing is still needed.
+
+## Automated accounts
+
+New pull requests from outside contributors are scanned with [AgentScan](https://github.com/MatteoGabriele/agentscan), which may add an `agentscan:` label when the author's public GitHub activity looks automated.
+It is a heuristic about the account, not a judgment of the pull request, and it only tells the maintainers where to look more closely.

@@ -1,0 +1,353 @@
+# This workflow is managed by gh actions-lock.
+
+name: Build Matrix
+
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+    inputs:
+      cache_epoch:
+        required: true
+        type: string
+      fail_fast:
+        required: true
+        type: boolean
+      jobs:
+        required: true
+        type: string
+
+jobs:
+
+  build:
+
+    strategy:
+      fail-fast: ${{ inputs.fail_fast }}
+      matrix:
+        include: ${{ fromJSON(inputs.jobs) }}
+
+    name: ${{ matrix.job }}
+    runs-on: ${{ matrix.runs-on || 'ubuntu-26.04' }}
+
+    defaults:
+      run:
+        # NOTE: can't use `runner.os` context here…
+        shell: >
+          ${{
+            format('{0}{1}bash --noprofile --norc -eo pipefail {{0}}',
+              matrix.target != 'macos' && 'stdbuf --error=L --output=L ' || '',
+              matrix.image != '' && format('{0}/kodev docker kontainer exec ', github.workspace) || ''
+            )
+          }}
+
+    steps:
+
+      # Checkout. {{{
+
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          clean: false
+          fetch-depth: 0
+          fetch-tags: true
+          filter: tree:0
+          show-progress: false
+
+      - name: Checkout submodules
+        # NOTE: can't use contexts here…
+        shell: bash
+        run: git submodule update --depth 1 --init --jobs 4 --recursive
+
+      # }}}
+
+      # Setup. {{{
+
+      # Wether our Aarch64 runner support running ARMhf binaries is random
+      # (owing to Github dropping support for ARM32? [1]), so we try running
+      # a minimal static ELF binary, and in case of failure setup QEMU in the
+      # next step.
+      # [1]: https://blog.github.com/changelog/2026-11-12-actions-for-arm32-linux-windows-retirement/)
+      - name: ARM support check
+        id: arm-support-check
+        if: matrix.image != '' && matrix.platform == 'linux/arm/v7'
+        shell: bash
+        run: |
+          xxd -r - tinyarm <<'EOF'
+          00000000: 7f45 4c46 0101 0100 0000 0000 0000 0000
+          00000010: 0200 2800 0100 0000 0080 0000 3400 0000
+          00000020: 5c10 0000 0002 0005 3400 2000 0100 2800
+          00000030: 0600 0500 0100 0000 0010 0000 0080 0000
+          00000040: 0080 0000 0c00 0000 0c00 0000 0500 0000
+          00000050: 0010 0000 0000 0000 0000 0000 0000 0000
+          00000060: 0000 0000 0000 0000 0000 0000 0000 0000
+          *
+          00001000: 0000 a0e3 0170 a0e3 0000 00ef 4119 0000
+          00001010: 0061 6561 6269 0001 0f00 0000 0534 5400
+          00001020: 0602 0801 0901 002e 7368 7374 7274 6162
+          00001030: 002e 7465 7874 002e 7065 7273 6973 7465
+          00001040: 6e74 002e 6e6f 696e 6974 002e 4152 4d2e
+          00001050: 6174 7472 6962 7574 6573 0000 0000 0000
+          00001060: 0000 0000 0000 0000 0000 0000 0000 0000
+          00001070: 0000 0000 0000 0000 0000 0000 0000 0000
+          00001080: 0000 0000 0b00 0000 0100 0000 0600 0000
+          00001090: 0080 0000 0010 0000 0c00 0000 0000 0000
+          000010a0: 0000 0000 0400 0000 0000 0000 1100 0000
+          000010b0: 0100 0000 0300 0000 0c90 0000 0c10 0000
+          000010c0: 0000 0000 0000 0000 0000 0000 0400 0000
+          000010d0: 0000 0000 1d00 0000 0800 0000 0300 0000
+          000010e0: 0c90 0000 0000 0000 0000 0000 0000 0000
+          000010f0: 0000 0000 0400 0000 0000 0000 2500 0000
+          00001100: 0300 0070 0000 0000 0000 0000 0c10 0000
+          00001110: 1a00 0000 0000 0000 0000 0000 0100 0000
+          00001120: 0000 0000 0100 0000 0300 0000 0000 0000
+          00001130: 0000 0000 2610 0000 3500 0000 0000 0000
+          00001140: 0000 0000 0100 0000 0000 0000
+          EOF
+          chmod +x tinyarm
+          unsupported=''
+          if ! ./tinyarm; then
+            unsupported=1
+          fi
+          printf '%s\n' "unsupported=${unsupported}" >>"${GITHUB_OUTPUT}"
+
+      - name: Setup QEMU ARM support
+        if: steps.arm-support-check.outputs.unsupported != ''
+        uses: docker/setup-qemu-action@v4.4.0
+        with:
+          platforms: arm
+
+      - name: Setup Python (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/setup-python@v7.0.0
+        with:
+          python-version: '3.14'
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CCACHE_VERSION: '4.14'
+          NINJATRACING_VERSION: '084212eaf68f25c70579958a2ed67fb4ec2a9ca4'
+          MACPORTS_VERSION: '2.12.7'
+        run: |
+          . ./.ci/common.sh
+          # python packages
+          run python3 -m pip install --disable-pip-version-check meson ruamel.yaml
+          # ninjatracing
+          run wget -qO ninjatracing.zip "https://github.com/nico/ninjatracing/archive/${NINJATRACING_VERSION}.zip"
+          run unzip -j ninjatracing.zip '*/ninjatracing'
+          run install -m755 ninjatracing /usr/local/bin/
+          run rm ninjatracing*
+          # macports
+          case '${{ matrix.runs-on }}' in
+            macos-15*) MACPORTS_FLAVOR='15-Sequoia' ;;
+            macos-26*) MACPORTS_FLAVOR='26-Tahoe' ;;
+            *) die 'unsupported macOS version: ${{ matrix.runs-on }}' ;;
+          esac
+          run wget -qO macports.pkg "https://github.com/macports/macports-base/releases/download/v${MACPORTS_VERSION}/MacPorts-${MACPORTS_VERSION}-${MACPORTS_FLAVOR}.pkg"
+          run sudo installer -pkg macports.pkg -target /
+          run export PATH="/opt/local/bin:$PATH"
+          run printf '%s\n' /opt/local/sbin /opt/local/bin /opt/local/libexec/gnubin >>"${GITHUB_PATH}"
+          # macports packages
+          packages=(
+              autoconf
+              automake
+              bash
+              binutils
+              coreutils
+              findutils
+              flock
+              gmake
+              libtool
+              nasm
+              ninja
+              pkgconf
+              util-linux
+          )
+          run sudo port install "${packages[@]}"
+          run bash --version
+          # ccache
+          run wget -qO ccache.tar.gz "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/ccache-${CCACHE_VERSION}-darwin.tar.gz"
+          run tar xf ccache.tar.gz -C /usr/local/bin --strip-components=1 "ccache-${CCACHE_VERSION}-darwin/ccache"
+          run rm -rf ccache.tar.gz
+          # xcode
+          run sudo xcode-select -s "/Applications/Xcode_${{ matrix.xcode_version }}.app"
+          run xcodebuild -version
+          run xcode-select -p
+
+      - name: Setup build environment
+        shell: bash
+        run: ./.ci/build_environment_setup.sh '${{ toJSON(matrix) }}'
+
+      # }}}
+
+      - name: Restore build directory
+        id: build-restore
+        uses: actions/cache/restore@v6.1.0
+        with:
+          # NOTE:
+          # - we need to use `build/*` to work around https://github.com/actions/toolkit#713
+          # - the same `path` must be used when restoring and saving (or the mismatch will
+          #   result in failures to restore)
+          path: &BUILD_PATHS |
+            build/*
+            !build/cmake
+            !build/staging
+            !build/thirdparty
+          key: ${{ matrix.cache_key_build }}
+
+      # Restore / setup build cache. {{{
+
+      - name: Lookup or restore build cache
+        id: ccache-restore
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ matrix.cache_key_ccache_exact }}
+          restore-keys: ${{ matrix.cache_key_ccache_partial }}
+          # When not building, do a lookup so the cache
+          # does not get removed after 7 days with no use.
+          lookup-only: ${{ steps.build-restore.outputs.cache-hit }}
+
+      - name: Setup build cache
+        if: steps.build-restore.outputs.cache-hit != 'true'
+        run: |
+          set -x
+          which ccache
+          ccache --version
+          ccache --zero-stats
+          ccache --max-size=${{ matrix.cache_size }}
+          ccache --show-config
+
+      # }}}
+
+      # Download. {{{
+
+      - name: Lookup or restore download cache
+        id: download-restore
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: &DOWNLOAD_PATHS |
+            base/thirdparty/*/build
+          key: ${{ inputs.cache_epoch }}-download-${{ hashFiles('base/Makefile', 'base/thirdparty/*/CMakeLists.txt') }}
+          # When not building, do a lookup so the cache
+          # does not get removed after 7 days with no use.
+          lookup-only: ${{ steps.build-restore.outputs.cache-hit }}
+
+      - name: Download
+        if: steps.build-restore.outputs.cache-hit != 'true' && steps.download-restore.outputs.cache-hit != 'true'
+        run: make download-all buildstats
+
+      - name: Save download cache
+        uses: actions/cache/save@v6.1.0
+        if: steps.build-restore.outputs.cache-hit != 'true' && steps.download-restore.outputs.cache-hit != 'true'
+        with:
+          path: *DOWNLOAD_PATHS
+          key: ${{ steps.download-restore.outputs.cache-primary-key }}
+
+      # }}}
+
+      # Build. {{{
+
+      - name: Build
+        id: build
+        if: steps.build-restore.outputs.cache-hit != 'true'
+        run: make base
+
+      - name: Dump build timings
+        if: contains('failure success', steps.build.conclusion) && !cancelled()
+        run: make buildstats
+
+      # }}}
+
+      # Clean & save build cache. {{{
+
+      - name: Clean build cache
+        if: contains('failure success', steps.build.conclusion) && !cancelled()
+        run: |
+          set -x
+          ccache --cleanup >/dev/null
+          ccache --show-stats --verbose
+
+      - name: Save build cache
+        uses: actions/cache/save@v6.1.0
+        if: >
+          contains('failure success', steps.build.conclusion) && !cancelled()
+          && steps.build-restore.outputs.cache-hit != 'true'
+          && steps.ccache-restore.outputs.cache-hit != 'true'
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
+
+      # }}}
+
+      # Check FFI cdecls are up-to-date. {{{
+
+      - name: Check FFI cdecls are up-to-date
+        if: steps.build-restore.outputs.cache-hit != 'true' && matrix.check_ffi_cdecls
+        run: |
+          set -x
+          make ffi
+          git --no-pager diff --color=always --exit-code base/ffi
+
+      # }}}
+
+      # Dump & check binaries. {{{
+
+      - name: Dump binaries runtime path & dependencies
+        run: make bininfo
+
+      - name: Checking binaries for missing dependencies
+        if: steps.build-restore.outputs.cache-hit != 'true'
+        run: make bincheck
+
+      # }}}
+
+      - name: Save build directory
+        uses: actions/cache/save@v6.1.0
+        if: steps.build-restore.outputs.cache-hit != 'true'
+        with:
+          path: *BUILD_PATHS
+          key: ${{ steps.build-restore.outputs.cache-primary-key }}
+
+      - name: Install
+        if: matrix.artifacts || matrix.tests
+        # NOTE: ensure the GitHub token is available so calls to the
+        # REST API don't hit the (very low) unauthenticated rate limit.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make --assume-old=base all
+
+      - name: Test
+        if: matrix.tests
+        run: ./base/utils/fake_tty.py make --assume-old=all test
+
+      # Generate & upload artifacts. {{{
+
+      - name: Update translations
+        if: matrix.artifacts
+        run: make po mo
+
+      - name: Generate artifacts
+        if: matrix.artifacts
+        # Note: ensure the build skeleton is created, so there are no dangling
+        # symlinks (e.g. `data/dict`) to trip 7zip during artifact generation…
+        run: make --assume-old=all skeleton update
+
+      - name: Upload artifacts
+        if: matrix.artifacts
+        uses: $/.github/actions/upload-artifacts
+        with:
+          patterns: |
+            koreader-*.7z
+            koreader-*.apk
+            koreader-*.AppImage
+            koreader_*.deb
+            koreader-*.tar.xz
+            koreader-*.targz
+            koreader-*.zip
+
+      # }}}
+
+# vim: foldmethod=marker foldlevel=0

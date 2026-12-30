@@ -111,8 +111,12 @@ function CoverMenu:updateItems(select_number, no_recalculate_dimen)
                 cover_specs = self.items_to_update[i].cover_specs
             })
         end
+        local update_action
         -- Launch it at nextTick, so UIManager can render us smoothly
         UIManager:nextTick(function()
+            if self.items_update_action ~= update_action then
+                return
+            end
             local launched = BookInfoManager:extractInBackground(files_to_index)
             if not launched then -- fork failed (never experienced that, but let's deal with it)
                 -- Cancel scheduled update, as it won't get any result
@@ -127,7 +131,7 @@ function CoverMenu:updateItems(select_number, no_recalculate_dimen)
         end)
 
         -- Scheduled update action
-        self.items_update_action = function()
+        update_action = function()
             logger.dbg("Scheduled items update:", #self.items_to_update, "waiting")
             local is_still_extracting = BookInfoManager:isExtractingInBackground()
             local i = 1
@@ -164,6 +168,7 @@ function CoverMenu:updateItems(select_number, no_recalculate_dimen)
                 logger.dbg("items update completed")
             end
         end
+        self.items_update_action = update_action
         UIManager:scheduleIn(1, self.items_update_action)
     end
 end

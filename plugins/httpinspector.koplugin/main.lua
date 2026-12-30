@@ -401,6 +401,19 @@ local getAsJsonString = function(obj)
     return JSON.encode(obj, encoder_options)
 end
 
+local getAsPng = function(bb)
+    local tmpfile = DataStorage:getDataDir() .. "/cache/tmp_bb.png"
+    if pcall(bb.writePNG, bb, tmpfile) then
+        local f = io.open(tmpfile, "rb")
+        if f then
+            local data = f:read("*all")
+            f:close()
+            os.remove(tmpfile)
+            return data
+        end
+    end
+end
+
 -- We cache the results of the next function, to avoid opening and reading
 -- each source file each time
 local _function_info_cache = {}
@@ -564,6 +577,12 @@ function HttpInspector:onRequest(data, request_id)
         fragments = {},
     }
     local method, uri = data:match("^(%u+) ([^\n]*) HTTP/%d%.%d\r?\n.*")
+    if uri == "/koreader/mcp" then
+        if method ~= "POST" or data:lower():find("\norigin:") then
+            return self:sendResponse(reqinfo, 405, CTYPE.TEXT, "Only POST supported")
+        end
+        return self:handleMcp(data:match("\r\n\r\n(.*)$"), reqinfo)
+    end
     -- We only need to support GET, with our special simple URI syntax/grammar
     if method ~= "GET" then
         return self:sendResponse(reqinfo, 405, CTYPE.TEXT, "Only GET supported")
@@ -700,16 +719,9 @@ function HttpInspector:exposeObject(obj, uri, reqinfo)
             -- But try to guess if it's a BlitBuffer, that we can render as PNG !
             local ok, is_bb = pcall(function() return obj.writePNG ~= nil end)
             if ok and is_bb then
-                local tmpfile = DataStorage:getDataDir() .. "/cache/tmp_bb.png"
-                ok = pcall(obj.writePNG, obj, tmpfile)
-                if ok then
-                    local f = io.open(tmpfile, "rb")
-                    if f then
-                        local data = f:read("*all")
-                        f:close()
-                        os.remove(tmpfile)
-                        return self:sendResponse(reqinfo, 200, CTYPE.PNG, data)
-                    end
+                local data = getAsPng(obj)
+                if data then
+                    return self:sendResponse(reqinfo, 200, CTYPE.PNG, data)
                 end
             end
             return self:sendResponse(reqinfo, 403, CTYPE.TEXT, "Can't act on object of type: "..obj_type)
@@ -1296,6 +1308,131 @@ function HttpInspector:exposeBroadcastEvent(uri, reqinfo)
     add_html("</pre>")
     html = table.concat(html, "\n")
     return self:sendResponse(reqinfo, 200, CTYPE.HTML, html)
+end
+
+local MCP_TOOLS = {
+    {
+        name = "eval",
+        description = "Run Lua code inside KOReader and return its return values as JSON, one per line."
+            .. " The current ReaderUI or FileManager instance is passed as `...`.",
+        inputSchema = {
+            type = "object",
+            properties = { code = { type = "string" } },
+            required = { "code" },
+        },
+    },
+    {
+        name = "screenshot",
+        description = "Return the current screen as a PNG image.",
+        inputSchema = { type = "object" },
+    },
+    {
+        name = "key",
+        description = "Press and release a key, e.g. Up, Down, Left, Right, Press, Back, Menu, RPgFwd, RPgBack.",
+        inputSchema = {
+            type = "object",
+            properties = { key = { type = "string" } },
+            required = { "key" },
+        },
+    },
+    {
+        name = "tap",
+        description = "Tap the screen at the given screenshot pixel coordinates.",
+        inputSchema = {
+            type = "object",
+            properties = { x = { type = "number" }, y = { type = "number" } },
+            required = { "x", "y" },
+        },
+    },
+    {
+        name = "type",
+        description = "Type text into the focused input field.",
+        inputSchema = {
+            type = "object",
+            properties = { text = { type = "string" } },
+            required = { "text" },
+        },
+    },
+}
+
+function HttpInspector:callMcpTool(name, args)
+    if name == "screenshot" then
+        UIManager:forceRePaint()
+        local png = getAsPng(Device.screen.bb)
+        if not png then
+            return { type = "text", text = "Screenshot failed" }, true
+        end
+        return { type = "image", data = require("ffi/sha2").bin_to_base64(png), mimeType = "image/png" }
+    elseif name == "eval" then
+        local func, err = loadstring(tostring(args.code))
+        if not func then
+            return { type = "text", text = err }, true
+        end
+        local res = table.pack(xpcall(func, debug.traceback, self.ui))
+        if not res[1] then
+            return { type = "text", text = tostring(res[2]) }, true
+        end
+        local out = {}
+        for i = 2, res.n do
+            local ok, json = pcall(getAsJsonString, res[i])
+            table.insert(out, ok and json or tostring(res[i]))
+        end
+        return { type = "text", text = table.concat(out, "\n") }
+    elseif name == "key" then
+        local key = require("device/key"):new(tostring(args.key), {})
+        UIManager:sendEvent(Event:new("KeyPress", key))
+        UIManager:sendEvent(Event:new("KeyRelease", key))
+    elseif name == "tap" then
+        UIManager:sendEvent(Event:new("Gesture", {
+            ges = "tap",
+            pos = require("ui/geometry"):new{ x = args.x, y = args.y, w = 0, h = 0 },
+            time = require("ui/time").now(),
+        }))
+    elseif name == "type" then
+        UIManager:sendEvent(Event:new("TextInput", tostring(args.text)))
+    else
+        return
+    end
+    return { type = "text", text = "OK" }
+end
+
+-- Minimal MCP server (Streamable HTTP transport, JSON responses only)
+function HttpInspector:handleMcp(body, reqinfo)
+    local JSON = require("json")
+    local ok, req = pcall(JSON.decode, body)
+    if not ok or type(req) ~= "table" then
+        return self:sendResponse(reqinfo, 400, CTYPE.TEXT, "Invalid JSON")
+    end
+    if req.id == nil then -- notification
+        return self:sendResponse(reqinfo, 202)
+    end
+    local params = type(req.params) == "table" and req.params or {}
+    local result, err
+    if req.method == "initialize" then
+        result = {
+            protocolVersion = params.protocolVersion,
+            capabilities = { tools = {} },
+            serverInfo = { name = "koreader", version = require("version"):getCurrentRevision() },
+        }
+    elseif req.method == "ping" then
+        result = {}
+    elseif req.method == "tools/list" then
+        result = { tools = MCP_TOOLS }
+    elseif req.method == "tools/call" then
+        local content, is_error
+        ok, content, is_error = pcall(self.callMcpTool, self, params.name, params.arguments or {})
+        if not ok then
+            content, is_error = { type = "text", text = tostring(content) }, true
+        end
+        if content then
+            result = { content = { content }, isError = is_error or false }
+        else
+            err = { code = -32602, message = "Unknown tool" }
+        end
+    else
+        err = { code = -32601, message = "Method not found" }
+    end
+    return self:sendResponse(reqinfo, 200, CTYPE.JSON, JSON.encode({ jsonrpc = "2.0", id = req.id, result = result, error = err }))
 end
 
 return HttpInspector

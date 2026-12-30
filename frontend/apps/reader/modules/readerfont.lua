@@ -85,21 +85,16 @@ function ReaderFont:setupFaceMenuTable()
         table.insert(self.face_table, {
             text_func = function()
                 -- defaults are hardcoded in credocument.lua
-                local default_font = G_reader_settings:readSetting("cre_font") or self.ui.document.default_font
                 local fallback_font = G_reader_settings:readSetting("fallback_font") or self.ui.document.fallback_fonts[1]
                 local monospace_font = G_reader_settings:readSetting("monospace_font") or self.ui.document.monospace_font
                 local text = v
                 if font_filename and font_faceindex then
                     text = FontList:getLocalizedFontName(font_filename, font_faceindex) or text
                 end
-
                 if v == monospace_font then
                     text = text .. " \u{1F13C}" -- Squared Latin Capital Letter M
                 elseif is_monospace then
                     text = text .. " \u{1D39}" -- Modified Letter Capital M
-                end
-                if v == default_font then
-                    text = text .. "   ★"
                 end
                 if v == fallback_font then
                     text = text .. "   �"
@@ -108,6 +103,10 @@ function ReaderFont:setupFaceMenuTable()
                     text = text .. "  \u{EA93}" -- "NEW" in a black square, from nerdfont
                 end
                 return text
+            end,
+            text_star_func = function()
+                local default_font = G_reader_settings:readSetting("cre_font") or self.ui.document.default_font
+                return v == default_font
             end,
             font_func = function(size)
                 if G_reader_settings:nilOrTrue("font_menu_use_font_face") then
@@ -178,6 +177,20 @@ function ReaderFont:onReadSettings(config)
     self.ui.document:setInterlineSpacePercent(self.configurable.line_spacing)
     self.ui.document:setGammaIndex(self.configurable.font_gamma)
 
+    -- We can get subpixel fractional positioning when with kerning
+    -- mode "best" (which is using Harfbuzz).
+    -- This setting accepts a strength from 0 to 3, with 0 disabling
+    -- the feature. Strength 1, 2 and 3 bound the positioning error
+    -- to 1/96, 1/192 and 1/384 em respectively.
+    -- The higher the strength or the smaller the font size, more
+    -- instances of the same glyph will be cached (with possibly
+    -- cache trashing when many glyphs from many fonts are used).
+    -- Default to a strength of 2 for good quality.
+    -- (No need to make this setting available through the UI. One
+    -- can manually set a different strength with this setting.)
+    local strength = G_reader_settings:readSetting("cre_font_fractional_positioning") or 2
+    self.ui.document:setFontFractionalPositioning(strength)
+
     self.font_family_fonts = config:readSetting("font_family_fonts") or {}
     self:updateFontFamilyFonts()
 
@@ -190,6 +203,11 @@ function ReaderFont:onReadSettings(config)
     table.insert(self.ui.postInitCallback, function()
         self.ui:handleEvent(Event:new("UpdatePos"))
     end)
+end
+
+function ReaderFont:onSaveSettings()
+    self.ui.doc_settings:saveSetting("font_face", self.font_face)
+    self.ui.doc_settings:saveSetting("font_family_fonts", self.font_family_fonts)
 end
 
 --[[
@@ -242,6 +260,14 @@ function ReaderFont:onSetFontKerning(mode)
     return true
 end
 
+function ReaderFont:onSetFontFractionalPositioning(strength)
+    -- (Not exposed by the UI, but available via httpinspector for
+    -- scripting and comparing the effect of strength.)
+    self.ui.document:setFontFractionalPositioning(strength)
+    self.ui:handleEvent(Event:new("UpdatePos"))
+    return true
+end
+
 function ReaderFont:onSetWordSpacing(values)
     self.configurable.word_spacing = values
     self.ui.document:setWordSpacing(values)
@@ -275,23 +301,21 @@ function ReaderFont:onSetFontGamma(gamma)
     return true
 end
 
-function ReaderFont:onSaveSettings()
-    self.ui.doc_settings:saveSetting("font_face", self.font_face)
-    self.ui.doc_settings:saveSetting("font_family_fonts", self.font_family_fonts)
-end
-
 function ReaderFont:onSetFont(face)
-    if face and self.font_face ~= face then
-        for _, fontinfo in pairs(FontList.fontinfo) do
-            if fontinfo[1].name == face then
-                self.font_face = face
-                self.ui.document:setFontFace(face)
-                -- signal readerrolling to update pos in new height
-                self.ui:handleEvent(Event:new("UpdatePos"))
-                return
+    if self.font_face ~= face then
+        for _, fontinfos in pairs(FontList.fontinfo) do
+            for _, fontinfo in ipairs(fontinfos) do -- several faces in TTC/OTC font collections
+                if fontinfo.name == face then
+                    self.font_face = face
+                    self.ui.document:setFontFace(face)
+                    -- signal readerrolling to update pos in new height
+                    self.ui:handleEvent(Event:new("UpdatePos"))
+                    return true
+                end
             end
         end
     end
+    return true
 end
 
 function ReaderFont:makeDefault(face, is_monospace, touchmenu_instance)
@@ -546,12 +570,9 @@ Enabling this will ignore such font names and make sure your preferred family fo
                     separator = true,
                 },
                 {
-                    text_func = function()
-                        local text = unset_font_choice_text
-                        if not g_font_family_fonts[family_tag] then
-                            text = text .. "   ★"
-                        end
-                        return text
+                    text = unset_font_choice_text,
+                    text_star_func = function()
+                        return not g_font_family_fonts[family_tag]
                     end,
                     callback = function()
                         self.font_family_fonts[family_tag] = false
@@ -595,15 +616,9 @@ Enabling this will ignore such font names and make sure your preferred family fo
             end
             if not ignore then
                 table.insert(family_table.sub_item_table, {
-                    text_func = function()
-                        local text = v
-                        if font_filename and font_faceindex then
-                            text = FontList:getLocalizedFontName(font_filename, font_faceindex) or text
-                        end
-                        if g_font_family_fonts[family_tag] == v then
-                            text = text .. "   ★"
-                        end
-                        return text
+                    text = font_filename and font_faceindex and FontList:getLocalizedFontName(font_filename, font_faceindex) or v,
+                    text_star_func = function()
+                        return g_font_family_fonts[family_tag] == v
                     end,
                     font_func = function(size)
                         if G_reader_settings:nilOrTrue("font_menu_use_font_face") then

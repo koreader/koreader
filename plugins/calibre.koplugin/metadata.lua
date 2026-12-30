@@ -184,14 +184,15 @@ end
 -- removes deleted books from table
 function CalibreMetadata:prune()
     local count = 0
-    for index, book in ipairs(self.books) do
-        local path = self.path .. "/" .. book.lpath
+    util.arrayRemove(self.books, function(t, index)
+        local path = self.path .. "/" .. t[index].lpath
         if not util.fileExists(path) then
             logger.dbg("prunning book from DB at index", index, "path", path)
-            self:removeBook(book.lpath)
             count = count + 1
+            return false
         end
-    end
+        return true
+    end)
     if count > 0 then
         self:saveBookList()
     end

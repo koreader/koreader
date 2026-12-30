@@ -66,6 +66,7 @@ local external = require("device/thirdparty"):new{
         { "Mdict", "Mdict", false, "cn.mdict", "send" },
         { "OSS-Dict", "OSS-Dict", false, "com.akylas.aard2", "send" },
         { "QuickDic", "QuickDic", false, "de.reimardoeffinger.quickdic", "quickdic" },
+        { "wuDict", "wuDict", false, "com.legbehindneck.wudict", "text" },
     },
     check = function(self, app)
         return android.isPackageEnabled(app)
@@ -250,6 +251,7 @@ function Device:init()
         gocolor7_2 = true,
         hibreak = true,
         moaanmix7 = true,
+        ["tab-executive"] = true,
         xiaomi_reader = true,
     }
 
@@ -266,6 +268,7 @@ function Device:init()
     -- check if we have a touchscreen
     if android.lib.AConfiguration_getTouchscreen(android.app.config)
        ~= C.ACONFIGURATION_TOUCHSCREEN_NOTOUCH
+       or android.prop.brokenTouchReport
     then
         self.isTouchDevice = yes
     end
@@ -534,6 +537,7 @@ function Device:_showLightDialog()
         FFIUtil.usleep(250) -- dont pin the CPU
         action = android.lights.dialogState()
     end
+    -- The launcher restores its preview on Cancel without changing PowerD.
     if action == C.ALIGHTS_DIALOG_OK then
         self.powerd.fl_intensity = self.powerd:frontlightIntensityHW()
         self.powerd:_decideFrontlightState()
@@ -543,13 +547,6 @@ function Device:_showLightDialog()
             logger.dbg("Dialog OK, warmth: " .. self.powerd.fl_warmth)
         end
         UIManager:broadcastEvent(Event:new("FrontlightStateChanged"))
-    elseif action == C.ALIGHTS_DIALOG_CANCEL then
-        logger.dbg("Dialog Cancel, brightness: " .. self.powerd.fl_intensity)
-        self.powerd:setIntensityHW(self.powerd.fl_intensity)
-        if android.isWarmthDevice() then
-            logger.dbg("Dialog Cancel, warmth: " .. self.powerd.fl_warmth)
-            self.powerd:setWarmth(self.powerd.fl_warmth)
-        end
     end
 end
 

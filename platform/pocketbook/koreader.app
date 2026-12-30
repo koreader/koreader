@@ -1,12 +1,17 @@
 #!/bin/sh
 
+# Work around PocketBook firmware 6.11.1480 rejecting executable-stack system libraries.
+# See https://github.com/koreader/koreader/issues/15720#issuecomment-5059698020
+export GLIBC_TUNABLES="${GLIBC_TUNABLES}${GLIBC_TUNABLES:+:}glibc.rtld.execstack=2"
+
 export LC_ALL="en_US.UTF-8"
 
 UNPACK_DIR='/mnt/ext1'
-# KOReader's working directory.
-# Note: the leading dot keeps the PocketBook library scanner from indexing our
-# own files (fonts, help documents, crash.log) as books (koreader/koreader#15462).
+# KOReader's working directory. It's hidden: PocketBook's library
+# would otherwise list our own files (fonts, licenses, logs…) as books.
 KOREADER_DIR="${UNPACK_DIR}/applications/.koreader"
+# Where it used to be.
+OLD_KOREADER_DIR="${UNPACK_DIR}/applications/koreader"
 
 # Relocalize ourselves to /tmp: this is used by KOReader to detect if the
 # original script has changed after an update (requiring a complete restart
@@ -39,9 +44,10 @@ echo $$ >/tmp/koreader.pid
 
 # update to new version from OTA directory
 ko_update_check() {
-    NEWUPDATE="${KOREADER_DIR}/ota/koreader.updated.tar"
-    INSTALLED="${KOREADER_DIR}/ota/koreader.installed.tar"
+    NEWUPDATE="${KOREADER_DIR}/ota/update.tar.xz"
     if [ -f "${NEWUPDATE}" ]; then
+        # Clear screen to delete UI leftovers
+        "${KOREADER_DIR}/fbink" --cls
         "${KOREADER_DIR}/fbink" -q -y -7 -pmh "Updating KOReader"
         # Keep a copy of the old manifest for cleaning leftovers later.
         sed 's,^../,,' "${KOREADER_DIR}/ota/package.index" >/tmp/package.index.old
@@ -49,32 +55,15 @@ ko_update_check() {
         export FBINK_NAMED_PIPE="/tmp/.koreader.fbink"
         rm -f "${FBINK_NAMED_PIPE}"
         FBINK_PID="$("${KOREADER_DIR}/fbink" --daemon 1 %KOREADER% -q -y -6 -P 0)"
-        # NOTE: See frontend/ui/otamanager.lua for a few more details on how we squeeze a percentage out of tar's checkpoint feature
-        # NOTE: %B should always be 512 in our case, so let stat do part of the maths for us instead of using %s ;).
-        FILESIZE="$(stat -c %b "${NEWUPDATE}")"
-        # shellcheck disable=SC2003
-        BLOCKS="$(expr "${FILESIZE}" / 20)"
-        # shellcheck disable=SC2003
-        CPOINTS="$(expr "${BLOCKS}" / 100)"
-        export CPOINTS
-        # NOTE: We don't run as root, but folders created over USBMS are owned by root, which yields fun permission shenanigans...
-        #       c.f., https://github.com/koreader/koreader/issues/7581
-        KO_PB_TARLOG="/tmp/.koreader.tar"
-        # shellcheck disable=SC2016
-        "${KOREADER_DIR}/tar" --no-same-permissions --no-same-owner --checkpoint="${CPOINTS}" --checkpoint-action=exec='printf "%s" $(expr ${TAR_CHECKPOINT} / ${CPOINTS}) > ${FBINK_NAMED_PIPE}' -C "/mnt/ext1" -xf "${NEWUPDATE}" 2>"${KO_PB_TARLOG}"
+        # Open a handle to the fifo ourselves too: this prevent writes to the
+        # fifo from hanging if fbink crashed (even with no one reading, its
+        # buffer should still be big enough to never be full either).
+        exec 3<>"${FBINK_NAMED_PIPE}"
+        (cd "${UNPACK_DIR}" && "${KOREADER_DIR}/unpack" -X "${NEWUPDATE}" >&3)
         fail=$?
         kill -TERM "${FBINK_PID}"
-        # As mentioned above, filter out potential chmod & utime failures...
-        if [ "${fail}" -ne 0 ]; then
-            if [ "$(grep -Evc '(Cannot utime|Cannot change mode|Exiting with failure status due to previous errors)' "${KO_PB_TARLOG}")" -eq "0" ]; then
-                # No other errors, we're good!
-                fail=0
-            fi
-        fi
-        rm -f "${KO_PB_TARLOG}"
         # Cleanup behind us...
         if [ "${fail}" -eq 0 ]; then
-            mv "${NEWUPDATE}" "${INSTALLED}"
             # Cleanup leftovers from previous install.
             sed 's,^../,,' "${KOREADER_DIR}/ota/package.index" >/tmp/package.index.new
             (cd "${UNPACK_DIR}" && grep -xvFf /tmp/package.index.new /tmp/package.index.old | xargs -r rm -vf)
@@ -86,28 +75,57 @@ ko_update_check() {
             "${KOREADER_DIR}/fbink" -q -y -5 -pm "KOReader may fail to function properly!"
         fi
         rm -f /tmp/package.index.old /tmp/package.index.new "${NEWUPDATE}" # always purge newupdate to prevent update loops
-        unset CPOINTS FBINK_NAMED_PIPE
-        unset BLOCKS FILESIZE FBINK_PID
+        # Fifo cleanup: close our handle, and unlink the path too (in case fbink crashed).
+        exec 3>&-
+        rm -f "${FBINK_NAMED_PIPE}"
+        unset FBINK_NAMED_PIPE FBINK_PID
         # Ensure everything is flushed to disk before we restart. This *will* stall for a while on slow storage!
         sync
     fi
 }
 
-# One-time migration for installs created before #15462, when our payload lived
-# in the non-hidden applications/koreader directory (which PocketBook's library
-# scanner indexed as books). This build already unpacked a fresh payload into
-# .koreader, so bring across only the files the old tree has and we don't (the
-# user's settings, history, statistics, custom fonts / patches / plugins, ...)
-# without clobbering the new payload. Only drop the old directory if the copy
-# succeeded, so a failed or partial copy can never destroy user data.
-OLD_KOREADER_DIR="${UNPACK_DIR}/applications/koreader"
-if [ -d "${OLD_KOREADER_DIR}" ] && [ "${OLD_KOREADER_DIR}" != "${KOREADER_DIR}" ]; then
-    if cp -rn "${OLD_KOREADER_DIR}/." "${KOREADER_DIR}/"; then
-        # Drop any stale zsync base so the next OTA rebuilds it from the merged tree.
-        rm -f "${KOREADER_DIR}/ota/koreader.installed.tar"
+# Move everything in directory $1 that does not exist in directory $2 there.
+ko_merge_dir() {
+    for src in "$1"/* "$1"/.[!.]*; do
+        [ -e "${src}" ] || [ -L "${src}" ] || continue
+        dst="$2/${src##*/}"
+        if [ ! -e "${dst}" ] && [ ! -L "${dst}" ]; then
+            mv "${src}" "${dst}" || KO_MERGE_FAILED=1
+        elif [ -d "${src}" ] && [ ! -L "${src}" ] && [ -d "${dst}" ]; then
+            # NOTE: must stay last, as `src` & `dst` are clobbered.
+            ko_merge_dir "${src}" "${dst}"
+        fi
+    done
+}
+
+# Migrate the user's files (settings, history, fonts, patches, plugins…)
+# after updating from a version using the old, visible, directory.
+ko_migrate_check() {
+    [ -d "${OLD_KOREADER_DIR}" ] || return 0
+    if [ ! -d "${KOREADER_DIR}" ]; then
+        mv "${OLD_KOREADER_DIR}" "${KOREADER_DIR}"
+        return
+    fi
+    "${KOREADER_DIR}/fbink" -q -y -7 -pmh "Migrating KOReader"
+    # Drop the previous install, so only the user's files are left (anything
+    # removed from KOReader since must not find its way to the new install).
+    if [ -f "${OLD_KOREADER_DIR}/ota/package.index" ]; then
+        (cd "${UNPACK_DIR}" && sed 's,^../,,' "${OLD_KOREADER_DIR}/ota/package.index" | grep '^applications/koreader/' | xargs -r rm -f)
+        find "${OLD_KOREADER_DIR}" -depth -type d -exec rmdir {} \; 2>/dev/null
+    fi
+    # Files are moved, not copied: it's fast, does not need any free space,
+    # and can't leave a truncated file behind if interrupted. Whatever is
+    # already in the new install wins.
+    KO_MERGE_FAILED=0
+    [ ! -d "${OLD_KOREADER_DIR}" ] || ko_merge_dir "${OLD_KOREADER_DIR}" "${KOREADER_DIR}"
+    # Only get rid of the leftovers if nothing went wrong (we'll try again on next start otherwise).
+    if [ "${KO_MERGE_FAILED}" -eq 0 ]; then
         rm -rf "${OLD_KOREADER_DIR}"
     fi
-fi
+    unset KO_MERGE_FAILED
+    sync
+}
+ko_migrate_check
 
 # we're always starting from our working directory
 cd ${KOREADER_DIR} || exit

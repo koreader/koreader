@@ -895,19 +895,23 @@ function ConfigDialog:init()
             }
         }
     }
+    self:registerKeyEvents()
+end
+
+function ConfigDialog:registerKeyEvents()
     if Device:hasKeys() then
         -- set up keyboard events
         local back_group = util.tableDeepCopy(Device.input.group.Back)
         if Device:hasFewKeys() then
             table.insert(back_group, "Left")
-            self.key_events.Close = { { back_group } }
         else
-            table.insert(back_group, "Menu")
-            table.insert(back_group, "AA")
-            self.key_events.Close = { { back_group } }
+            local key = Device:hasScreenKB() and "ScreenKBPress" or "AA"
+            table.insert(back_group, key)
         end
+        self.key_events.Close = { { back_group } }
     end
 end
+-- ConfigDialog.onPhysicalKeyboardConnected handled by FocusManager
 
 function ConfigDialog:updateConfigPanel(index) end
 

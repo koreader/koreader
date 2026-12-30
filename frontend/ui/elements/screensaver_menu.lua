@@ -2,6 +2,7 @@ local Device = require("device")
 local Screensaver = require("ui/screensaver")
 local lfs = require("libs/libkoreader-lfs")
 local _ = require("gettext")
+local N_ = _.ngettext
 local T = require("ffi/util").template
 
 local is_touch_device = Device:isTouchDevice() or nil
@@ -126,6 +127,18 @@ local sub_item_table = {
                         end,
                     },
                     {
+                        text = _("Crop cover to fit screen"),
+                        checked_func = function()
+                            return G_reader_settings:isTrue("screensaver_images_crop_to_fit")
+                        end,
+                        callback = function()
+                            G_reader_settings:flipNilOrFalse("screensaver_images_crop_to_fit")
+                            if G_reader_settings:isTrue("screensaver_images_crop_to_fit") then
+                                G_reader_settings:makeFalse("screensaver_stretch_images")
+                            end
+                        end,
+                    },
+                    {
                         text = _("Rotate cover for best fit"),
                         checked_func = function()
                             return G_reader_settings:isTrue("screensaver_rotate_auto_for_best_fit")
@@ -133,14 +146,14 @@ local sub_item_table = {
                         callback = function()
                             G_reader_settings:flipNilOrFalse("screensaver_rotate_auto_for_best_fit")
                         end,
-                    }
+                    },
                 },
             },
             {
                 text = _("Postpone screen update after wake-up"),
                 sub_item_table = {
                     genMenuItem(_("Never"), "screensaver_delay", "disable"),
-                    genMenuItem(_("1 second"), "screensaver_delay", "1"),
+                    genMenuItem(T(N_("1 second", "%1 seconds", 1), 1), "screensaver_delay", "1"),
                     genMenuItem(_("3 seconds"), "screensaver_delay", "3"),
                     genMenuItem(_("5 seconds"), "screensaver_delay", "5"),
                     genMenuItem(is_touch_device and _("Until a tap") or _("Until a key press"), "screensaver_delay", "tap"),
@@ -166,7 +179,7 @@ local sub_item_table = {
                         end,
                         keep_menu_open = true,
                         callback = function()
-                            Screensaver:setMessage(true)
+                            Screensaver:setMessage(ui, true)
                         end,
                     },
                 },
@@ -227,7 +240,7 @@ local sub_item_table = {
                 end,
                 keep_menu_open = true,
                 callback = function()
-                    Screensaver:setMessage()
+                    Screensaver:setMessage(ui)
                 end,
             },
             {

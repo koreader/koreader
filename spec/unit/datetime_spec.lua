@@ -125,6 +125,18 @@ describe("datetime module", function()
             assert.is_equal("10h\xE2\x80\x8A1m",
                 datetime.secondsToHClock(36060, true, true, false, true))
         end)
+        it("should only remove leading zeros in 0d 0h 0m 0s format", function()
+            assert.is_equal("100h\xE2\x80\x890m\xE2\x80\x890s",
+                datetime.secondsToHClock(360000, false, true))
+            assert.is_equal("105h\xE2\x80\x892m\xE2\x80\x893s",
+                datetime.secondsToHClock(378123, false, true))
+            assert.is_equal("1000h\xE2\x80\x890m",
+                datetime.secondsToHClock(3600000, true, true))
+            assert.is_equal("105h\xE2\x80\x8A2m",
+                datetime.secondsToHClock(378120, true, true, false, true))
+            assert.is_equal("105d\xE2\x80\x890h\xE2\x80\x892m\xE2\x80\x893s",
+                datetime.secondsToHClock(9072123, false, true, true))
+        end)
         it("should convert seconds to 0h00'00'' format", function()
             assert.is_equal("0\"",
                             datetime.secondsToHClock(0))
@@ -214,9 +226,9 @@ describe("datetime module", function()
             assert.is_equal("2022-11-21  9:57 AM",
                             datetime.secondsToDateTime(time_s + 86400, true))
 
-            assert.is_equal("Sun Nov 20 2022 9:57",
+            assert.is_equal("Sun Nov 20 2022 09:57",
                             datetime.secondsToDateTime(time_s, false, true))
-            assert.is_equal("Mon Nov 21 2022 9:57",
+            assert.is_equal("Mon Nov 21 2022 09:57",
                             datetime.secondsToDateTime(time_s + 86400, false, true))
 
             assert.is_equal("Sun Nov 20 2022 9:57 AM",

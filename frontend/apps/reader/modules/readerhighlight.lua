@@ -37,9 +37,13 @@ local ReaderHighlight = InputContainer:extend{
         {_("Purple"), "purple"},
         {_("Gray"), "gray"},
     },
+    custom_colors = G_reader_settings:readSetting("highlight_custom_colors", {}),
 }
 
-function ReaderHighlight:getHighlightColorString(color_name)
+function ReaderHighlight:getHighlightColorString(color_name, force_orig)
+    if not force_orig and self.custom_colors[color_name] and self.custom_colors[color_name].name then
+        return self.custom_colors[color_name].name
+    end
     for _, color in ipairs(self.highlight_colors) do
         if color_name == color[2] then
             return color[1]
@@ -48,25 +52,38 @@ function ReaderHighlight:getHighlightColorString(color_name)
     return color_name -- unknown
 end
 
-function ReaderHighlight:getHighlightColorList()
-    local color_list = {}
-    for i, color in ipairs(self.highlight_colors) do
-        color_list[i] = self:getHighlightColor(color[2])
+function ReaderHighlight:getHighlightColorCode(color_name, force_orig, honor_night_mode)
+    local color_code = not force_orig
+        and self.custom_colors[color_name] and self.custom_colors[color_name].code
+        or Blitbuffer.HIGHLIGHT_COLORS[color_name]
+    if color_code and honor_night_mode and Screen.night_mode then -- invert
+        local r, g, b = color_code:match("#(..)(..)(..)")
+        return string.format("#%02x%02x%02x", 255 - tonumber(r, 16), 255 - tonumber(g, 16), 255 - tonumber(b, 16))
     end
-    return color_list
+    return color_code
 end
 
-function ReaderHighlight:getHighlightColor(color_name)
-    local color = Blitbuffer.colorFromName(color_name)
-    if color then
-        if Screen.night_mode then
-            local r, g, b = Blitbuffer.HIGHLIGHT_COLORS[color_name]:match("#(..)(..)(..)")
-            return Blitbuffer.colorFromString(string.format("#%02x%02x%02x",
-                255 - tonumber(r, 16), 255 - tonumber(g, 16), 255 - tonumber(b, 16)))
+function ReaderHighlight:getHighlightColor(color_name, force_orig, honor_night_mode)
+    if color_name ~= "gray" then
+        local color_code = self:getHighlightColorCode(color_name, force_orig, honor_night_mode)
+        if color_code then
+            return Blitbuffer.colorFromString(color_code)
         end
-        return color
     end
     return Blitbuffer.gray(G_reader_settings:readSetting("highlight_lighten_factor") or 0.2)
+end
+
+function ReaderHighlight:getHighlightColorList() -- for color ButtonSelector
+    local color_list = {}
+    for i, color in ipairs(self.highlight_colors) do
+        local color_name = color[2]
+        color_list[i] = {
+            self.custom_colors[color_name] and self.custom_colors[color_name].name or color[1],
+            color_name,
+            self:getHighlightColor(color_name, nil, true), -- honor night mode
+        }
+    end
+    return color_list
 end
 
 local function inside_box(pos, box)
@@ -81,6 +98,7 @@ local function inside_box(pos, box)
 end
 
 function ReaderHighlight:init()
+    self.is_touch_device = Device:isTouchDevice()
     self.screen_w = Screen:getWidth()
     self.screen_h = Screen:getHeight()
     self.select_mode = false -- extended highlighting
@@ -97,7 +115,7 @@ function ReaderHighlight:init()
                 callback = function()
                     this:startSelection(index)
                     this:onClose()
-                    if not Device:isTouchDevice() then
+                    if not self.is_touch_device then
                         self.ui.keyselection:startHighlightIndicator()
                     end
                 end,
@@ -159,6 +177,10 @@ function ReaderHighlight:init()
                     this:lookupDict(index)
                     this:onClose(true) -- keep highlight for dictionary lookup
                 end,
+                hold_callback = function()
+                    this.ui.dictionary:onShowDictionaryLookup(util.cleanupSelectedText(this.selected_text.text))
+                    this:onClose()
+                end,
             }
         end,
         ["07_translate"] = function(this, index)
@@ -184,6 +206,10 @@ function ReaderHighlight:init()
                     -- We don't call this:onClose(), crengine will highlight
                     -- search matches on the current page, and self:clear()
                     -- would redraw and remove crengine native highlights
+                end,
+                hold_callback = function()
+                    self.ui.search:onShowFulltextSearchInput(util.cleanupSelectedText(this.selected_text.text))
+                    this:onClose()
                 end,
             }
         end,
@@ -262,7 +288,7 @@ end
 function ReaderHighlight:onGesture() end
 
 function ReaderHighlight:setupTouchZones()
-    if not Device:isTouchDevice() then return end
+    if not self.is_touch_device then return end
     local hold_pan_rate = G_reader_settings:readSetting("hold_pan_rate")
     if not hold_pan_rate then
         hold_pan_rate = Screen.low_pan_rate and 5.0 or 30.0
@@ -324,7 +350,7 @@ function ReaderHighlight:setupTouchZones()
             screen_zone = {
                 ratio_x = 0, ratio_y = 0, ratio_w = 1, ratio_h = 1,
             },
-            handler = function() return self:onHoldRelease() end
+            handler = function(ges) return self:onHoldRelease(nil, ges) end
         },
         {
             id = "readerhighlight_hold_pan",
@@ -422,17 +448,9 @@ function ReaderHighlight:addToMainMenu(menu_items)
     hl_sub_item_table[#highlight_style].separator = true
     table.insert(hl_sub_item_table, {
         text_func = function()
-            local saved_color = self.view.highlight.saved_color
-            local text
-            for _, v in ipairs(self.highlight_colors) do
-                if v[2] == saved_color then
-                    text = v[1]:lower()
-                    break
-                end
-            end
-            text = text or saved_color -- nonstandard color
             local default_color = G_reader_settings:readSetting("highlight_color") or self._fallback_color
-            if saved_color == default_color then
+            local text = self:getHighlightColorString(self.view.highlight.saved_color)
+            if self.view.highlight.saved_color == default_color then
                 text = text .. star
             end
             return T(_("Highlight color: %1"), text)
@@ -442,16 +460,7 @@ function ReaderHighlight:addToMainMenu(menu_items)
         end,
         keep_menu_open = true,
         callback = function(touchmenu_instance) -- set color for new highlights in this book
-            UIManager:show(ButtonSelector:new{
-                current_value = self.view.highlight.saved_color,
-                values = self.highlight_colors,
-                bg_colors = self:getHighlightColorList(),
-                callback = function(value)
-                    self.view.highlight.saved_color = value
-                    self:setSelectionColor()
-                    touchmenu_instance:updateItems()
-                end,
-            })
+            self:setHighlightColor(touchmenu_instance)
         end,
         hold_callback = function(touchmenu_instance) -- set color for new highlights in new books
             G_reader_settings:saveSetting("highlight_color", self.view.highlight.saved_color)
@@ -484,6 +493,19 @@ function ReaderHighlight:addToMainMenu(menu_items)
                     touchmenu_instance:updateItems()
                 end,
             })
+        end,
+    })
+    table.insert(hl_sub_item_table, {
+        text = _("Invert highlight color in night mode"),
+        enabled_func = function()
+            return self.view.highlight.saved_drawer ~= "invert"
+        end,
+        checked_func = function()
+            return self.view.highlight.saved_drawer ~= "invert" and G_reader_settings:isTrue("highlight_selection_invert_highlight_color")
+        end,
+        callback = function()
+            G_reader_settings:flipNilOrFalse("highlight_selection_invert_highlight_color")
+            UIManager:setDirty(self.dialog, "ui")
         end,
     })
     table.insert(hl_sub_item_table, {
@@ -819,8 +841,9 @@ If you wish your highlights to be saved in the document, just move it to a writa
             end
         end,
         sub_item_table = prompt_sub_item_table,
+        separator = not self.is_touch_device,
     })
-    if Device:isTouchDevice() then
+    if self.is_touch_device then
         -- highlight very-long-press interval
         table.insert(menu_items.long_press.sub_item_table, {
             text_func = function()
@@ -851,27 +874,27 @@ If you wish your highlights to be saved in the document, just move it to a writa
                 })
             end,
         })
-    end
 
-    table.insert(menu_items.long_press.sub_item_table, {
-        text = _("Auto-scroll when selection reaches a corner"),
-        help_text = _([[
-Auto-scroll to show part of the previous page when your text selection reaches the top left corner, or of the next page when it reaches the bottom right corner.
-Except when in two columns mode, where this is limited to showing only the previous or next column.]]),
-        separator = true,
-        checked_func = function()
-            if self.ui.paging then return false end
-            return not self.view.highlight.disabled and G_reader_settings:nilOrTrue("highlight_corner_scroll")
-        end,
-        enabled_func = function()
-            if self.ui.paging then return false end
-            return not self.view.highlight.disabled
-        end,
-        callback = function()
-            G_reader_settings:flipNilOrTrue("highlight_corner_scroll")
-            self.allow_corner_scroll = G_reader_settings:nilOrTrue("highlight_corner_scroll")
-        end,
-    })
+        table.insert(menu_items.long_press.sub_item_table, {
+            text = _("Auto-scroll when selection reaches a corner"),
+            help_text = _([[
+        Auto-scroll to show part of the previous page when your text selection reaches the top left corner, or of the next page when it reaches the bottom right corner.
+        Except when in two columns mode, where this is limited to showing only the previous or next column.]]),
+            separator = true,
+            checked_func = function()
+                if self.ui.paging then return false end
+                return not self.view.highlight.disabled and G_reader_settings:nilOrTrue("highlight_corner_scroll")
+            end,
+            enabled_func = function()
+                if self.ui.paging then return false end
+                return not self.view.highlight.disabled
+            end,
+            callback = function()
+                G_reader_settings:flipNilOrTrue("highlight_corner_scroll")
+                self.allow_corner_scroll = G_reader_settings:nilOrTrue("highlight_corner_scroll")
+            end,
+        })
+    end
 
     -- main menu Search
     menu_items.translation_settings = Translator:genSettingsMenu()
@@ -934,6 +957,7 @@ function ReaderHighlight:clear(clear_id)
         end
     end
     self.clear_id = nil -- invalidate id
+    self._hold_from_keyselection = nil
     if not self.ui.document then
         -- might happen if scheduled and run after document is closed
         return
@@ -983,7 +1007,7 @@ end
 
 function ReaderHighlight:onTap(_, ges)
     if self.hold_pos then -- accidental tap while long-pressing
-        return self:onHoldRelease()
+        return self:onHoldRelease(nil, ges)
     end
     if ges and #self.view.highlight.visible_boxes > 0 then
         local pos = self.view:screenToPageTransform(ges.pos)
@@ -1068,7 +1092,7 @@ function ReaderHighlight:updateHighlightRolling(highlight, side, direction, move
         if order == nil or order <= 0 then return end -- only if beginning did not go past end
         highlight.pos0 = updated_highlight_beginning
         highlight.page = updated_highlight_beginning
-        highlight.chapter = self.ui.toc:getTocTitleByPage(updated_highlight_beginning)
+        highlight.chapter = self:getHighlightChapter(updated_highlight_beginning)
         highlight.pageno = self.document:getPageFromXPointer(updated_highlight_beginning)
     else -- we move pos1
         local updated_highlight_end
@@ -1093,6 +1117,7 @@ function ReaderHighlight:updateHighlightRolling(highlight, side, direction, move
 
     local new_beginning = highlight.pos0
     local new_end = highlight.pos1
+    highlight.epubcfi = self.document:getEPubCFIRangeFromXPointers(new_beginning, new_end)
     highlight.text = self.ui.document:getTextFromXPointers(new_beginning, new_end)
     if side == 0 then
         -- Ensure we show the page with the new beginning of highlight
@@ -1276,6 +1301,13 @@ function ReaderHighlight:showChooseHighlightDialog(highlights)
                 end,
             }}
         end
+        table.insert(buttons, {{
+            text = _("Merge highlights"),
+            callback = function()
+                UIManager:close(dialog)
+                self:mergeHighlights(highlights)
+            end,
+        }})
         dialog = ButtonDialog:new{
             buttons = buttons,
         }
@@ -1373,6 +1405,8 @@ function ReaderHighlight:showHighlightDialog(index)
     end
     local move_by_char = false
     local edit_highlight_dialog
+    local can_have_bindings = Device:hasScreenKB() or Device:hasKeyboard() -- stricter version of Device:hasKeys()
+    local modifier = can_have_bindings and ( Device:hasScreenKB() and "ScreenKB" or "Shift" ) or nil
     local buttons = {
         {
             {
@@ -1413,6 +1447,7 @@ function ReaderHighlight:showHighlightDialog(index)
             },
             {
                 text = "…",
+                key_bindings = can_have_bindings and { { "ScreenKBPress", "AA" } } or nil,
                 callback = function()
                     self.selected_text = util.tableDeepCopy(item)
                     self:onShowHighlightMenu(index)
@@ -1424,9 +1459,11 @@ function ReaderHighlight:showHighlightDialog(index)
             {
                 text = start_prev,
                 enabled = change_boundaries_enabled,
+                key_bindings = can_have_bindings and "LPgFwd" or nil,
                 callback = function()
                     self:updateHighlight(index, 0, -1, move_by_char)
                 end,
+                hold_key_bindings = can_have_bindings and { modifier, "LPgFwd" } or nil,
                 hold_callback = function()
                     move_by_char = not move_by_char
                     self:updateHighlight(index, 0, -1, true)
@@ -1435,9 +1472,11 @@ function ReaderHighlight:showHighlightDialog(index)
             {
                 text = start_next,
                 enabled = change_boundaries_enabled,
+                key_bindings = can_have_bindings and "LPgBack" or nil,
                 callback = function()
                     self:updateHighlight(index, 0, 1, move_by_char)
                 end,
+                hold_key_bindings = can_have_bindings and { modifier, "LPgBack" } or nil,
                 hold_callback = function()
                     move_by_char = not move_by_char
                     self:updateHighlight(index, 0, 1, true)
@@ -1446,9 +1485,11 @@ function ReaderHighlight:showHighlightDialog(index)
             {
                 text = end_prev,
                 enabled = change_boundaries_enabled,
+                key_bindings = can_have_bindings and "RPgBack" or nil,
                 callback = function()
                     self:updateHighlight(index, 1, -1, move_by_char)
                 end,
+                hold_key_bindings = can_have_bindings and { modifier, "RPgBack" } or nil,
                 hold_callback = function()
                     move_by_char = not move_by_char
                     self:updateHighlight(index, 1, -1, true)
@@ -1457,9 +1498,11 @@ function ReaderHighlight:showHighlightDialog(index)
             {
                 text = end_next,
                 enabled = change_boundaries_enabled,
+                key_bindings = can_have_bindings and "RPgFwd" or nil,
                 callback = function()
                     self:updateHighlight(index, 1, 1, move_by_char)
                 end,
+                hold_key_bindings = can_have_bindings and { modifier, "RPgFwd" } or nil,
                 hold_callback = function()
                     move_by_char = not move_by_char
                     self:updateHighlight(index, 1, 1, true)
@@ -1556,7 +1599,28 @@ function ReaderHighlight:_getDialogAnchor(dialog, index)
     end
 end
 
+-- For Non-touch devices, where long_hold is set with mod+press
+function ReaderHighlight:setLongHoldReached(state)
+    self.long_hold_reached = state
+end
+
+function ReaderHighlight:disableLongHoldReachedAction()
+    if self.is_touch_device then
+        self.long_hold_disabled = true
+        if self.long_hold_reached_action then
+            UIManager:unschedule(self.long_hold_reached_action)
+        end
+    end
+end
+
+function ReaderHighlight:restoreLongHoldReachedAction()
+    if self.is_touch_device then
+        self.long_hold_disabled = false
+    end
+end
+
 function ReaderHighlight:_resetHoldTimer(clear)
+    if not self.is_touch_device then return end
     if not self.long_hold_reached_action then
         self.long_hold_reached_action = function()
             self.long_hold_reached = true
@@ -1589,7 +1653,7 @@ function ReaderHighlight:_resetHoldTimer(clear)
                 handle_long_hold = false
             end
         end
-        if handle_long_hold then
+        if handle_long_hold and not self.long_hold_disabled then
             UIManager:scheduleIn(G_reader_settings:readSetting("highlight_long_hold_threshold_s")
                 or GestureDetector.LONG_HOLD_INTERVAL_S, self.long_hold_reached_action)
         end
@@ -1636,6 +1700,15 @@ function ReaderHighlight:onPanelZoom(arg, ges)
 end
 
 function ReaderHighlight:onHold(arg, ges)
+    local is_keyselection = ges and ges.from_keyselection or false
+    if self._hold_from_keyselection ~= nil and self._hold_from_keyselection ~= is_keyselection then
+        -- Ignore mismatched hold events while an active hold session is owned by the other input source.
+        return true
+    end
+    if not is_keyselection and self.ui.keyselection:isActive() then
+        self.ui.keyselection:stopHighlightIndicator()
+    end
+
     if self.ui.paging and self.panel_zoom_enabled then
         local res = self:onPanelZoom(arg, ges)
         if res or not self.panel_zoom_fallback_to_text_selection then
@@ -1644,10 +1717,12 @@ function ReaderHighlight:onHold(arg, ges)
     end
 
     self:clear() -- clear previous highlight (delayed clear may not have done it yet)
+    self._hold_from_keyselection = is_keyselection
     self.hold_pos = self.view:screenToPageTransform(ges.pos)
     logger.dbg("hold position in page", self.hold_pos)
     if not self.hold_pos then
         logger.dbg("not inside page area")
+        self._hold_from_keyselection = nil
         return false
     end
 
@@ -1662,6 +1737,7 @@ function ReaderHighlight:onHold(arg, ges)
     if image then
         logger.dbg("hold on image")
         self.hold_pos = nil
+        self._hold_from_keyselection = nil
         local ImageViewer = require("ui/widget/imageviewer")
         UIManager:show(ImageViewer:new{
             image = image,
@@ -1675,6 +1751,7 @@ function ReaderHighlight:onHold(arg, ges)
     -- otherwise, we must be holding on text
     if self.view.highlight.disabled then -- Long-press action "Do nothing" checked
         self.hold_pos = nil
+        self._hold_from_keyselection = nil
         return false
     end
     local ok, word = pcall(self.ui.document.getWordFromPosition, self.ui.document, self.hold_pos)
@@ -1749,10 +1826,17 @@ function ReaderHighlight:onHold(arg, ges)
     end
     -- Be sure we don't get stuck in a hold state
     self.hold_pos = nil
+    self._hold_from_keyselection = nil
     return false
 end
 
 function ReaderHighlight:onHoldPan(_, ges)
+    local is_keyselection = ges and ges.from_keyselection or false
+    if self._hold_from_keyselection ~= nil and self._hold_from_keyselection ~= is_keyselection then
+        -- Ignore mismatched hold_pan events so stray gestures cannot alter the active selection.
+        return true
+    end
+
     if self.view.highlight.disabled then return false end -- Long-press action "Do nothing" checked
     if self.hold_pos == nil then
         logger.dbg("no previous hold position")
@@ -1768,8 +1852,9 @@ function ReaderHighlight:onHoldPan(_, ges)
 
     self.holdpan_pos = self.view:screenToPageTransform(ges.pos)
     logger.dbg("holdpan position in page", self.holdpan_pos)
+    local corner_scroll = self.allow_corner_scroll and not is_keyselection
 
-    if self.ui.rolling and self.allow_corner_scroll and self.selected_text_start_xpointer then
+    if self.ui.rolling and corner_scroll and self.selected_text_start_xpointer then
         -- With CreDocuments, allow text selection across multiple pages
         -- by (temporarily) switching to scroll mode when panning to the
         -- top left or bottom right corners.
@@ -2003,7 +2088,15 @@ function ReaderHighlight:translate(index)
 end
 
 function ReaderHighlight:onTranslateText(text, index)
-    Translator:showTranslation(text, true, nil, nil, true, index)
+    if not (self.highlight_dialog or index) then
+        -- 'Translate' is called as default action for new highlight.
+        -- The highlight must be cleared, otherwise it remains on screen
+        -- after "Cancel" is chosen in the "Turn on Wi-Fi" dialog.
+        -- But Translator needs selected_text to add translation to the note.
+        self.selected_text_backup = self.selected_text
+        self:clear()
+    end
+    Translator:showTranslation(text, true, nil, nil, self, index)
 end
 
 function ReaderHighlight:onTranslateCurrentPage()
@@ -2034,7 +2127,14 @@ function ReaderHighlight:onTranslateCurrentPage()
     end
 end
 
-function ReaderHighlight:onHoldRelease()
+function ReaderHighlight:onHoldRelease(_, ges)
+    local is_keyselection = ges and ges.from_keyselection or false
+    if self._hold_from_keyselection ~= nil and self._hold_from_keyselection ~= is_keyselection then
+        -- Ignore mismatched hold_release events so an out-of-band release cannot finalise or clear the active session.
+        return true
+    end
+    self._hold_from_keyselection = nil
+
     if self.clear_id then
         -- Something has requested a clear id and is about to clear
         -- the highlight: it may be a onHoldClose() that handled
@@ -2071,6 +2171,7 @@ function ReaderHighlight:onHoldRelease()
     end
 
     if self.selected_text then
+        self.highlight_dialog = nil
         if self.is_word_selection then
             self:lookupDictWord()
         else
@@ -2092,7 +2193,6 @@ function ReaderHighlight:onHoldRelease()
                 self:onClose()
             elseif default_highlight_action == "dictionary" then
                 self:lookupDict()
-                self:onClose(true) -- keep selected text
             elseif default_highlight_action == "search" then
                 self:onHighlightSearch()
                 -- No self:onClose() to not remove the selected text
@@ -2208,6 +2308,14 @@ function ReaderHighlight:highlightFromHoldPos()
     end
 end
 
+function ReaderHighlight:getHighlightChapter(pg_or_xp)
+    if G_reader_settings:isTrue("bookmark_full_chapter") then
+        local t = self.ui.toc:getFullTocTitleByPage(pg_or_xp)
+        return next(t) and table.concat(t, " ▸ ")
+    end
+    return self.ui.toc:getTocTitleByPage(pg_or_xp)
+end
+
 function ReaderHighlight:saveHighlight(extend_to_sentence)
     logger.dbg("save highlight")
     if self.hold_pos and not self.selected_text then
@@ -2219,7 +2327,9 @@ function ReaderHighlight:saveHighlight(extend_to_sentence)
             if extend_to_sentence then
                 local extended_text = self.ui.document:extendXPointersToSentenceSegment(self.selected_text.pos0, self.selected_text.pos1)
                 if extended_text then
-                    self.selected_text = extended_text
+                    self.selected_text.pos0 = extended_text.pos0
+                    self.selected_text.pos1 = extended_text.pos1
+                    self.selected_text.text = extended_text.text
                 end
             end
             pg_or_xp = self.selected_text.pos0
@@ -2227,7 +2337,6 @@ function ReaderHighlight:saveHighlight(extend_to_sentence)
             pg_or_xp = self.selected_text.pos0.page
         end
         local item = {
-            page = self.ui.paging and self.selected_text.pos0.page or self.selected_text.pos0,
             pos0 = self.selected_text.pos0,
             pos1 = self.selected_text.pos1,
             text = util.cleanupSelectedText(self.selected_text.text),
@@ -2235,15 +2344,19 @@ function ReaderHighlight:saveHighlight(extend_to_sentence)
             drawer = self.selected_text.drawer or self.view.highlight.saved_drawer,
             color = self.selected_text.color or self.view.highlight.saved_color,
             note = self.selected_text.note,
-            chapter = self.ui.toc:getTocTitleByPage(pg_or_xp),
+            chapter = self:getHighlightChapter(pg_or_xp),
         }
         if self.ui.paging then
+            item.page = self.selected_text.pos0.page
             item.pboxes = self.selected_text.pboxes
             item.ext = self.selected_text.ext
             self:writePdfAnnotation("save", item)
+        else -- rolling
+            item.page = self.selected_text.pos0
+            item.epubcfi = self.document:getEPubCFIRangeFromXPointers(item.pos0, item.pos1)
         end
         local index = self.ui.annotation:addItem(item)
-        self.view.footer:maybeUpdateFooter()
+        self.view.footer:maybeUpdateFooter({ "bookmark_count" })
         self.ui:handleEvent(Event:new("AnnotationsModified",
             { item, nb_highlights_added = 1, index_modified = index, modify_datetime = self.selected_text.is_extended }))
         return index
@@ -2257,7 +2370,8 @@ function ReaderHighlight:writePdfAnnotation(action, item, content)
     logger.dbg("write to pdf document", action, item)
     local function doAction(action_, page_, item_, content_)
         if action_ == "save" then
-            self.document:saveHighlight(page_, item_)
+            local color = (item_.color and item_.color ~= "gray") and self:getHighlightColor(item_.color) or nil
+            self.document:saveHighlight(page_, item_, color)
         elseif action_ == "delete" then
             self.document:deleteHighlight(page_, item_)
         elseif action_ == "content" then
@@ -2339,6 +2453,18 @@ function ReaderHighlight:editNote(index, is_new_note, text)
     self.ui.bookmark:setBookmarkNote(index, is_new_note, text, note_updated_callback)
 end
 
+function ReaderHighlight:applyHighlightChanges(item)
+    if self.ui.paging then
+        self:writePdfAnnotation("delete", item)
+        self:writePdfAnnotation("save", item)
+        if item.note then
+            self:writePdfAnnotation("content", item, item.note)
+        end
+    end
+    UIManager:setDirty(self.dialog, "ui")
+    self.ui:handleEvent(Event:new("AnnotationsModified", { item }))
+end
+
 function ReaderHighlight:editHighlightStyle(index)
     local item = self.ui.annotation.annotations[index]
     local style_selector
@@ -2346,16 +2472,8 @@ function ReaderHighlight:editHighlightStyle(index)
         current_value = item.drawer,
         values = highlight_style,
         callback = function(value)
-            self:writePdfAnnotation("delete", item)
             item.drawer = value
-            if self.ui.paging then
-                self:writePdfAnnotation("save", item)
-                if item.note then
-                    self:writePdfAnnotation("content", item, item.note)
-                end
-            end
-            UIManager:setDirty(self.dialog, "ui")
-            self.ui:handleEvent(Event:new("AnnotationsModified", { item }))
+            self:applyHighlightChanges(item)
         end,
         anchor = function()
             return self:_getDialogAnchor(style_selector, index)
@@ -2369,25 +2487,113 @@ function ReaderHighlight:editHighlightColor(index)
     local color_selector
     color_selector = ButtonSelector:new{
         current_value = item.color,
-        values = self.highlight_colors,
-        bg_colors = self:getHighlightColorList(),
-        callback = function(value)
-            self:writePdfAnnotation("delete", item)
-            item.color = value
-            if self.ui.paging then
-                self:writePdfAnnotation("save", item)
-                if item.note then
-                    self:writePdfAnnotation("content", item, item.note)
-                end
-            end
-            UIManager:setDirty(self.dialog, "ui")
-            self.ui:handleEvent(Event:new("AnnotationsModified", { item }))
+        values = self:getHighlightColorList(),
+        callback = function(selected_color_name)
+            item.color = selected_color_name
+            self:applyHighlightChanges(item)
         end,
         anchor = function()
             return self:_getDialogAnchor(color_selector, index)
         end,
     }
     UIManager:show(color_selector)
+end
+
+function ReaderHighlight:setHighlightColor(touchmenu_instance)
+    local highlight_color_selector
+    highlight_color_selector = ButtonSelector:new{
+        current_value = self.view.highlight.saved_color,
+        values = self:getHighlightColorList(),
+        callback = function(selected_color_name)
+            self.view.highlight.saved_color = selected_color_name
+            self:setSelectionColor()
+            touchmenu_instance:updateItems()
+        end,
+        hold_callback = function(selected_color_name, selected_color_string)
+            if selected_color_name ~= "gray" then
+                self:editCustomColor(selected_color_name, selected_color_string, touchmenu_instance, highlight_color_selector)
+            end
+        end,
+    }
+    UIManager:show(highlight_color_selector)
+end
+
+function ReaderHighlight:editCustomColor(color_name, color_string, touchmenu_instance, highlight_color_selector)
+    local MultiInputDialog = require("ui/widget/multiinputdialog")
+    local orig_color_string = self:getHighlightColorString(color_name, true)
+    local orig_color_code = self:getHighlightColorCode(color_name, true)
+    local color_code = self:getHighlightColorCode(color_name)
+    local edit_color_dialog
+
+    local function save_color(old_color_string, old_color_code, new_color_string, new_color_code)
+        if new_color_string == old_color_string and new_color_code == old_color_code then return end
+        if new_color_string then
+            if new_color_string == orig_color_string then
+                new_color_string = nil
+            end
+        end
+        if new_color_code then
+            if new_color_code == orig_color_code then
+                new_color_code = nil
+            elseif not new_color_code:match("^#%x%x%x%x%x%x$") then
+                UIManager:show(Notification:new{ text = _("Incorrect color code") })
+                return
+            end
+        end
+        self.custom_colors[color_name] = (new_color_string or new_color_code)
+            and { name = new_color_string, code = new_color_code } or nil
+        UIManager:close(edit_color_dialog)
+        UIManager:close(highlight_color_selector)
+        if new_color_code ~= old_color_code then
+            self.view:resetHighlightBoxesCache()
+            UIManager:setDirty(self.dialog, "ui")
+        end
+        touchmenu_instance:updateItems()
+        self:setHighlightColor(touchmenu_instance)
+    end
+
+    edit_color_dialog = MultiInputDialog:new{
+        title = T(_("Highlight color: %1"), orig_color_string),
+        fields = {
+            {
+                text = color_string,
+                hint = orig_color_string,
+            },
+            {
+                text = color_code,
+                hint = orig_color_code,
+            },
+        },
+        buttons = {
+            {
+                {
+                    text = _("Cancel"),
+                    id = "close",
+                    callback = function()
+                        UIManager:close(edit_color_dialog)
+                    end,
+                },
+                {
+                    text = _("Reset"),
+                    enabled = color_string ~= orig_color_string or color_code ~= orig_color_code,
+                    callback = function()
+                        save_color(color_string, color_code)
+                    end,
+                },
+                {
+                    text = _("Save"),
+                    callback = function()
+                        local fields = edit_color_dialog:getFields()
+                        save_color(color_string, color_code,
+                            fields[1] ~= "" and fields[1] or orig_color_string,
+                            fields[2] ~= "" and fields[2] or orig_color_code)
+                    end,
+                },
+            },
+        },
+    }
+    UIManager:show(edit_color_dialog)
+    edit_color_dialog:onShowKeyboard(true)
 end
 
 function ReaderHighlight:showHighlightPrompt(caller_callback, prompt)
@@ -2418,11 +2624,10 @@ function ReaderHighlight:showHighlightPrompt(caller_callback, prompt)
             local color_selector
             color_selector = ButtonSelector:new{
                 current_value = self.view.highlight.saved_color,
-                values = self.highlight_colors,
-                bg_colors = self:getHighlightColorList(),
+                values = self:getHighlightColorList(),
                 apply_current_value = true,
-                callback = function(value)
-                    self.selected_text.color = value
+                callback = function(selected_color_name)
+                    self.selected_text.color = selected_color_name
                     do_highlight()
                 end,
                 tap_close_callback = function()
@@ -2533,6 +2738,101 @@ function ReaderHighlight:extendSelection()
         pboxes = new_pboxes,
         ext = ext,
     }
+    UIManager:setDirty(self.dialog, "ui")
+end
+
+function ReaderHighlight:mergeHighlights(highlights)
+    local annotations = self.ui.annotation.annotations
+    local doc = self.ui.document
+    local is_reflow = doc.configurable.text_wrap
+
+    local function get_paging_ordered_pos(anno) -- pos0 and pos1 may be not in order
+        if anno.ext -- multi-page highlight, ordered
+                or doc:comparePositions(anno.pos0, anno.pos1) == 1 then
+            return anno.pos0, anno.pos1
+        end
+        return anno.pos1, anno.pos0
+    end
+
+    local hl_pos0 = {} -- annotation indexes ordered by pos0
+    local hl_pos1 = {} -- annotation indexes ordered by pos1
+    for i, idx in ipairs(highlights) do
+        hl_pos0[i] = idx
+        hl_pos1[i] = idx
+    end
+    if self.ui.rolling then
+        table.sort(hl_pos0, function(a, b)
+            return doc:compareXPointers(annotations[a].pos0, annotations[b].pos0) == 1
+        end)
+        table.sort(hl_pos1, function(a, b)
+            return doc:compareXPointers(annotations[a].pos1, annotations[b].pos1) == 1
+        end)
+    else -- paging
+        doc.configurable.text_wrap = 0 -- native positions
+        table.sort(hl_pos0, function(a, b)
+            local a_pos0 = get_paging_ordered_pos(annotations[a])
+            local b_pos0 = get_paging_ordered_pos(annotations[b])
+            return doc:comparePositions(a_pos0, b_pos0) == 1
+        end)
+        table.sort(hl_pos1, function(a, b)
+            local a_pos1 = select(2, get_paging_ordered_pos(annotations[a]))
+            local b_pos1 = select(2, get_paging_ordered_pos(annotations[b]))
+            return doc:comparePositions(a_pos1, b_pos1) == 1
+        end)
+    end
+
+    local notes = {} -- combine notes ordered by pos0
+    for _, idx in ipairs(hl_pos0) do
+        if annotations[idx].note then
+            table.insert(notes, annotations[idx].note)
+        end
+    end
+
+    local item1 = annotations[hl_pos0[1]] -- first (by pos0) highlight
+    local item2 = annotations[hl_pos1[#hl_pos1]] -- last (by pos1) highlight
+    local pos0, pos1, text, pboxes, ext
+    if self.ui.rolling then
+        pos0 = item1.pos0
+        pos1 = item2.pos1
+        text = doc:getTextFromXPointers(pos0, pos1, false)
+    else -- paging
+        pos0 = get_paging_ordered_pos(item1)
+        pos1 = select(2, get_paging_ordered_pos(item2))
+        if pos0.page == pos1.page then -- single-page highlight
+            local text_boxes = doc:getTextFromPositions(pos0, pos1)
+            text = text_boxes.text
+            pboxes = text_boxes.pboxes
+        else -- multi-page highlight, see ReaderHighlight:extendSelection()
+            text = ""
+            ext = {}
+            for page = pos0.page, pos1.page do
+                local item = self:getExtendedHighlightPage(pos0, pos1, page)
+                text = text .. item.text
+                ext[page] = {
+                    pos0 = item.pos0,
+                    pos1 = item.pos1,
+                    pboxes = item.pboxes,
+                }
+            end
+        end
+        doc.configurable.text_wrap = is_reflow
+    end
+    self.selected_text = {
+        datetime = item1.datetime,
+        drawer = item1.drawer,
+        color = item1.color,
+        note = next(notes) and table.concat(notes, "\n"),
+        text = text,
+        pos0 = pos0,
+        pos1 = pos1,
+        pboxes = pboxes,
+        ext = ext,
+    }
+    table.sort(highlights)
+    for i = #highlights, 1, -1 do
+        self:deleteHighlight(highlights[i])
+    end
+    self:saveHighlight()
     UIManager:setDirty(self.dialog, "ui")
 end
 
@@ -2759,13 +3059,8 @@ function ReaderHighlight:setSelectionColor()
     if self.ui.paging then return end
     local color = self.view.highlight.saved_drawer ~= "invert"
         and G_reader_settings:isTrue("highlight_selection_use_highlight_color")
-        and Blitbuffer.HIGHLIGHT_COLORS[self.view.highlight.saved_color]
-    if color then
-        if Screen.night_mode then
-            local r, g, b = color:match("#(..)(..)(..)")
-            color = string.format("#%02x%02x%02x", 255 - tonumber(r, 16), 255 - tonumber(g, 16), 255 - tonumber(b, 16))
-        end
-    else -- gray
+        and self:getHighlightColorCode(self.view.highlight.saved_color, nil, true) -- honor night mode
+    if not color then -- gray
         local lighten_factor = G_reader_settings:readSetting("highlight_selection_lighten_factor") or 0.2
         if lighten_factor == 0 then
             color = "#FFFFFF"

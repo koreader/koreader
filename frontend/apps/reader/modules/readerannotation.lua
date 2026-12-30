@@ -1,9 +1,13 @@
 local DocSettings = require("docsettings")
+local InfoMessage = require("ui/widget/infomessage")
 local LuaSettings = require("luasettings")
 local Notification = require("ui/widget/notification")
+local Trapper = require("ui/trapper")
+local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
+local util = require("util")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
@@ -78,6 +82,7 @@ function ReaderAnnotation:buildAnnotation(bm, highlights, init)
         page             = bm.page,     -- highlight location, xPointer or number (pdf)
         pos0             = bm.pos0,     -- highlight start position, xPointer (== page) or table (pdf)
         pos1             = bm.pos1,     -- highlight end position, xPointer or table (pdf)
+        epubcfi          = nil,         -- epubcfi, based on pos0/pos1 xPointers, not used by pdf
         pboxes           = hl.pboxes,   -- pdf pboxes, used only and changeable by addMarkupAnnotation
         ext              = hl.ext,      -- pdf multi-page highlight
     }
@@ -153,6 +158,19 @@ function ReaderAnnotation:onReadSettings(config)
             self:updateAnnotations(needs_update, needs_sort)
         end)
         config:delSetting("annotations_externally_modified")
+    end
+    if self.ui.rolling then
+        -- XPointers may no longer point to the highlighted text if the book file has been modified
+        -- (check its size, as the modification time may change even if the content has not)
+        local doc_size = lfs.attributes(self.document.file, "size")
+        local previous_doc_size = config:readSetting("doc_size")
+        if previous_doc_size == nil then
+            config:saveSetting("doc_size", doc_size)
+        elseif previous_doc_size ~= doc_size then
+            self.ui:registerPostReaderReadyCallback(function()
+                self:relocateHighlights(doc_size)
+            end)
+        end
     end
 end
 
@@ -260,7 +278,7 @@ end
 
 function ReaderAnnotation:onExportAnnotations(on_closing)
     local do_export = not on_closing or G_reader_settings:isTrue("annotations_export_on_closing")
-    if do_export and self:hasAnnotations() then
+    if do_export and (self:hasAnnotations() or not on_closing) then
         local file = self:getExportAnnotationsFilepath()
         local anno = LuaSettings:open(file)
         local device_id = G_reader_settings:readSetting("device_id")
@@ -335,6 +353,126 @@ function ReaderAnnotation:importAnnotations()
     return true
 end
 
+-- highlights relocation, after the book file has been modified
+
+function ReaderAnnotation:isTextAtXPointers(text, pos0, pos1)
+    local text_found = self.document:getTextFromXPointers(pos0, pos1) -- nil if an xpointer is not in the document
+    return text_found ~= nil and util.cleanupSelectedText(text_found) == text
+end
+
+function ReaderAnnotation:getMisplacedHighlights()
+    local misplaced = {}
+    local nb_highlights = {} -- number of highlights having the same text
+    for index, item in ipairs(self.annotations) do
+        -- a text edited by the user can not be compared with the one in the book
+        if item.drawer and item.text and not item.text_edited then
+            nb_highlights[item.text] = (nb_highlights[item.text] or 0) + 1
+            if not self:isTextAtXPointers(item.text, item.pos0, item.pos1) then
+                table.insert(misplaced, { index = index, text = item.text })
+            end
+        end
+    end
+    for _, v in ipairs(misplaced) do
+        v.is_text_unique = nb_highlights[v.text] == 1
+    end
+    return misplaced
+end
+
+-- ASCII, « », general punctuation (U+2000 - U+203F) and CJK punctuation (U+3000 - U+303F)
+local punctuation_patterns = { "%p", "\194[\171\187]", "\226\128[\128-\191]", "\227\128[\128-\191]" }
+
+local function hasPunctuation(text, at_end)
+    for _, pattern in ipairs(punctuation_patterns) do
+        if text:find(at_end and pattern .. "$" or "^" .. pattern) then
+            return true
+        end
+    end
+end
+
+function ReaderAnnotation:findUniqueText(text)
+    -- search flags: MATCH_ACROSS_TEXT_NODES + COLLAPSE_CONSECUTIVE_SPACES (see ReaderSearch)
+    -- (MATCH_WHOLE_WORDS does not find text next to a <br/> or a footnote marker)
+    local max_hits = 50
+    local matches = self.document:findAllText(text, false, 0, max_hits, false, 0x0003)
+    if not matches or #matches == max_hits then return end
+    -- crengine returns the part of the word a match starts or ends inside of (when the text
+    -- itself starts or ends with a punctuation mark, it returns the nearby word instead)
+    local check_prefix = not hasPunctuation(text)
+    local check_suffix = not hasPunctuation(text, true)
+    local unique_match
+    for _, match in ipairs(matches) do
+        local is_inside_word = (check_prefix and match.matched_word_prefix)
+                            or (check_suffix and match.matched_word_suffix)
+        if not is_inside_word then
+            if unique_match then return end -- found more than once
+            unique_match = match
+        end
+    end
+    return unique_match
+end
+
+function ReaderAnnotation:findHighlightedText(text)
+    -- crengine does not match text across paragraphs: look for the first and the last lines
+    local first_line = text:match("^[^\n]*")
+    local start_match = self:findUniqueText(first_line)
+    local end_match = start_match
+    if start_match and first_line ~= text then
+        end_match = self:findUniqueText(text:match(".*\n(.*)"))
+    end
+    if end_match and self:isTextAtXPointers(text, start_match.start, end_match["end"]) then
+        return start_match.start, end_match["end"]
+    end
+end
+
+function ReaderAnnotation:findRelocatedHighlights(misplaced)
+    local relocated = {}
+    for _, v in ipairs(misplaced) do
+        -- When the same text is highlighted more than once, there is no way to tell which highlight goes where
+        local pos0, pos1
+        if v.is_text_unique then
+            pos0, pos1 = self:findHighlightedText(v.text)
+        end
+        if pos0 then -- found exactly once, otherwise let the highlight be
+            table.insert(relocated, { index = v.index, pos0 = pos0, pos1 = pos1 })
+        end
+    end
+    return relocated
+end
+
+function ReaderAnnotation:relocateHighlights(doc_size)
+    if self.ui.rolling.using_non_normalized_xpointers and self.ui.doc_settings:nilOrFalse("cre_keep_old_dom_version") then
+        -- ReaderRolling:checkXPointersAndProposeDOMVersionUpgrade() is about to check and migrate
+        -- the current xpointers: wait for this upgrade to be done or declined.
+        return
+    end
+    local misplaced = self:getMisplacedHighlights()
+    Trapper:wrap(function()
+        if #misplaced > 0 then
+            -- Searching for text in a big book may be slow
+            local completed, relocated = Trapper:dismissableRunInSubprocess(function()
+                return self:findRelocatedHighlights(misplaced)
+            end, _("Relocating highlights… (tap to cancel)"))
+            if not (completed and relocated and self.ui.document) then return end -- will be tried again at next opening
+            for _, v in ipairs(relocated) do
+                local item = self.annotations[v.index]
+                item.page = v.pos0
+                item.pos0 = v.pos0
+                item.pos1 = v.pos1
+                item.epubcfi = self.document:getEPubCFIRangeFromXPointers(item.pos0, item.pos1)
+                self:updateItemByXPointer(item)
+            end
+            self.view:resetHighlightBoxesCache()
+            UIManager:setDirty(self.view.dialog, "ui")
+            UIManager:show(InfoMessage:new{
+                text = T(_("The book file has been modified since it was last opened.\n\nHighlights relocated: %1\nHighlights not found: %2"),
+                    #relocated, #misplaced - #relocated),
+            })
+        end
+        self:updateAnnotations(true) -- page numbers may have changed, even with valid xpointers
+        self.ui.doc_settings:saveSetting("doc_size", doc_size)
+    end)
+end
+
 -- items handling
 
 function ReaderAnnotation:updatePageNumbers(force_update)
@@ -367,7 +505,7 @@ function ReaderAnnotation:updateAnnotations(needs_update, needs_sort)
 end
 
 function ReaderAnnotation:updateItemByXPointer(item)
-    -- called by ReaderRolling:checkXPointersAndProposeDOMVersionUpgrade()
+    -- called by ReaderRolling:checkXPointersAndProposeDOMVersionUpgrade() and relocateHighlights()
     local chapter = self.ui.toc:getTocTitleByPage(item.page)
     if chapter == "" then
         chapter = nil
@@ -380,28 +518,44 @@ function ReaderAnnotation:updateItemByXPointer(item)
     item.pageref = self:getPageRef(item.page, item.pageno)
 end
 
+function ReaderAnnotation:getInvalidXPointersOrder(a, b, key)
+    local is_a_valid = self.document:isXPointerInDocument(a[key])
+    local is_b_valid = self.document:isXPointerInDocument(b[key])
+    if is_a_valid and is_b_valid then return end
+    -- sort highlights with invalid xpointer to page 1
+    if is_a_valid then
+        return false
+    elseif is_b_valid then
+        return true
+    else -- both invalid
+        return a.datetime < b.datetime
+    end
+end
+
 function ReaderAnnotation:isItemInPositionOrderRolling(a, b)
+    local order = self:getInvalidXPointersOrder(a, b, "page")
+    if order ~= nil then
+        return order
+    end
     local a_page = self.document:getPageFromXPointer(a.page)
     local b_page = self.document:getPageFromXPointer(b.page)
     if a_page == b_page then -- both items in the same page
-        if (not a.drawer) ~= (not b.drawer) then -- comparing a page bookmark and a highlight
-            return not a.drawer -- have page bookmarks before highlights
-        end
-        local compare_xp = self.document:compareXPointers(a.page, b.page)
-        if compare_xp then
-            if a.drawer and compare_xp == 0 then -- both highlights with the same start, compare ends
-                compare_xp = self.document:compareXPointers(a.pos1, b.pos1)
-                if compare_xp then
-                    return compare_xp > 0
+        if (a.drawer and b.drawer) -- both items are highlights, compare positions
+                or (not a.drawer and not b.drawer and a.datetime and b.datetime) then -- both are page bookmarks
+            local compare_xp = self.document:compareXPointers(a.page, b.page)
+            if compare_xp == 0 then -- both highlights with the same start, compare ends
+                if not a.drawer then -- page bookmarks have no end
+                    return a.datetime < b.datetime
                 end
-                logger.warn("Invalid xpointer in highlight:", a.pos1, b.pos1)
-                return true
+                order = self:getInvalidXPointersOrder(a, b, "pos1")
+                if order ~= nil then
+                    return order
+                end
+                return self.document:compareXPointers(a.pos1, b.pos1) > 0
             end
             return compare_xp > 0
         end
-        -- if compare_xp is nil, some xpointer is invalid and "a" will be sorted first to page 1
-        logger.warn("Invalid xpointer in highlight:", a.page, b.page)
-        return true
+        return not a.drawer -- have page bookmarks before highlights
     end
     return a_page < b_page
 end
@@ -545,10 +699,10 @@ function ReaderAnnotation:getNumberOfAnnotations()
     return #self.annotations
 end
 
-function ReaderAnnotation:getNumberOfHighlightsAndNotes() -- for Statistics plugin
+function ReaderAnnotation:getNumberOfHighlightsAndNotes(annotations)
     local highlights = 0
     local notes = 0
-    for _, item in ipairs(self.annotations) do
+    for _, item in ipairs(annotations or self.annotations) do
         if item.drawer then
             if item.note then
                 notes = notes + 1

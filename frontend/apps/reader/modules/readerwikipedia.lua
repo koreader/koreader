@@ -3,6 +3,7 @@ local DataStorage = require("datastorage")
 local DictQuickLookup = require("ui/widget/dictquicklookup")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
+local IsoLanguage = require("ui/data/isolanguage")
 local KeyValuePage = require("ui/widget/keyvaluepage")
 local LuaData = require("luadata")
 local NetworkMgr = require("ui/network/manager")
@@ -43,6 +44,15 @@ end
 --     onShowWikipediaLookup = { { "Alt", "W" }, { "Ctrl", "W" } }
 -- end
 
+local function getKeyboardLayoutLanguage()
+    local VirtualKeyboard = require("ui/widget/virtualkeyboard")
+    local layout = VirtualKeyboard.getKeyboardLayout()
+    if not layout or layout == "" then
+        return nil
+    end
+    return layout:match("^[^_-]+")
+end
+
 function ReaderWikipedia:lookupInput()
     self.input_dialog = InputDialog:new{
         title = _("Enter a word or phrase to look up"),
@@ -63,8 +73,12 @@ function ReaderWikipedia:lookupInput()
                     callback = function()
                         if self.input_dialog:getInputText() == "" then return end
                         UIManager:close(self.input_dialog)
+                        local kb_lang
+                        if G_reader_settings:isTrue("wikipedia_use_keyboard_language") then
+                            kb_lang = getKeyboardLayoutLanguage()
+                        end
                         -- Trust that input text does not need any cleaning (allows querying for "-suffix")
-                        self:onLookupWikipedia(self.input_dialog:getInputText(), true)
+                        self:onLookupWikipedia(self.input_dialog:getInputText(), true, nil, nil, kb_lang)
                     end,
                 },
             }
@@ -190,6 +204,19 @@ function ReaderWikipedia:addToMainMenu(menu_items)
                     }
                     UIManager:show(wikilang_input)
                     wikilang_input:onShowKeyboard()
+                end,
+            },
+            {
+                text = ("Use virtual keyboard language"),
+                help_text = _([[
+When looking up a word or phrase, search in the Wikipedia edition matching the current keyboard layout language.
+
+This has no effect on lookups from text selection or from the Wikipedia history.]]),
+                checked_func = function()
+                    return G_reader_settings:isTrue("wikipedia_use_keyboard_language")
+                end,
+                callback = function()
+                    G_reader_settings:flipTrue("wikipedia_use_keyboard_language")
                 end,
                 separator = true,
             },
@@ -339,7 +366,8 @@ function ReaderWikipedia:initLanguages(word)
                 -- convert "zh-CN" and "zh-TW" to "zh"
                 lang = lang:match("([^_-]+)") or lang
                 if lang == "C" then lang="en" end
-                lang = lang:lower()
+                -- convert ISO 639-2/3 codes like "eng" or "ENG" to "en"
+                lang = IsoLanguage:getBCPLanguageTag(lang:lower())
                 if not self.seen_lang[lang] then
                     table.insert(self.wiki_languages, lang)
                     self.seen_lang[lang] = true

@@ -55,6 +55,32 @@ describe("TextBoxWidget module", function()
         ]]--
     end)
 
+    for _, use_xtext in ipairs{ true, false } do
+        it("should apply a language-plugin highlight after hold release with use_xtext=" .. tostring(use_xtext), function()
+            local tw = TextBoxWidget:new{
+                dimen = { x = 0, y = 0 },
+                face = Font:getFace("cfont", 25),
+                text = "これは辞書です",
+                width = 400, -- unscaled_size_check: ignore
+                height = 100, -- unscaled_size_check: ignore
+                use_xtext = use_xtext,
+                highlight_text_selection = true,
+            }
+
+            local selection = tw:getLanguageSupportCallbacks().get_selection(4, 5)
+
+            assert.same({ text = "辞書", pos0 = 4, pos1 = 5 }, selection)
+            assert.is_nil(tw.hold_start_pos)
+            assert.equal(4, tw.highlight_start_idx)
+            assert.equal(5, tw.highlight_end_idx)
+            assert.is_not_nil(tw.highlight_rects)
+            assert.is_true(#tw.highlight_rects > 0)
+            assert.is_true(tw:clearHighlight())
+            assert.is_nil(tw.highlight_rects)
+            tw:free()
+        end)
+    end
+
     it("should build text cache correctly", function()
         local tw = TextBoxWidget:new{
             dimen = {x = 0, y = 0},
@@ -153,5 +179,77 @@ describe("TextBoxWidget module", function()
 
         local result = tw:findTextNextPage(1)
         assert.is_true(result)
+    end)
+
+    describe("image loading", function()
+        local UIManager, scheduleIn, setDirty, scheduled
+        setup(function()
+            UIManager = require("ui/uimanager")
+            scheduleIn, setDirty = UIManager.scheduleIn, UIManager.setDirty
+        end)
+        before_each(function()
+            scheduled = {}
+            UIManager.scheduleIn = function(_, _, action) table.insert(scheduled, action) end
+            UIManager.setDirty = function() end
+        end)
+        after_each(function()
+            UIManager.scheduleIn, UIManager.setDirty = scheduleIn, setDirty
+        end)
+
+        -- A widget with some selected text, and an image whose loading is interrupted by a yield
+        local function newWidget(dismissed)
+            local tw = TextBoxWidget:new{
+                face = Font:getFace("cfont", 20),
+                height = 300, -- unscaled_size_check: ignore
+                text = ("some words to select "):rep(20),
+                highlight_text_selection = true,
+                images = {{
+                    width = 100, -- unscaled_size_check: ignore
+                    height = 80, -- unscaled_size_check: ignore
+                    load_bb_func = function()
+                        coroutine.yield()
+                        return dismissed
+                    end,
+                }},
+            }
+            tw.hold_start_pos = {x = 5, y = 5}
+            tw.hold_end_pos = {x = 60, y = 5}
+            return tw
+        end
+
+        for _, dismissed in ipairs({false, true}) do
+            it("should not update a widget freed while loading, dismissed: " .. tostring(dismissed), function()
+                local tw = newWidget(dismissed)
+                local update = spy.on(tw, "update")
+                local co = coroutine.create(tw.image_update_action)
+                assert.is_true(coroutine.resume(co))
+                tw:free()
+                assert.is_true(coroutine.resume(co))
+                assert.spy(update).was_not_called()
+                assert.is.same(1, #scheduled)
+            end)
+        end
+
+        it("should not update a widget freed after a dismissed load", function()
+            local tw = newWidget(true)
+            local update = spy.on(tw, "update")
+            local co = coroutine.create(tw.image_update_action)
+            assert.is_true(coroutine.resume(co))
+            assert.is_true(coroutine.resume(co))
+            assert.is.same(2, #scheduled)
+            tw:free()
+            scheduled[2]()
+            assert.spy(update).was_not_called()
+        end)
+
+        it("should still update a live widget", function()
+            local tw = newWidget(false)
+            local update = spy.on(tw, "update")
+            local co = coroutine.create(tw.image_update_action)
+            assert.is_true(coroutine.resume(co))
+            assert.is_true(coroutine.resume(co))
+            assert.spy(update).was_called(1)
+            tw:free()
+        end)
     end)
 end)

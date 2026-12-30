@@ -88,9 +88,7 @@ local Notification = InputContainer:extend{
 function Notification:init()
     if not self.toast then
         -- If not toast, closing is handled in here
-        if Device:hasKeys() then
-            self.key_events.AnyKeyPressed = { { Input.group.Any } }
-        end
+        self:registerKeyEvents()
         if Device:isTouchDevice() then
             self.ges_events.TapClose = {
                 GestureRange:new{
@@ -145,6 +143,13 @@ function Notification:init()
         self.frame,
     }
 end
+
+function Notification:registerKeyEvents()
+    if not self.toast and Device:hasKeys() then
+        self.key_events.AnyKeyPressed = { { Input.group.Any } }
+    end
+end
+Notification.onPhysicalKeyboardConnected = Notification.registerKeyEvents
 
 function Notification:setNotifySource(source)
     self.notify_source = source

@@ -315,17 +315,7 @@ function KeyValuePage:init()
         self.covers_fullscreen = true -- hint for UIManager:_repaint()
     end
 
-    if Device:hasKeys() then
-        self.key_events.CloseWithKey = { { Input.group.Back } }
-        self.key_events.NextPage = { { Input.group.PgFwd } }
-        self.key_events.PrevPage = { { Input.group.PgBack } }
-        if Device:hasScreenKB() or Device:hasKeyboard() then
-            local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
-            self.key_events.HoldNonTouch = { { modifier, "Press" } }
-            self.key_events.FirstPage = { { modifier, Input.group.PgFwd }, event = "GoToPage", args = 1 }
-            self.key_events.LastPage = { { modifier, Input.group.PgBack }, event = "GoToPage", args = self.pages}
-        end
-    end
+    self:registerKeyEvents()
     if Device:isTouchDevice() then
         self.ges_events.Swipe = {
             GestureRange:new{
@@ -535,6 +525,25 @@ function KeyValuePage:init()
         content,
     }
 end
+
+function KeyValuePage:registerKeyEvents()
+    if Device:hasKeys() then
+        self.key_events.CloseWithKey = { { Input.group.Back } }
+        self.key_events.NextPage = { { Input.group.PgFwd } }
+        self.key_events.PrevPage = { { Input.group.PgBack } }
+        if Device:hasScreenKB() or Device:hasKeyboard() then
+            local modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
+            self.key_events.HoldNonTouch = { { modifier, "Press" } }
+            -- FocusManager binds the same combo to a generic "Hold" event, which gets
+            -- propagated to the first child item instead of the focused one.
+            -- With both bound, pairs() order decides which one wins.
+            self:releaseFocusKeys("HoldShift", "HoldScreenKB")
+            self.key_events.FirstPage = { { modifier, Input.group.PgFwd }, event = "GoToPage", args = 1 }
+            self.key_events.LastPage = { { modifier, Input.group.PgBack }, event = "GoToPage", args = self.pages}
+        end
+    end
+end
+-- KeyValuePage.onPhysicalKeyboardConnected handled by FocusManager
 
 function KeyValuePage.getDefaultItemsPerPage()
     -- Get a default according to Screen DPI (roughly following

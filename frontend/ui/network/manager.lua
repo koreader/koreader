@@ -471,7 +471,9 @@ function NetworkMgr:promptWifiOn(complete_callback)
         text = _("Do you want to turn on Wi-Fi?"),
         ok_text = _("Turn on"),
         ok_callback = function()
-            self:toggleWifiOn(complete_callback)
+            UIManager:nextTick(function()
+                self:toggleWifiOn(complete_callback)
+            end)
         end,
     })
 end
@@ -481,7 +483,9 @@ function NetworkMgr:promptWifiOff(complete_callback)
         text = _("Do you want to turn off Wi-Fi?"),
         ok_text = _("Turn off"),
         ok_callback = function()
-            self:toggleWifiOff(complete_callback)
+            UIManager:nextTick(function()
+                self:toggleWifiOff(complete_callback)
+            end)
         end,
     })
 end
@@ -504,12 +508,16 @@ function NetworkMgr:promptWifi(complete_callback, long_press, interactive)
         cancel_text = _("Dismiss"),
         choice1_text = _("Turn Wi-Fi off"),
         choice1_callback = function()
-            self:toggleWifiOff(complete_callback, interactive)
+            UIManager:nextTick(function()
+                self:toggleWifiOff(complete_callback, interactive)
+            end)
         end,
         choice2_text = _("Connect"),
         choice2_enabled = not self.pending_connection,
         choice2_callback = function()
-            self:toggleWifiOn(complete_callback, long_press, interactive)
+            UIManager:nextTick(function()
+                self:toggleWifiOn(complete_callback, long_press, interactive)
+            end)
         end,
     })
 end

@@ -15,6 +15,12 @@ local Input = Device.input
 local Screen = Device.screen
 
 local DEFAULT_FULL_REFRESH_COUNT = 6
+-- Hold off hardware auto-standby when a scheduled task is due within this window
+local STANDBY_TASK_WINDOW = time.s(5)
+
+-- used to temporarily stop screen refreshes and repaint during fast unwinding events
+local NOP = function() return end
+local SUSPEND_REPAINTS_FUNCTIONS_TO_NOP = { "setDirty", "_refresh", "_repaint" }
 
 -- This is a singleton
 local UIManager = {
@@ -42,7 +48,10 @@ local UIManager = {
     _gated_quit = nil,
     _prevent_standby_count = 0,
     _prev_prevent_standby_count = 0,
+    _hw_standby_allowed = true,
     _input_gestures_disabled = false,
+
+    _repaint_watchdog_func = nil,
 
     event_hook = require("ui/hook_container"):new()
 }
@@ -81,7 +90,7 @@ function UIManager:init()
         logger.info("Powering off the device...")
         self:broadcastEvent(Event:new("PowerOff"))
         self:broadcastEvent(Event:new("Close", { keep_screensaver = true }))
-        self:nextTick(function()
+        local function doQuit()
             Device:saveSettings()
             Device:powerOff()
             if Device:isKobo() then
@@ -89,7 +98,14 @@ function UIManager:init()
             else
                 self:quit()
             end
-        end)
+        end
+        if not self._window_stack[1] then
+            -- Leave screen as-is
+            doQuit()
+        else
+            -- Allow screensaver to be painted
+            self:nextTick(doQuit)
+        end
     end
     self.reboot_action = function()
         local Screensaver = require("ui/screensaver")
@@ -99,7 +115,7 @@ function UIManager:init()
         logger.info("Rebooting the device...")
         self:broadcastEvent(Event:new("Reboot"))
         self:broadcastEvent(Event:new("Close", { keep_screensaver = true }))
-        self:nextTick(function()
+        local function doQuit()
             Device:saveSettings()
             Device:reboot()
             if Device:isKobo() then
@@ -107,7 +123,14 @@ function UIManager:init()
             else
                 self:quit()
             end
-        end)
+        end
+        if not self._window_stack[1] then
+            -- Leave screen as-is
+            doQuit()
+        else
+            -- Allow screensaver to be painted
+            self:nextTick(doQuit)
+        end
     end
 
     -- Tell Device that we're now available, so that it can setup PM event handlers
@@ -124,12 +147,75 @@ function UIManager:setIgnoreTouchInput(state)
     InputContainer:setIgnoreTouchInput(state)
 end
 
+local function restore_functions(self, func_list)
+    for _, name in ipairs(func_list) do
+        self[name] = self._orig_funcs[name]
+    end
+    self._orig_funcs = nil
+end
+
+--[[--
+Suspends repaints and refreshes
+
+-- Note: The watchdog enforces a strict global deadline for the UI suspension.
+-- If a watchdog is already armed, subsequent requests to suspend repaints will
+-- deliberately not reset the timer. This ensures the timeout ticks down from the
+-- initial caller's request, preventing a chain of events from compounding the
+-- delay and freezing the screen indefinitely.
+
+@boolean `state`: `true` to suspend repaints, `false` to resume them
+@number `timeout`: optional suspension duration in seconds (default: 2) before repaints are resumed automatically
+]]
+function UIManager:setSuspendRepaints(state, timeout)
+    if not state and not self._repaint_watchdog_func then return end
+    if state and self._repaint_watchdog_func then return end
+    -- Suspending repaints can be incredibly dangerous, we must
+    -- ensure we don't get stuck in this state forever, otherwise
+    -- we might end up with a frozen screen and no way out.
+    if not state then
+        -- The chain completed or halted legitimately. Disarm the watchdog.
+        self:unschedule(self._repaint_watchdog_func)
+        self._repaint_watchdog_func = nil
+        restore_functions(self, SUSPEND_REPAINTS_FUNCTIONS_TO_NOP)
+    else
+        -- The chain has just started. Arm the watchdog for a strict timeout (or 2 sec) deadline.
+        self._repaint_watchdog_func = function()
+            logger.warn("UIManager: Repaint suspension watchdog expired; forcing UI recovery.")
+            self._repaint_watchdog_func = nil
+            restore_functions(self, SUSPEND_REPAINTS_FUNCTIONS_TO_NOP)
+            self:setDirty(nil, "full")
+        end
+        self._orig_funcs = {}
+        for _, name in ipairs(SUSPEND_REPAINTS_FUNCTIONS_TO_NOP) do
+            self._orig_funcs[name] = self[name]
+            self[name] = NOP
+        end
+        timeout = math.max(0, math.min(timeout or 2, 10))
+        self:scheduleIn(timeout, self._repaint_watchdog_func)
+    end
+    logger.dbg("UIManager: Repaints and refreshes suspended:", state)
+end
+
+function UIManager:getSuspendRepaints()
+    return self._repaint_watchdog_func
+end
+
 function UIManager:setSilentMode(toggle)
     self.silent_mode = toggle or nil
 end
 
 function UIManager:isInSilentMode()
     return self.silent_mode or false
+end
+
+-- Install the input settings (double tap, concurrent taps, tap interval) a window-level widget asks for.
+local function apply_input_settings(widget)
+    -- check if this widget disables double tap gesture
+    Input.disable_double_tap = widget.disable_double_tap ~= false
+    -- a widget may handle concurrent contacts as independent taps
+    Input.allow_concurrent_taps = widget.allow_concurrent_taps == true
+    -- a widget may override tap interval (when it doesn't, nil restores the default)
+    Input.tap_interval_override = widget.tap_interval_override
 end
 
 --[[--
@@ -184,16 +270,47 @@ function UIManager:show(widget, refreshtype, refreshregion, x, y, refreshdither)
     self:setDirty(widget, refreshtype, refreshregion, refreshdither)
     -- tell the widget that it is shown now
     widget:handleEvent(Event:new("Show"))
-    -- check if this widget disables double tap gesture
-    Input.disable_double_tap = widget.disable_double_tap ~= false
-    -- a widget may override tap interval (when it doesn't, nil restores the default)
-    Input.tap_interval_override = widget.tap_interval_override
+    apply_input_settings(widget)
     -- If input was disabled, re-enable it while this widget is shown so we can actually interact with it.
-    -- The only thing that could actually call show in this state is something automatic, so we need to be able to deal with it.
-    if UIManager._input_gestures_disabled then
+    -- A few things could call `show` while gestures are disabled, something automatic or button inputs.
+    -- With a DPad, FocusManager can handle it, touch only requires a temporary re-enable of gestures.
+    if UIManager._input_gestures_disabled and not Device:hasDPad() then
         logger.dbg("Gestures were disabled, temporarily re-enabling them to allow interaction with widget")
         self:setIgnoreTouchInput(false)
         widget._restored_input_gestures = true
+    end
+end
+
+--- Shows `widget`, but keeps it right below `sibling` (if still shown) instead of on top of the stack.
+function UIManager:showBelow(widget, sibling)
+    self:show(widget)
+    self:moveBelow(widget, sibling)
+end
+
+--- Moves an already shown `widget` right below `sibling` (if that one is still shown above it).
+function UIManager:moveBelow(widget, sibling)
+    if sibling then
+        local from, to
+        for i = 1, #self._window_stack do
+            local w = self._window_stack[i].widget
+            if w == widget then from = i end
+            if w == sibling then to = i end
+        end
+        if from and to and to < from then
+            local window = table.remove(self._window_stack, from)
+            table.insert(self._window_stack, to, window)
+            self:setDirty("all", "ui")
+        end
+    end
+    -- show() installed the new widget's input settings, but it may not be on top anymore (modals stay above it).
+    -- The final stack decides, so reinstall them, even when nothing moved.
+    -- Toasts never consume events, so look past them (as sendEvent does).
+    for i = #self._window_stack, 1, -1 do
+        local w = self._window_stack[i].widget
+        if not w.toast then
+            apply_input_settings(w)
+            break
+        end
     end
 end
 
@@ -225,6 +342,7 @@ function UIManager:close(widget, refreshtype, refreshregion, refreshdither)
     widget:handleEvent(Event:new("CloseWidget"))
     -- Make sure it's disabled by default and check if there are any widgets that want it disabled or enabled.
     Input.disable_double_tap = true
+    Input.allow_concurrent_taps = false
     local requested_disable_double_tap = nil
     local is_covered = false
     local start_idx = 1
@@ -265,8 +383,10 @@ function UIManager:close(widget, refreshtype, refreshregion, refreshdither)
         Input.disable_double_tap = requested_disable_double_tap
     end
     if self._window_stack[1] then
-        -- set tap interval override to what the topmost widget specifies (when it doesn't, nil restores the default)
-        Input.tap_interval_override = self._window_stack[#self._window_stack].widget.tap_interval_override
+        local top_widget = self._window_stack[#self._window_stack].widget
+        -- set input overrides to what the topmost widget specifies
+        Input.allow_concurrent_taps = top_widget.allow_concurrent_taps == true
+        Input.tap_interval_override = top_widget.tap_interval_override
     end
     if dirty and not widget.invisible then
         -- schedule the remaining visible (i.e., uncovered) widgets to be painted
@@ -807,6 +927,16 @@ function UIManager:isWidgetShown(widget)
         end
     end
     return false
+end
+
+--- Returns the window-level widget sitting right above `widget` in the window stack (or nil).
+function UIManager:getWidgetAbove(widget)
+    for i = 1, #self._window_stack do
+        if self._window_stack[i].widget == widget then
+            local above = self._window_stack[i + 1]
+            return above and above.widget
+        end
+    end
 end
 
 --- Signals to quit.
@@ -1442,6 +1572,20 @@ function UIManager:handleInputEvent(input_event)
     end
 end
 
+-- Drains any input events currently queued without blocking
+-- Called from code paths that would otherwise starve the input queue
+-- Like a long running synchronous luasocket callback
+function UIManager:drainInput()
+    local now = time.now()
+    local input_events = Input:waitEvent(now, now)
+    if input_events then
+        if input_events[1] then self.event_hook:execute("InputEvent") end
+        for __, ev in ipairs(input_events) do
+            self:handleInputEvent(ev)
+        end
+    end
+end
+
 -- Process all pending events on all registered ZMQs.
 function UIManager:processZMQs()
     local sent_InputEvent = false
@@ -1518,7 +1662,7 @@ function UIManager:handleInput()
     -- If allowed, entering standby (from which we can wake by input) must trigger in response to event
     -- this function emits (plugin), or within waitEvent() right after (hardware).
     -- Anywhere else breaks preventStandby/allowStandby invariants used by background jobs while UI is left running.
-    self:_standbyTransition()
+    self:_standbyTransition(now, wait_until)
     if self._pm_consume_input_early then
         -- If the PM state transition requires an early return from input polling, honor that.
         -- c.f., UIManager:setPMInputTimeout (and AutoSuspend:AllowStandbyHandler).
@@ -1658,16 +1802,21 @@ end
 
 -- The allow/prevent calls above can interminently allow standbys, but we're not interested until
 -- the state change crosses UI tick boundary, which is what self._prev_prevent_standby_count is tracking.
-function UIManager:_standbyTransition()
+-- Hardware auto-standby is also held off when a task is due soon, without affecting AllowStandby/PreventStandby events.
+function UIManager:_standbyTransition(now, wait_until)
+    local task_due_soon = wait_until and wait_until - now <= STANDBY_TASK_WINDOW
+    local hw_allowed = self._prevent_standby_count == 0 and not task_due_soon
+    if hw_allowed ~= self._hw_standby_allowed then
+        Device:setAutoStandby(hw_allowed)
+        self._hw_standby_allowed = hw_allowed
+    end
     if self._prevent_standby_count == 0 and self._prev_prevent_standby_count > 0 then
         -- edge prevent->allow
         logger.dbg("UIManager:_standbyTransition -> AllowStandby")
-        Device:setAutoStandby(true)
         self:broadcastEvent(Event:new("AllowStandby"))
     elseif self._prevent_standby_count > 0 and self._prev_prevent_standby_count == 0 then
         -- edge allow->prevent
         logger.dbg("UIManager:_standbyTransition -> PreventStandby")
-        Device:setAutoStandby(false)
         self:broadcastEvent(Event:new("PreventStandby"))
     end
     self._prev_prevent_standby_count = self._prevent_standby_count

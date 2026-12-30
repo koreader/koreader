@@ -124,7 +124,10 @@ function ReaderRolling:registerKeyEvents()
         if G_reader_settings:isTrue("left_right_keys_turn_pages") then
             self.key_events.GotoNextView = { { { "LPgFwd", next_key } }, event = "GotoViewRel", args = 1, }
             self.key_events.GotoPrevView = { { { "LPgBack", prev_key } }, event = "GotoViewRel", args = -1, }
-        elseif G_reader_settings:nilOrFalse("left_right_keys_turn_pages") then
+            -- clear chapter bindings in case we were called from onRegisterDPadEvents
+            self.key_events.GotoNextChapter = nil
+            self.key_events.GotoPrevChapter = nil
+        else
             self.key_events.GotoNextChapter = { { next_key }, event = "GotoNextChapter", args = 1, }
             self.key_events.GotoPrevChapter = { { prev_key }, event = "GotoPrevChapter", args = -1, }
             self.key_events.GotoNextView = { { "LPgFwd" }, event = "GotoViewRel", args = 1, }
@@ -155,6 +158,7 @@ function ReaderRolling:registerKeyEvents()
 end
 
 ReaderRolling.onPhysicalKeyboardConnected = ReaderRolling.registerKeyEvents
+ReaderRolling.onRegisterDPadEvents = ReaderRolling.registerKeyEvents
 
 function ReaderRolling:onReadSettings(config)
     -- 20180503: some fix in crengine has changed the way the DOM is built
@@ -215,11 +219,6 @@ function ReaderRolling:onReadSettings(config)
     elseif last_per then
         self.setupXpointer = function()
             self:_gotoPercent(last_per * 100)
-            -- _gotoPercent calls _gotoPos, which only updates self.current_pos
-            -- and self.view.
-            -- we need to do a real pos change in self.ui.document._document
-            -- to update status information in CREngine.
-            self.ui.document:gotoPos(self.current_pos)
             -- _gotoPercent already calls gotoPos, so no need to emit
             -- PosUpdate event in scroll mode
             if self.view.view_mode == "page" then
@@ -286,6 +285,8 @@ function ReaderRolling:onCloseDocument()
     UIManager:unschedule(self.onUpdatePos)
 
     self.current_header_height = nil -- show unload progress bar at top
+
+    self.ui.doc_settings:saveSetting("last_epubcfi", self.ui.document:getEPubCFIFromXPointer(self.xpointer))
 
     local cache_file_path = self.ui.document:getCacheFilePath() -- nil if no cache file
     self.ui.doc_settings:saveSetting("cache_file_path", cache_file_path)
@@ -573,7 +574,7 @@ function ReaderRolling:onSwipe(_, ges)
 end
 
 function ReaderRolling:onPan(_, ges)
-    if ges.direction == "north" or ges.direction == "south" then
+    if ges.direction == "north" or ges.direction == "south" or self._pan_started then
         if ges.mousewheel_direction and self.view.view_mode == "page" then
             -- Mouse wheel generates a Pan event: in page mode, move one
             -- page per event. Scroll mode is handled in the 'else' branch
@@ -1049,6 +1050,7 @@ function ReaderRolling:updatePos(force)
         -- A few things like page numbers may have changed
         self.ui.document:resetCallCache() -- be really sure this cache is reset
         self.ui.document:_readMetadata() -- get updated document height and nb of pages
+        self.view.footer.pages = self.ui.document:getPageCount()
         if self.hide_nonlinear_flows or force then
             self.ui.document:cacheFlows()
         end
@@ -1204,7 +1206,8 @@ function ReaderRolling:_gotoXPointer(xpointer)
     if self.view.view_mode == "page" then
         self:_gotoPage(self.ui.document:getPageFromXPointer(xpointer))
     else
-        self:_gotoPos(self.ui.document:getPosFromXPointer(xpointer))
+        local y = self.ui.document:getPosFromXPointer(xpointer) -- (returns 3 values, only pass the first to _gotoPos())
+        self:_gotoPos(y)
     end
 end
 

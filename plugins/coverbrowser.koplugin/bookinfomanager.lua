@@ -153,7 +153,20 @@ function BookInfoManager:getDbSize()
     return util.getFriendlySize(file_size)
 end
 
+function BookInfoManager:removeDbFiles()
+    os.remove(self.db_location)
+    os.remove(self.db_location .. "-wal")
+    os.remove(self.db_location .. "-shm")
+end
+
+function BookInfoManager:removeCompactTmp()
+    os.remove(self.db_location .. ".compact")
+    os.remove(self.db_location .. ".compact-journal")
+end
+
 function BookInfoManager:createDB()
+    -- Left behind if we were killed while compacting
+    self:removeCompactTmp()
     local db_conn = SQ3.open(self.db_location)
     -- Make it WAL, if possible
     if Device:canUseWAL() then
@@ -174,10 +187,15 @@ function BookInfoManager:createDB()
         self:loadSettings(db_conn)
 
         db_conn:close()
-        os.remove(self.db_location)
+        self:removeDbFiles()
 
         -- Re-create it
         db_conn = SQ3.open(self.db_location)
+        if Device:canUseWAL() then
+            db_conn:exec("PRAGMA journal_mode=WAL;")
+        else
+            db_conn:exec("PRAGMA journal_mode=TRUNCATE;")
+        end
         db_conn:exec(BOOKINFO_DB_SCHEMA)
 
         -- Restore non-deprecated settings
@@ -222,28 +240,51 @@ function BookInfoManager:closeDbConnection()
 end
 
 function BookInfoManager:deleteDb()
+    self:terminateBackgroundJobs(true)
     self:closeDbConnection()
-    os.remove(self.db_location)
+    self:removeDbFiles()
+    self:removeCompactTmp()
+    self.settings = nil
     self.db_created = false
 end
 
 function BookInfoManager:compactDb()
-    -- Reduce db size (note: "when VACUUMing a database, as much as twice the
-    -- size of the original database file is required in free disk space")
-    -- By default, sqlite will use a temporary file in /tmp/ . On Kobo, /tmp/
-    -- is 16 Mb, and this will crash if DB is > 16Mb. For now, it's safer to
-    -- use memory for temp files (which will also cause a crash when DB size
-    -- is bigger than available memory...)
+    -- VACUUM INTO writes the compacted copy to a file next to the database.
+    -- A plain VACUUM builds it in /tmp (too small on some devices) or in
+    -- memory (out-of-memory kill on large caches). We then swap that file in,
+    -- so the background extraction subprocesses, which have the database
+    -- open, must be dead first.
     local prev_size = self:getDbSize()
+    self:terminateBackgroundJobs(true)
+    local tmp = self.db_location .. ".compact"
+    self:removeCompactTmp() -- VACUUM INTO fails if its target file exists
     self:openDbConnection()
-    self.db_conn:exec("PRAGMA temp_store = 2;") -- use memory for temp files
-    -- self.db_conn:exec("VACUUM")
-    -- Catch possible "memory or disk is full" error
-    local ok, errmsg = pcall(self.db_conn.exec, self.db_conn, "VACUUM;") -- this may take some time
+    local ok, errmsg = pcall(function()
+        -- Bound parameter, as exec() would split a path containing ";"
+        self.db_conn:prepare("VACUUM INTO ?"):bind(tmp):step()
+    end)
     self:closeDbConnection()
     if not ok then
+        self:removeCompactTmp()
         return T(_("Failed compacting database: %1"), errmsg)
     end
+    -- Leftover WAL files of the old database would corrupt the new one
+    os.remove(self.db_location .. "-wal")
+    os.remove(self.db_location .. "-shm")
+    local renamed, err = os.rename(tmp, self.db_location)
+    if not renamed then
+        os.remove(tmp)
+        return T(_("Failed compacting database: %1"), err)
+    end
+    FFIUtil.fsyncDirectory(self.db_location)
+    -- VACUUM INTO doesn't keep WAL mode
+    local db_conn = SQ3.open(self.db_location)
+    if Device:canUseWAL() then
+        db_conn:exec("PRAGMA journal_mode=WAL;")
+    else
+        db_conn:exec("PRAGMA journal_mode=TRUNCATE;")
+    end
+    db_conn:close()
     local cur_size = self:getDbSize()
     return T(_("Cache database size reduced from %1 to %2."), prev_size, cur_size)
 end
@@ -675,10 +716,13 @@ function BookInfoManager:collectSubprocesses()
     end
 end
 
-function BookInfoManager:terminateBackgroundJobs()
+function BookInfoManager:terminateBackgroundJobs(wait)
     logger.dbg("terminating", #self.subprocesses_pids, "subprocesses")
     for i=1, #self.subprocesses_pids do
         FFIUtil.terminateSubProcess(self.subprocesses_pids[i])
+        if wait then
+            FFIUtil.isSubProcessDone(self.subprocesses_pids[i], true)
+        end
     end
 end
 
@@ -927,7 +971,7 @@ Do you want to prune the cache of removed books?]]
             end
         end
         UIManager:close(info)
-        info = InfoMessage:new{text = T(N_("Found 1 book to index.", "Found %1 books to index."), #files)}
+        info = InfoMessage:new{text = T(N_("Found 1 book to index.", "Found %1 books to index.", #files), #files)}
         UIManager:show(info)
         UIManager:forceRePaint()
         FFIUtil.sleep(2) -- Let the user see that

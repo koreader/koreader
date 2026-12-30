@@ -71,9 +71,7 @@ function MultiConfirmBox:init()
                 }
             }
         end
-        if Device:hasKeys() then
-            self.key_events.Close = { { Device.input.group.Back } }
-        end
+        self:registerKeyEvents()
     end
     local content = HorizontalGroup:new{
         align = "center",
@@ -143,6 +141,13 @@ function MultiConfirmBox:init()
         }
     }
 end
+
+function MultiConfirmBox:registerKeyEvents()
+    if self.dismissable and Device:hasKeys() then
+        self.key_events.Close = { { Device.input.group.Back } }
+    end
+end
+MultiConfirmBox.onPhysicalKeyboardConnected = MultiConfirmBox.registerKeyEvents
 
 function MultiConfirmBox:onShow()
     UIManager:setDirty(self, function()

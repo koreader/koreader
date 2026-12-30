@@ -1114,12 +1114,15 @@ function TextBoxWidget:_renderImage(start_row_idx)
                 return -- no more on this page
             end
             local dismissed = image.load_bb_func() -- will update self.bb (or not if failure)
+            if not self.line_num_to_image then
+                return -- freed while loading (:free() can't cancel us, see below)
+            end
             if dismissed then
                 -- If dismissed, the dismiss event may be resent, we
                 -- may soon just go display another page. So delay this update a
                 -- bit to see if that happened
                 UIManager:scheduleIn(0.1, function()
-                    if scheduled_for_linenum == self.virtual_line_num then
+                    if self.line_num_to_image and scheduled_for_linenum == self.virtual_line_num then
                         -- we are still on the same page
                         self:update(true)
                         UIManager:setDirty(self.dialog or "all", function()
@@ -1161,6 +1164,41 @@ function TextBoxWidget:_renderImage(start_row_idx)
         local Trapper = require("ui/trapper")
         UIManager:scheduleIn(0.1, function() Trapper:wrap(self.image_update_action) end)
     end
+end
+
+function TextBoxWidget:getLanguageSupportCallbacks()
+    local function get_text_in_range(pos0, pos1)
+        if self._xtext then
+            return self._xtext:getText(pos0, pos1)
+        else
+            return table.concat(self.charlist, "", pos0, pos1)
+        end
+    end
+    return {
+        get_prev_char_pos = function(pos) return pos > 1 and pos - 1 or nil end,
+        get_next_char_pos = function(pos) return pos < #self.charlist and pos + 1 or nil end,
+        get_text_in_range = get_text_in_range,
+        get_selection = function(pos0, pos1)
+            self.highlight_start_idx = pos0
+            self.highlight_end_idx = pos1
+            self.highlight_rects = nil
+            if self.highlight_text_selection then
+                local start_line = self.virtual_line_num
+                local end_line = math.min(start_line + self.lines_per_page - 1, #self.vertical_string_list)
+                if self.use_xtext then
+                    self.highlight_rects = self:getXtextHighlightRects(pos0, pos1, start_line, end_line)
+                else
+                    self.highlight_rects = self:getNonXtextHighlightRects(pos0, pos1, start_line, end_line)
+                end
+                self:redrawHighlight()
+            end
+            return {
+                text = get_text_in_range(pos0, pos1),
+                pos0 = pos0,
+                pos1 = pos1,
+            }
+        end,
+    }
 end
 
 function TextBoxWidget:getCharWidth(idx)

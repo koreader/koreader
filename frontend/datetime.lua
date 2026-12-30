@@ -177,7 +177,7 @@ function datetime.secondsToHClock(seconds, withoutSeconds, hmsFormat, withDays, 
         end
 
         if hmsFormat then
-            time_string = time_string:gsub("0(%d)", "%1") -- delete all leading "0"s
+            time_string = time_string:gsub("%f[%d]0(%d)", "%1") -- delete all leading "0"s
             time_string = time_string:gsub(C_("Time", "d"), C_("Time", "d") .. "\u{2009}") -- add thin space after "d"
             time_string = time_string:gsub(C_("Time", "h"), C_("Time", "h") .. "\u{2009}") -- add thin space after "h"
             if not withoutSeconds then
@@ -260,8 +260,8 @@ else
                 -- @translators This is the time using a 24-hour clock (%_H is the hour, %M the minute).
                 return os.date(_("%_H:%M"), seconds)
             else
-                -- @translators This is the time using a 24-hour clock (%-H is the hour, %M the minute).
-                return os.date(_("%-H:%M"), seconds)
+                -- @translators This is the time using a 24-hour clock (%H is the hour, %M the minute).
+                return os.date(_("%H:%M"), seconds)
             end
         end
     end

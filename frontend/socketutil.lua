@@ -49,6 +49,7 @@ socketutil.DEFAULT_TOTAL_TIMEOUT = -1
 -- as that's what the socket timeout will end up using most of the time.
 -- Note that name resolution happens earlier and one level lower (e.g., glibc),
 -- so name resolution delays will fall outside of these timeouts.
+-- Returns the block & total timeouts now in effect, so callers can report them later (e.g., via describe_error()).
 function socketutil:set_timeout(block_timeout, total_timeout)
     self.block_timeout = block_timeout or 5
     self.total_timeout = total_timeout or 15
@@ -58,6 +59,7 @@ function socketutil:set_timeout(block_timeout, total_timeout)
     -- 2. Rogue code might be attempting to enforce them
     http.TIMEOUT = self.block_timeout
     https.TIMEOUT = self.block_timeout
+    return self.block_timeout, self.total_timeout
 end
 
 --- Reset timeout values to LuaSocket defaults.
@@ -91,6 +93,45 @@ socket.tcp = socketutil.tcp
 socketutil.TIMEOUT_CODE         = "timeout"      -- from LuaSocket's io.c
 socketutil.SSL_HANDSHAKE_CODE   = "wantread"     -- from LuaSec's ssl.c
 socketutil.SINK_TIMEOUT_CODE    = "sink timeout" -- from our own socketutil
+-- NOTE: Despite its legacy name above, LuaSec returns "wantread"/"wantwrite" whenever the socket wait times out
+--       while OpenSSL is waiting on the peer, i.e., during the handshake *or* while sending/receiving data.
+socketutil.SSL_WANTREAD_CODE    = "wantread"     -- from LuaSec's ssl.c
+socketutil.SSL_WANTWRITE_CODE   = "wantwrite"    -- from LuaSec's ssl.c
+
+--- Translate a LuaSocket/LuaSec error code into a human-readable explanation.
+-- Returns nil for codes it doesn't know about (e.g., HTTP status codes), so callers can fall back to their own text.
+-- @param code The error code returned by LuaSocket/LuaSec (e.g., the first return value of http.request)
+-- @param block_timeout (required) The block timeout (in seconds) that was in effect for the request.
+-- @param total_timeout (required) The total timeout (in seconds) that was in effect for the request.
+-- NOTE: Don't read socketutil.block_timeout/total_timeout here: callers usually call reset_timeout()
+--       right after the request, so by the time we get here those hold the defaults, not what was in effect.
+--       Use the values returned by set_timeout(). If they're missing anyway, the duration is just omitted.
+function socketutil.describe_error(code, block_timeout, total_timeout)
+    if type(code) ~= "string" then
+        return nil
+    end
+    local _ = require("gettext")
+    local msg
+    if code == socketutil.TIMEOUT_CODE then
+        msg = block_timeout and T(_("Connection timed out: no response within %1 seconds."), block_timeout)
+                             or _("Connection timed out: no response.")
+    elseif code == socketutil.SSL_WANTREAD_CODE then
+        msg = block_timeout and T(_("Secure connection timed out: no data received within %1 seconds."), block_timeout)
+                             or _("Secure connection timed out: no data received.")
+    elseif code == socketutil.SSL_WANTWRITE_CODE then
+        msg = block_timeout and T(_("Secure connection timed out: could not send data within %1 seconds."), block_timeout)
+                             or _("Secure connection timed out: could not send data.")
+    elseif code == socketutil.SINK_TIMEOUT_CODE then
+        msg = total_timeout and T(_("Transfer aborted: took longer than %1 seconds."), total_timeout)
+                             or _("Transfer aborted: took too long.")
+    elseif code == "closed" then
+        msg = _("Connection closed by the server.")
+    end
+    if msg then
+        -- Keep the raw code around, it's what people will search for or paste into bug reports.
+        return T("%1 (%2)", msg, code)
+    end
+end
 
 -- NOTE: Use os.time() for simplicity's sake (we don't really need subsecond precision).
 --       LuaSocket itself is already using gettimeofday anyway (although it does the maths, like ffi/util's getTimestamp).
@@ -180,17 +221,49 @@ function socketutil.chainSinkWithProgressCallback(sink, progressCallback)
         return sink
     end
 
+    local closed = false
+    local safe_sink = function(chunk, err)
+        if closed then return nil, "cancelled" end
+        return sink(chunk, err)
+    end
     local downloaded_bytes = 0
     local progress_reporter_filter = function(chunk, err)
         if chunk ~= nil then
             -- accumulate the downloaded bytes so we don't need to check the actual file every time
             downloaded_bytes = downloaded_bytes + chunk:len()
-            progressCallback(downloaded_bytes)
+            if progressCallback(downloaded_bytes) == false then
+                closed = true
+            end
         end
         return chunk, err
     end
 
-    return ltn12.sink.chain(progress_reporter_filter, sink)
+    return ltn12.sink.chain(progress_reporter_filter, safe_sink)
+end
+
+function socketutil.chainSourceWithProgressCallback(source, progressCallback, uploaded_bytes)
+    if source == nil or progressCallback == nil then
+        return source
+    end
+
+    local closed = false
+    local safe_source = function()
+        if closed then return nil, "cancelled" end
+        return source()
+    end
+    uploaded_bytes = uploaded_bytes or 0
+    local progress_reporter_filter = function(chunk, err)
+        if chunk ~= nil then
+            -- accumulate the uploaded_bytes so we don't need to check the actual file every time
+            uploaded_bytes = uploaded_bytes + chunk:len()
+            if progressCallback(uploaded_bytes) == false then
+                closed = true
+            end
+        end
+        return chunk, err
+    end
+
+    return ltn12.source.chain(safe_source, progress_reporter_filter)
 end
 
 return socketutil

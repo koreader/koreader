@@ -387,6 +387,8 @@ end
 local Kindle = Generic:extend{
     model = "Kindle",
     isKindle = yes,
+    -- The uevent listener in input-kindle.h generates EvdevInputInsert/Remove events for UHID devices
+    supportsExternalKeyboard = yes,
     -- NOTE: We can cheat by adding a platform-specific entry here, because the only code that will check for this is here.
     isSpecialOffers = isSpecialOffers(),
     hasOTAUpdates = yes,
@@ -541,8 +543,8 @@ function Kindle:openInputDevices()
         FBInkInput = { fbink_input_scan = function() end }
     end
     local dev_count = ffi.new("size_t[1]")
-    -- We care about: the touchscreen, the raw WacomDigitizer tablet, a properly scaled stylus, pagination buttons, a home button, a fiveway; and the fancy "tap on frame" stuff.
-    local match_mask = bit.bor(C.INPUT_TOUCHSCREEN, C.INPUT_TABLET, C.INPUT_SCALED_TABLET, C.INPUT_PAGINATION_BUTTONS, C.INPUT_HOME_BUTTON, C.INPUT_DPAD, C.INPUT_KINDLE_FRAME_TAP)
+    -- We care about: the touchscreen, a properly scaled stylus, pagination buttons, a home button, a fiveway; and the fancy "tap on frame" stuff.
+    local match_mask = bit.bor(C.INPUT_TOUCHSCREEN, C.INPUT_SCALED_TABLET, C.INPUT_PAGINATION_BUTTONS, C.INPUT_HOME_BUTTON, C.INPUT_DPAD, C.INPUT_KINDLE_FRAME_TAP)
     local devices = FBInkInput.fbink_input_scan(match_mask, 0, 0, dev_count)
     if devices ~= nil then
         for i = 0, tonumber(dev_count[0]) - 1 do
@@ -577,10 +579,14 @@ function Kindle:openInputDevices()
         --       And let's add that isn't also a touchscreen to the mix, because while not true at time of writing, that's an event touchscreens sure can support...
         devices = FBInkInput.fbink_input_scan(C.INPUT_ROTATION_EVENT, bit.bor(C.INPUT_TABLET, C.INPUT_TOUCHSCREEN), C.NO_RECAP, dev_count)
         if devices ~= nil then
+            self.input.rotation_fds = {}
             for i = 0, tonumber(dev_count[0]) - 1 do
                 local dev = devices[i]
                 if dev.matched then
-                    self.input:fdopen(tonumber(dev.fd), ffi.string(dev.path), ffi.string(dev.name))
+                    local fd = tonumber(dev.fd)
+                    self.input:fdopen(fd, ffi.string(dev.path), ffi.string(dev.name))
+                    -- Remember the fd, so the gyro translation hooks can skip lookalike events from other devices
+                    self.input.rotation_fds[fd] = true
                 end
             end
             C.free(devices)
@@ -603,7 +609,7 @@ function Kindle:otaModel()
     else
         model = "kindle-legacy"
     end
-    return model, "ota"
+    return model, "kotasync"
 end
 
 function Kindle:toggleKeyRepeat(toggle)
@@ -1213,6 +1219,7 @@ local KindleColorSoft = Kindle:extend{
     canHWDither = yes,
     canDoSwipeAnimation = yes,
     hasColorScreen = yes,
+    hasKaleidoWfm = yes,
 }
 
 local KindleScribeColorSoft = Kindle:extend{
@@ -1232,6 +1239,7 @@ local KindleScribeColorSoft = Kindle:extend{
     canHWDither = yes,
     canDoSwipeAnimation = yes,
     hasColorScreen = yes,
+    hasKaleidoWfm = yes,
 }
 
 function Kindle2:init()
@@ -1429,7 +1437,9 @@ local function OasisGyroTranslation(this, ev)
     local DEVICE_ORIENTATION_LANDSCAPE              = 21
     local DEVICE_ORIENTATION_LANDSCAPE_ROTATED      = 22
 
-    if ev.type == C.EV_ABS and ev.code == C.ABS_PRESSURE then
+    -- Only trust the accelerometer, other devices may report ABS_PRESSURE, too (e.g., hotplugged keyboards w/ a digitizer collection)
+    if ev.type == C.EV_ABS and ev.code == C.ABS_PRESSURE
+        and (not ev.fd or not this.rotation_fds or this.rotation_fds[ev.fd]) then
         if ev.value == DEVICE_ORIENTATION_PORTRAIT
             or ev.value == DEVICE_ORIENTATION_PORTRAIT_LEFT
             or ev.value == DEVICE_ORIENTATION_PORTRAIT_RIGHT then
@@ -1537,7 +1547,9 @@ local function KindleGyroTransform(this, ev)
     local UPWARD_LANDSCAPE_LEFT_INTERRUPT_HAPPENED  = 17
     local UPWARD_LANDSCAPE_RIGHT_INTERRUPT_HAPPENED = 18
 
-    if ev.type == C.EV_ABS and ev.code == C.ABS_PRESSURE then
+    -- Only trust the accelerometer, other devices may report ABS_PRESSURE, too (e.g., hotplugged keyboards w/ a digitizer collection)
+    if ev.type == C.EV_ABS and ev.code == C.ABS_PRESSURE
+        and (not ev.fd or not this.rotation_fds or this.rotation_fds[ev.fd]) then
         if ev.value == UPWARD_PORTRAIT_UP_INTERRUPT_HAPPENED then
             -- i.e., UR
             ev.type = C.EV_MSC
@@ -1562,6 +1574,20 @@ local function KindleGyroTransform(this, ev)
     end
 end
 
+-- The Oasis 2 & 3 page turn buttons are the other way around compared to what Input's default rotation_map assumes
+-- (i.e., in Portrait, PgFwd is on TOP, and PgBack on the BOTTOM).
+-- That's fine Upside Down (it's a straight swap either way), but in Landscape, it means the swap belongs to the opposite
+-- rotation, otherwise both Landscape orientations end up backwards (e.g., with the buttons at the bottom, right goes back).
+-- NOTE: The kernel does *not* remap the keys on rotation (checked on a KOA3: Upside Down, the top button sends 109).
+local function OasisRotationMap(screen)
+    return {
+        [screen.DEVICE_ROTATED_UPRIGHT]           = {},
+        [screen.DEVICE_ROTATED_CLOCKWISE]         = { Up = "Right", Right = "Down", Down = "Left",  Left = "Up" },
+        [screen.DEVICE_ROTATED_UPSIDE_DOWN]       = { Up = "Down",  Right = "Left", Down = "Up",    Left = "Right", LPgFwd = "LPgBack", LPgBack = "LPgFwd", RPgFwd = "RPgBack", RPgBack = "RPgFwd" },
+        [screen.DEVICE_ROTATED_COUNTER_CLOCKWISE] = { Up = "Left",  Right = "Up",   Down = "Right", Left = "Down",  LPgFwd = "LPgBack", LPgBack = "LPgFwd", RPgFwd = "RPgBack", RPgBack = "RPgFwd" },
+    }
+end
+
 function KindleOasis2:init()
     -- temporarily wake up awesome
     if os.getenv("AWESOME_STOPPED") == "yes" then
@@ -1584,7 +1610,8 @@ function KindleOasis2:init()
         event_map = {
             [104] = "RPgFwd",
             [109] = "RPgBack",
-        }
+        },
+        rotation_map = OasisRotationMap(self.screen),
     }
 
     Kindle.init(self)
@@ -1661,7 +1688,8 @@ function KindleOasis3:init()
         event_map = {
             [104] = "RPgFwd",
             [109] = "RPgBack",
-        }
+        },
+        rotation_map = OasisRotationMap(self.screen),
     }
 
     Kindle.init(self)
@@ -2142,7 +2170,8 @@ local pw5_set = Set { "1Q0", "1PX", "1VD", "21A", "2BJ", "2DK" }
 local pw5se_set = Set { "1LG", "219", "2BH" }
 local kt5_set = Set { "22D", "25T", "23A", "2AQ", "2AP", "1XH", "22C" }
 local ks_set = Set { "27J", "2BL", "263", "227", "2BM", "23L", "23M", "270" }
-local kcs_set = Set { "3H2", "3H4", "3H6", "3H7", "3H9", "3JT", "3J6", "455", "456", "4EP", "34X", "3HB" }
+local kcs_set = Set { "3H2", "3H4", "3H6", "3H7", "3H9", "3JT", "3J6", "455", "456", "4EP", "34X", "3HB",
+                  "5R6", "5R7", "5R8", "5R9", "5RA", "5RB", "65R", "65S", "65T" } -- ColorSoft 2 (Platjp5)
 local kt6_set = Set { "A89", "3L2", "3L3", "3L4", "3L5", "3L6", "3KM" }
 local pw6_set = Set { "33W", "33X", "346", "349", "3H3", "3H5", "3H8", "3HA", "3J5", "3JS" } --- some of these are probably SE :/
 local ks2_set = Set { "3V0", "3V1", "3X5", "3UV", "3X4", "3X3", "41E", "410" }

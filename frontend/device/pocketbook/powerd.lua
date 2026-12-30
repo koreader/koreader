@@ -18,7 +18,7 @@ function PocketBookPowerD:frontlightIntensityHW()
     -- This way koreader settings can stay in sync even if the value is changed behind its back.
     self.fl_intensity = math.max(0, inkview.GetFrontlightState())
     if self.device:hasNaturalLight() then
-        self.fl_warmth = math.max(0, inkview.GetFrontlightColor())
+        self:frontlightWarmthHW()
     end
     return self.fl_intensity
 end
@@ -64,7 +64,13 @@ function PocketBookPowerD:setWarmthHW(level)
 end
 
 function PocketBookPowerD:frontlightWarmthHW()
-    return inkview.GetFrontlightColor()
+    self.fl_warmth = math.max(0, inkview.GetFrontlightColor())
+    return self.fl_warmth
+end
+
+function PocketBookPowerD:frontlightWarmth()
+    if not self.device:hasNaturalLight() then return 0 end
+    return self:frontlightWarmthHW()
 end
 
 function PocketBookPowerD:getCapacityHW()

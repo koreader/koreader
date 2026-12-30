@@ -81,10 +81,7 @@ function FrontLightWidget:init()
     end
 
     -- Input
-    if Device:hasKeys() then
-      local close_keys = Device:hasFewKeys() and { Device.input.group.Back, "Left" } or Device.input.group.Back
-      self.key_events.Close = { { close_keys } }
-    end
+    self:registerKeyEvents()
     if Device:isTouchDevice() then
         self.ges_events = {
             TapProgress = {
@@ -113,6 +110,14 @@ function FrontLightWidget:init()
     -- Widget layout
     self:layout()
 end
+
+function FrontLightWidget:registerKeyEvents()
+    if Device:hasKeys() then
+        local close_keys = Device:hasFewKeys() and { Device.input.group.Back, "Left" } or Device.input.group.Back
+        self.key_events.Close = { { close_keys } }
+    end
+end
+-- FrontLightWidget.onPhysicalKeyboardConnected handled by FocusManager
 
 function FrontLightWidget:layout()
     self.layout = {}

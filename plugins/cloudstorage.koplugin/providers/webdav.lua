@@ -96,19 +96,19 @@ function WebDavApi.listFolder(address, user, pass, folder_path, include_folders)
     local show_unsupported = G_reader_settings:isTrue("show_unsupported")
     local item_list = {}
     -- iterate through the <d:response> tags, each containing an entry
-    for item in res:gmatch("<[^:]*:response[^>]*>(.-)</[^:]*:response>") do
+    for item in res:gmatch("<[^>]*response[^>]*>(.-)</[^>]*response>") do
         --logger.dbg("WebDav catalog item=", item)
         -- <d:href> is the path and filename of the entry.
-        local item_fullpath = util.urlDecode(item:match("<[^:]*:href[^>]*>(.*)</[^:]*:href>"))
+        local item_fullpath = util.urlDecode(item:match("<[^>]*href[^>]*>(.*)</[^>]*href>"))
         local item_name = ffiUtil.basename(util.htmlEntitiesToUtf8(item_fullpath))
-        local is_not_collection = item:find("<[^:]*:resourcetype%s*/>") or
-                                  item:find("<[^:]*:resourcetype>%s*</[^:]*:resourcetype>")
+        local is_not_collection = item:find("<[^>]*resourcetype%s*/>") or
+                                  item:find("<[^>]*resourcetype>%s*</[^>]*resourcetype>")
         if is_not_collection then
             if show_unsupported or DocumentRegistry:hasProvider(item_name) then
-                local file_size = tonumber(item:match("<[^:]*:getcontentlength[^>]*>(%d+)</[^:]*:getcontentlength>"))
+                local file_size = tonumber(item:match("<[^>]*getcontentlength[^>]*>(%d+)</[^>]*getcontentlength>"))
                 local modification, suffix, mandatory
                 if include_folders then
-                    local item_modified = item:match("<[^:]*:getlastmodified[^>]*>(.*)</[^:]*:getlastmodified>")
+                    local item_modified = item:match("<[^>]*getlastmodified[^>]*>(.*)</[^>]*getlastmodified>")
                     modification = item_modified and datetime.stringRFC1123ToSeconds(item_modified)
                     suffix = util.getFileNameSuffix(item_name)
                     mandatory = util.getFriendlySize(file_size)
@@ -123,7 +123,7 @@ function WebDavApi.listFolder(address, user, pass, folder_path, include_folders)
                     mandatory = mandatory,
                 })
             end
-        elseif item:find("<[^:]*:collection[^<]*/>") or item:find("<[^:]*:collection>%s*</[^:]*:collection>") then
+        elseif item:find("<[^>]*collection[^<]*/>") or item:find("<[^>]*collection>%s*</[^>]*collection>") then
             if include_folders then
                 local is_not_current_dir = WebDavApi.trim_slashes(item_fullpath) ~= webdav_url_path
                 if is_not_current_dir then
@@ -161,12 +161,22 @@ function WebDavApi.downloadFile(file_url, user, pass, local_path, progress_callb
     return code, headers and headers.etag
 end
 
-function WebDavApi.uploadFile(file_url, user, pass, local_path, etag)
+function WebDavApi.uploadFile(file_url, user, pass, local_path, etag, progress_callback)
     socketutil:set_timeout(socketutil.FILE_BLOCK_TIMEOUT, socketutil.FILE_TOTAL_TIMEOUT)
+    -- If-Match uses strong comparison (RFC 7232 §3.1), so a weak validator
+    -- (W/"…", returned e.g. for gzip-compressed responses) can never match and
+    -- would 412 forever. Strip the weak prefix; proxies keep the same value.
+    if type(etag) == "string" then
+        etag = etag:gsub("^%s*[Ww]/", "")
+    end
+    local handle = ltn12.source.file(io.open(local_path, "rb"))
+    if progress_callback then
+        handle = socketutil.chainSourceWithProgressCallback(handle, progress_callback)
+    end
     local code, _, status = socket.skip(1, http.request{
         url      = file_url,
         method   = "PUT",
-        source   = ltn12.source.file(io.open(local_path, "r")),
+        source   = handle,
         user     = user,
         password = pass,
         headers  = {
@@ -235,12 +245,12 @@ function WebDav.downloadFile(url, local_path, progress_callback)
     return WebDavApi.downloadFile(path, base.username, base.password, local_path, progress_callback)
 end
 
-function WebDav.uploadFile(url, local_path, etag)
+function WebDav.uploadFile(url, local_path, etag, overwrite, progress_callback)
     local base = WebDav.base
     local path = WebDavApi.getJoinedPath(base.address, url)
     path = WebDavApi.getJoinedPath(path, ffiUtil.basename(local_path))
     -- code
-    return WebDavApi.uploadFile(path, base.username, base.password, local_path, etag)
+    return WebDavApi.uploadFile(path, base.username, base.password, local_path, etag, progress_callback)
 end
 
 function WebDav.deleteFile(url)

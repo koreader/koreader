@@ -4,6 +4,7 @@ PATH="/sbin:/bin:/usr/sbin:/usr/bin:/usr/lib:"
 # We don't need to duplicate any of the env setup from rcS, since we will only ever run this to *restart* nickel, and not bootstrap it.
 # Meaning we've already got most of the necessary env from nickel itself via both our launcher (fmon/KFMon) and our own startup script.
 # NOTE: LD_LIBRARY_PATH is the only late export from rcS we don't siphon in koreader.sh, for obvious reasons ;).
+# NOTE: For v5, env will be restored properly before nickel start script.
 export LD_LIBRARY_PATH="/usr/local/Kobo"
 # Ditto, 4.28+
 export QT_GSTREAMER_PLAYBIN_AUDIOSINK=alsasink
@@ -17,13 +18,32 @@ unset LC_ALL STARDICT_DATA_DIR EXT_FONT_DIR
 unset KO_DONT_GRAB_INPUT
 unset FBINK_FORCE_ROTA
 
-# Ensures fmon will restart. Note that we don't have to worry about reaping this, nickel kills on-animator.sh on start.
-(
-    if [ "${PLATFORM}" = "freescale" ] || [ "${PLATFORM}" = "mx50-ntx" ] || [ "${PLATFORM}" = "mx6sl-ntx" ]; then
-        usleep 400000
+# kobo v5 animation is originally done in display-init, we copy the neccessary parts here.
+if [ -e "/etc/init.d/display-init.sh" ]; then
+    # FW >= 5.18 uses a binary hwdetect instead of the hwdetect.sh script. If hwdetect is available, we can use
+    # utils.sh for convenience.
+    if [ -e "/usr/bin/hwdetect" ]; then
+        # shellcheck disable=SC1091
+        . /usr/libexec/platform/utils.sh
+        PRODUCT="$(get_product_name)"
+    else
+        PRODUCT=$(hwdetect.sh)
     fi
-    /etc/init.d/on-animator.sh
-) &
+
+    export PRODUCT
+    echo "Starting boot animation..."
+    animator.sh /etc/images/"${PRODUCT}"-on-*.raw.gz </dev/null >/dev/null 2>&1 &
+fi
+
+if [ -e "/etc/init.d/on-animator.sh" ]; then
+    # Ensures fmon will restart. Note that we don't have to worry about reaping this, nickel kills on-animator.sh on start.
+    (
+        if [ "${PLATFORM}" = "freescale" ] || [ "${PLATFORM}" = "mx50-ntx" ] || [ "${PLATFORM}" = "mx6sl-ntx" ]; then
+            usleep 400000
+        fi
+        /etc/init.d/on-animator.sh
+    ) &
+fi
 
 # Make sure we kill the Wi-Fi first, because nickel apparently doesn't like it if it's up... (cf. #1520)
 if grep -q "^${WIFI_MODULE} " "/proc/modules"; then
@@ -118,14 +138,6 @@ fi
 unset KOREADER_DIR
 unset CPUFREQ_DVFS CPUFREQ_CONSERVATIVE
 
-# Recreate Nickel's FIFO ourselves, like rcS does, because udev *will* write to it!
-# Plus, we actually *do* want the stuff udev writes in there to be processed by Nickel, anyway.
-rm -f "/tmp/nickel-hardware-status"
-mkfifo "/tmp/nickel-hardware-status"
-
-# Flush buffers to disk, who knows.
-sync
-
 # Handle the sdcard:
 # We need to unmount it ourselves, or Nickel wigs out and shows an "unrecognized FS" popup until the next fake sd add event.
 # The following udev trigger should then ensure there's a single sd add event enqueued in the FIFO for it to process,
@@ -134,11 +146,56 @@ if [ -e "/dev/mmcblk1p1" ]; then
     umount /mnt/sd
 fi
 
-# And finally, simply restart nickel.
-# We don't care about horribly legacy stuff, because if people switch between nickel and KOReader in the first place, I assume they're using a decently recent enough FW version.
-# Last tested on an H2O & a Forma running FW 4.7.x - 4.25.x
-/usr/local/Kobo/hindenburg &
-LIBC_FATAL_STDERR_=1 /usr/local/Kobo/nickel -platform kobo -skipFontLoad &
-[ "${PLATFORM}" != "freescale" ] && udevadm trigger &
+wait_for_exit() {
+    kill_timeout=0
+    while pkill -0 "$1"; do
+        if [ ${kill_timeout} -ge 20 ]; then
+            break
+        fi
+        usleep 100000
+        kill_timeout=$((kill_timeout + 1))
+    done
+}
 
-return 0
+if [ -e "/etc/init.d/z-nickel-hardware-status" ] || [ -e "/etc/init.d/display-init.sh" ]; then
+    # on v5/v6 use the existing startup scripts
+    # Clear LD_LIBRARY_PATH as it gets prepended by start script
+    unset LD_LIBRARY_PATH
+    exec </dev/null >/dev/null 2>&1
+    # since sometime after 5.2, pulseaudio is started in rc.local. Detect and kill:
+    if grep -q "pulseaudio" "/etc/rc.local"; then
+        killall -q pulseaudio
+        wait_for_exit pulseaudio
+    fi
+    if grep -q "speech-dispatcher" "/etc/rc.local"; then
+        killall -q speech-dispatcher
+        wait_for_exit speech-dispatch
+    fi
+    if grep -q "multilog" "/etc/rc.local"; then
+        killall -q multilog
+        wait_for_exit multilog
+    fi
+    # v5 only (removed in v6)
+    if [ -e "/etc/init.d/z-nickel-hardware-status" ]; then
+        /etc/init.d/z-nickel-hardware-status
+    fi
+    sync
+    /etc/rc.local
+else
+    # Recreate Nickel's FIFO ourselves, like rcS does, because udev *will* write to it!
+    # Plus, we actually *do* want the stuff udev writes in there to be processed by Nickel, anyway.
+    rm -f "/tmp/nickel-hardware-status"
+    mkfifo "/tmp/nickel-hardware-status"
+
+    # Flush buffers to disk, who knows.
+    sync
+
+    # And finally, simply restart nickel.
+    # We don't care about horribly legacy stuff, because if people switch between nickel and KOReader in the first place, I assume they're using a decently recent enough FW version.
+    # Last tested on an H2O & a Forma running FW 4.7.x - 4.25.x
+    /usr/local/Kobo/hindenburg &
+    LIBC_FATAL_STDERR_=1 /usr/local/Kobo/nickel -platform kobo -skipFontLoad &
+    [ "${PLATFORM}" != "freescale" ] && udevadm trigger &
+fi
+
+exit 0

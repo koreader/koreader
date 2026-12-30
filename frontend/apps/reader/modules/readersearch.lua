@@ -1,22 +1,18 @@
 local BD = require("ui/bidi")
-local Blitbuffer = require("ffi/blitbuffer")
 local ButtonDialog = require("ui/widget/buttondialog")
-local CenterContainer = require("ui/widget/container/centercontainer")
 local CheckButton = require("ui/widget/checkbutton")
 local Device = require("device")
-local Geom = require("ui/geometry")
 local InfoMessage = require("ui/widget/infomessage")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local InputDialog = require("ui/widget/inputdialog")
-local LineWidget = require("ui/widget/linewidget")
 local Menu = require("ui/widget/menu")
-local Size = require("ui/size")
 local Notification = require("ui/widget/notification")
 local SpinWidget = require("ui/widget/spinwidget")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local UIManager = require("ui/uimanager")
 local Utf8Proc = require("ffi/utf8proc")
 local logger = require("logger")
+local util = require("util")
 local _ = require("gettext")
 local C_ = _.pgettext
 local Screen = Device.screen
@@ -27,6 +23,8 @@ local icon_size = Screen:scaleBySize(0.8 * G_defaults:readSetting("DGENERIC_ICON
 local ReaderSearch = InputContainer:extend{
     direction = 0, -- 0 for search forward, 1 for search backward
     case_insensitive = true, -- default to case insensitive
+    whole_words = false,
+    whole_words_flags = 0x1000,
 
     -- For CreDocuments, different search features are available:
     -- Enhanced search flags:
@@ -39,6 +37,7 @@ local ReaderSearch = InputContainer:extend{
     --   FOLD_APOSTROPHES            = 0x0040
     --   FOLD_HYPHENS                = 0x0080
     --   IGNORE_DIACRITICS           = 0x0100
+    --   MATCH_WHOLE_WORDS           = 0x1000
     -- Make a few types of search available as (mutually exclusive) check buttons
     -- (These are available to be updated/extended by user-patches)
     search_types = {
@@ -47,7 +46,7 @@ local ReaderSearch = InputContainer:extend{
         -- { text = _("Legacy search"), flags = 0x0000, regex = false },
         { text = _("Regular expression (long-press for help)"), flags = 0x0001, regex = true },
     },
-    default_search_type = { flags = 0x00FF, regex = false }, -- Most except IGNORE_DIACRITICS
+    default_search_type = { flags = 0x00FF, regex = false }, -- Most except IGNORE_DIACRITICS and MATCH_WHOLE_WORDS
 
     -- For a regex like [a-z\. ] many many hits are found, maybe the number of chars on a few pages.
     -- We don't try to catch them all as this is a reader and not a computer science playground. ;)
@@ -71,10 +70,20 @@ function ReaderSearch:init()
     self.findall_nb_context_words = G_reader_settings:readSetting("fulltext_search_nb_context_words") or 5
     self.findall_results_per_page = G_reader_settings:readSetting("fulltext_search_results_per_page") or 10
     self.findall_results_max_lines = G_reader_settings:readSetting("fulltext_search_results_max_lines")
-
-    self.current_search_type = self.default_search_type
+    local search_type = G_reader_settings:readSetting("fulltext_search_type")
+    if search_type then
+        self.current_search_type = self.ui.paging and self.default_search_type or {
+            flags = search_type.flags,
+            regex = search_type.regex,
+        }
+        self.whole_words = search_type.whole_words
+        self.case_insensitive = search_type.case_insensitive
+    else
+        self.current_search_type = self.default_search_type
+    end
 
     self.ui.menu:registerToMainMenu(self)
+    self.mirrored_ui = BD.mirroredUILayout()
 end
 
 local regex_help_text = _([[
@@ -246,18 +255,15 @@ function ReaderSearch:searchText(text) -- from highlight dialog
     end
 end
 
--- if reverse == 1 search backwards
 function ReaderSearch:searchCallback(reverse, text)
+    -- reverse == 1 search backwards; 0 - forward; nil - all results
+    -- text is provided when called from the highlight popup dialog
     local search_text = text or self.input_dialog:getInputText()
     if search_text == nil or search_text == "" then return end
     self.ui.doc_settings:saveSetting("fulltext_search_last_search_text", search_text)
     self.last_search_text = search_text
     self.start_page = self.ui.paging and self.view.state.page or self.ui.document:getXPointer()
-
-    if text then -- from highlight dialog
-        self.case_insensitive = true
-        self.current_search_type = self.default_search_type
-    else -- from input dialog
+    if not text then -- from input dialog
         -- search_text comes from our keyboard, and may contain multiple diacritics ordered
         -- in any order: we'd rather have them normalized, and expect the book content to
         -- be proper and normalized text.
@@ -267,7 +273,6 @@ function ReaderSearch:searchCallback(reverse, text)
     end
     local use_regex = self.current_search_type.regex
     local regex_error = use_regex and self.ui.document:checkRegex(search_text)
-
     if use_regex and regex_error ~= 0 then
         logger.dbg("ReaderSearch: regex error", regex_error, SRELL_ERROR_CODES[regex_error])
         local error_message
@@ -279,6 +284,20 @@ function ReaderSearch:searchCallback(reverse, text)
         UIManager:show(InfoMessage:new{ text = error_message })
     else
         UIManager:close(self.input_dialog)
+        if self.current_search_type.flags == ReaderSearch.default_search_type.flags
+            and self.current_search_type.regex == ReaderSearch.default_search_type.regex
+            and self.whole_words == ReaderSearch.whole_words
+            and self.case_insensitive == ReaderSearch.case_insensitive
+        then -- default
+            G_reader_settings:delSetting("fulltext_search_type")
+        else
+            G_reader_settings:saveSetting("fulltext_search_type", {
+                    flags = self.current_search_type.flags,
+                    regex = self.current_search_type.regex,
+                    whole_words = self.whole_words,
+                    case_insensitive = self.case_insensitive,
+                })
+        end
         if reverse then -- provided as 0 or 1
             self.last_search_hash = nil
             self:onShowSearchDialog(search_text, reverse, self.current_search_type, self.case_insensitive)
@@ -337,25 +356,19 @@ function ReaderSearch:onShowFulltextSearchInput(search_string)
     }
     self.input_dialog:addWidget(self.check_button_case)
 
+    local whole_words_button = CheckButton:new{
+        text = _("Whole words"),
+        checked = self.whole_words,
+        callback = function()
+            self.whole_words = not self.whole_words
+        end,
+        parent = self.input_dialog,
+    }
+    self.input_dialog:addWidget(whole_words_button)
+
     if self.ui.rolling then
         -- Add mutually exclusive check buttons, to select one of our search types
         -- (or none and use our default_search_type)
-        local separator_width = self.input_dialog:getAddedWidgetAvailableWidth()
-        local separator = CenterContainer:new{
-            dimen = Geom:new{
-                w = separator_width,
-                h = 2 * Size.span.vertical_large,
-            },
-            LineWidget:new{
-                background = Blitbuffer.COLOR_DARK_GRAY,
-                dimen = Geom:new{
-                    w = separator_width,
-                    h = Size.line.medium,
-                }
-            },
-        }
-        self.input_dialog:addWidget(separator)
-
         local search_type_buttons = {}
         local search_type_buttons_refresh = function()
             for _, button in ipairs(search_type_buttons) do
@@ -363,27 +376,45 @@ function ReaderSearch:onShowFulltextSearchInput(search_string)
                 button:enable() -- this updates its state
             end
         end
+
+        whole_words_button.checked_func = function()
+            return self.whole_words
+        end
+        whole_words_button.callback = function()
+            self.whole_words = not self.whole_words
+            if self.current_search_type.regex then
+                self.current_search_type = self.default_search_type
+            end
+            search_type_buttons_refresh()
+        end
+        table.insert(search_type_buttons, whole_words_button)
+
         for _, search_type in ipairs(self.search_types) do
             local button = CheckButton:new{
                 text = search_type.text,
                 checked_func = function()
-                    return search_type == self.current_search_type
+                    return self.current_search_type.flags == search_type.flags
+                        and self.current_search_type.regex == search_type.regex
                 end,
                 callback = function()
                     -- Our buttons are mutually exclusive, but we can have
                     -- none of them checked
-                    if self.current_search_type == search_type then
+                    if self.current_search_type.flags == search_type.flags
+                            and self.current_search_type.regex == search_type.regex then
                         -- All unchecked: back to default search type
                         self.current_search_type = self.default_search_type
                     else
                         self.current_search_type = search_type
+                    end
+                    if self.current_search_type.regex then
+                        self.whole_words = false
                     end
                     search_type_buttons_refresh()
                 end,
                 hold_callback = search_type.regex and function()
                     UIManager:show(InfoMessage:new{
                         text = regex_help_text,
-                        width = Screen:getWidth() * 0.9,
+                        width = math.floor(Screen:getWidth() * 0.9),
                     })
                 end,
                 parent = self.input_dialog,
@@ -424,7 +455,7 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
                         current_page = self.ui.paging.current_page
                     end
                     no_results = false
-                    self.ui.link:onGotoLink({page = res.page - 1}, neglect_current_location)
+                    self.ui.link:onGotoLink({page = res.page - 1}, neglect_current_location, nil, true) -- no notification
                     self.view.highlight.temp[res.page] = res
                 else
                     -- Was previously just:
@@ -541,50 +572,101 @@ function ReaderSearch:onShowSearchDialog(text, direction, search_type, case_inse
             return do_search(func, pattern, param)
         end
     end
+    local _mirrored_ui = self.mirrored_ui
+    local invert_buttons = self.ui.view:shouldInvertBiDiLayoutMirroring()
     local backward_text, forward_text, from_start_text, from_end_text = BD.getArrowLabels()
+    -- We can't use BD.invert() as we are not fullscreen and it would re-invert other
+    -- Reader features like footer. So, we need to re-order all the things ourselves.
+    if invert_buttons then
+        backward_text, forward_text = forward_text, backward_text
+        from_start_text, from_end_text = from_end_text, from_start_text
+        _mirrored_ui = not _mirrored_ui
+    end
+    local has_keys, has_modifier, modifier, direction_left, direction_right
+    if Device:hasKeys() then
+        has_keys = true
+        has_modifier = Device:hasScreenKB() or Device:hasKeyboard()
+        modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
+        direction_left = _mirrored_ui and "Right" or "Left"
+        direction_right = _mirrored_ui and "Left" or "Right"
+    end
+    local buttons = {
+        {
+            text = from_start_text,
+            vsync = true,
+            key_bindings = has_modifier and { modifier, { "LPgBack", "RPgBack" } } or nil,
+            callback = search(self.searchFromStart, text, nil),
+        },
+        {
+            text = backward_text,
+            vsync = true,
+            key_bindings = has_modifier and { modifier, direction_left } or nil,
+            callback = function()
+                if self.ui.rolling or zoom_to_page or not self.ui.paging:onGotoViewRel(-1, true) then
+                    search(self.searchNext, text, 1)()
+                end
+            end,
+        },
+        {
+            text = "-1",
+            font_bold = false,
+            vsync = true,
+            key_bindings = has_keys and { { "LPgBack", "RPgBack" } } or nil,
+            callback = function()
+                (self.ui.rolling or self.ui.paging):onGotoViewRel(-1)
+            end,
+        },
+        {
+            text = "\u{21BA}", -- Anticlockwise Open Circle Arrow
+            key_bindings = has_modifier and { modifier, "Back" } or nil,
+            callback = function()
+                self.search_dialog:onClose()
+                self:onGoToStartPage()
+                self.ui.link:popFromLocationStack()
+            end,
+        },
+        {
+            icon = "appbar.search",
+            icon_width = icon_size,
+            icon_height = icon_size,
+            key_bindings = has_keys and { { "ScreenKBPress", "AA" } } or nil,
+            callback = function()
+                self.search_dialog:onClose()
+                self:onShowFulltextSearchInput()
+            end,
+        },
+        {
+            text = "+1",
+            font_bold = false,
+            vsync = true,
+            key_bindings = has_keys and { { "LPgFwd", "RPgFwd" } } or nil,
+            callback = function()
+                (self.ui.rolling or self.ui.paging):onGotoViewRel(1)
+            end,
+        },
+        {
+            text = forward_text,
+            vsync = true,
+            key_bindings = has_modifier and { modifier, direction_right } or nil,
+            callback = function()
+                if self.ui.rolling or zoom_to_page or not self.ui.paging:onGotoViewRel(1, true) then
+                    search(self.searchNext, text, 0)()
+                end
+            end,
+        },
+        {
+            text = from_end_text,
+            vsync = true,
+            key_bindings = has_modifier and { modifier, { "LPgFwd", "RPgFwd" } } or nil,
+            callback = search(self.searchFromEnd, text, nil),
+        },
+    }
+    if invert_buttons then
+        util.arrayReverse(buttons)
+    end
     self.search_dialog = ButtonDialog:new{
         -- alpha = 0.7,
-        buttons = {
-            {
-                {
-                    text = from_start_text,
-                    vsync = true,
-                    callback = search(self.searchFromStart, text, nil),
-                },
-                {
-                    text = backward_text,
-                    vsync = true,
-                    callback = function()
-                        if self.ui.rolling or zoom_to_page or not self.ui.paging:onGotoViewRel(-1, true) then
-                            search(self.searchNext, text, 1)()
-                        end
-                    end,
-                },
-                {
-                    icon = "appbar.search",
-                    icon_width = icon_size,
-                    icon_height = icon_size,
-                    callback = function()
-                        self.search_dialog:onClose()
-                        self:onShowFulltextSearchInput()
-                    end,
-                },
-                {
-                    text = forward_text,
-                    vsync = true,
-                    callback = function()
-                        if self.ui.rolling or zoom_to_page or not self.ui.paging:onGotoViewRel(1, true) then
-                            search(self.searchNext, text, 0)()
-                        end
-                    end,
-                },
-                {
-                    text = from_end_text,
-                    vsync = true,
-                    callback = search(self.searchFromEnd, text, nil),
-                },
-            }
-        },
+        buttons = { buttons },
         tap_close_callback = function()
             self:restorePageView()
         end,
@@ -621,6 +703,13 @@ function ReaderSearch:search(pattern, origin, search_type, case_insensitive)
     -- (search_type should be provided all along this module, but
     -- unit tests don't: fallback for them to legacy search)
     local search_flags = search_type and search_type.flags or 0x0000
+    if self.whole_words then
+        if self.ui.rolling then
+            search_flags = search_flags + self.whole_words_flags
+        else
+            pattern = " " .. pattern .. " "
+        end
+    end
     local regex = search_type and search_type.regex or false
     Device:setIgnoreInput(true)
     local retval, words_found = self.ui.document:findText(pattern, origin, direction, case_insensitive, page, regex, self.max_hits, search_flags)
@@ -679,9 +768,16 @@ end
 
 function ReaderSearch:findAllText(search_text)
     local search_flags = self.current_search_type.flags
+    if self.whole_words then
+        if self.ui.rolling then
+            search_flags = search_flags + self.whole_words_flags
+        else
+            search_text = " " .. search_text .. " "
+        end
+    end
     local use_regex = self.current_search_type.regex
     local last_search_hash = (self.last_search_text or "") .. tostring(self.case_insensitive) ..
-                                tostring(search_flags) .. tostring(use_regex)
+        tostring(self.whole_words) .. tostring(search_flags) .. tostring(use_regex)
     local not_cached = self.last_search_hash ~= last_search_hash
     if not_cached then
         local Trapper = require("ui/trapper")
@@ -743,6 +839,11 @@ function ReaderSearch:onShowFindAllResults(not_cached)
         end
     end
 
+    local invert_layout = self.ui.view:shouldInvertBiDiLayoutMirroring()
+    if invert_layout then
+        BD.invert()
+    end
+
     self.result_menu = Menu:new{
         subtitle = T(_("Query: %1"), self.last_search_text),
         item_table = self.findall_results,
@@ -756,7 +857,7 @@ function ReaderSearch:onShowFindAllResults(not_cached)
         title_bar_left_icon = "appbar.menu",
         onLeftButtonTap = function() self:showAllResultsMenuDialog() end,
         onMenuChoice = function(_menu_self, item)
-            self:gotoResultsItem(item.idx)
+            self:gotoResultsItem(item.idx, true) -- save current location
         end,
         onMenuHold = function(_menu_self, item)
             local text = T(_("Page: %1"), item.mandatory) .. "\n"
@@ -775,6 +876,9 @@ function ReaderSearch:onShowFindAllResults(not_cached)
         close_callback = function()
             self.findall_results_item_index = self.result_menu:getFirstVisibleItemIndex() -- save page number to reopen
             UIManager:close(self.result_menu)
+            if invert_layout then
+                BD.resetInvert()
+            end
         end,
     }
     self:updateAllResultsMenu(nil, self.findall_results_item_index)
@@ -870,96 +974,167 @@ function ReaderSearch:showAllResultsMenuDialog()
     UIManager:show(button_dialog)
 end
 
-function ReaderSearch:gotoResultsItem(index)
-    local item = self.result_menu.item_table[index]
-    if self.ui.rolling then
-        self.ui.link:addCurrentLocationToStack()
-        self.ui.rolling:onGotoXPointer(item.start, item.start) -- show target line marker
-        self.ui.document:getTextFromXPointers(item.start, item["end"], true) -- highlight
-    else
-        if not self.skim_mode then
-            self.skim_mode = true
-            self.ui.paging:enterSkimMode() -- "page" view
-        end
-        local page = item.start
-        local boxes = {}
-        for i, box in ipairs(item.boxes) do
-            boxes[i] = self.ui.document:nativeToPageRectTransform(page, box)
-        end
-        self.ui.link:onGotoLink({ page = page - 1 })
-        self.view.highlight.temp[page] = boxes
-    end
+function ReaderSearch:gotoResultsItem(start_index, save_current_location)
+    local current_index = start_index
+    local max_items = #self.result_menu.item_table
+    local max_pages = self.ui.document:getPageCount()
 
-    local chevron_left = "chevron.left"
-    local chevron_right = "chevron.right"
-    if BD.mirroredUILayout() then
+    -- Decoupled navigation logic
+    local function navigateTo(save_loc)
+        local item = self.result_menu.item_table[current_index]
+        if self.ui.rolling then
+            if save_loc then
+                self.ui.link:addCurrentLocationToStack()
+            end
+            self.ui.rolling:onGotoXPointer(item.start)
+            self.ui.document:getTextFromXPointers(item.start, item["end"], true) -- highlight
+        else
+            if not self.skim_mode then
+                self.skim_mode = true
+                self.ui.paging:enterSkimMode() -- "page" view
+            end
+            local page = item.start
+            local boxes = {}
+            for i, box in ipairs(item.boxes) do
+                boxes[i] = self.ui.document:nativeToPageRectTransform(page, box)
+            end
+            self.ui.link:onGotoLink({ page = page - 1 }, not save_loc, nil, true) -- no notification
+            self.view.highlight.temp[page] = boxes
+        end
+        UIManager:setDirty(nil, "ui")
+    end
+    navigateTo(save_current_location)
+
+    local chevron_left, chevron_right = "chevron.left", "chevron.right"
+    local _mirrored_ui = self.mirrored_ui
+    local invert_buttons = self.ui.view:shouldInvertBiDiLayoutMirroring()
+    if invert_buttons then
+        _mirrored_ui = not _mirrored_ui
+    end
+    if _mirrored_ui then
         chevron_left, chevron_right = chevron_right, chevron_left
     end
-    local dialog
-    dialog = ButtonDialog:new{
-        buttons = {
-            {
-                {
-                    text = "\u{21BA}", -- Anticlockwise Open Circle Arrow
-                    callback = function()
-                        dialog:onClose()
-                        self:onGoToStartPage()
-                    end,
-                },
-                {
-                    icon = chevron_left,
-                    icon_width = icon_size,
-                    icon_height = icon_size,
-                    enabled = index > 1,
-                    callback = function()
-                        UIManager:close(dialog)
-                        self:gotoResultsItem(index - 1)
-                    end,
-                    hold_callback = function()
-                        UIManager:close(dialog)
-                        self:gotoResultsItem(1)
-                    end,
-                },
-                {
-                    text = T("%1 / %2", index, #self.result_menu.item_table),
-                    font_bold = false,
-                    width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.25),
-                    callback = function()
-                        dialog:onClose()
-                        self.findall_results_item_index = index
-                        self:onShowFindAllResults()
-                    end,
-                },
-                {
-                    icon = chevron_right,
-                    icon_width = icon_size,
-                    icon_height = icon_size,
-                    enabled = index < #self.result_menu.item_table,
-                    callback = function()
-                        UIManager:close(dialog)
-                        self:gotoResultsItem(index + 1)
-                    end,
-                    hold_callback = function()
-                        UIManager:close(dialog)
-                        self:gotoResultsItem(#self.result_menu.item_table)
-                    end,
-                },
-                {
-                    icon = "appbar.search",
-                    icon_width = icon_size,
-                    icon_height = icon_size,
-                    callback = function()
-                        dialog:onClose()
-                        self:onShowFulltextSearchInput()
-                    end,
-                },
-            }
+
+    local dialog, result_counter_button
+    local function updateInPlace(new_index)
+        current_index = new_index
+        navigateTo()
+        result_counter_button:refresh()
+        if dialog.refocusWidget then
+            -- will draw focus on NT only
+            dialog:refocusWidget(dialog.RENDER_IN_NEXT_TICK)
+        end
+    end
+
+    local has_keys, has_modifier, modifier, direction_left, direction_right
+    if Device:hasKeys() then
+        has_keys = true
+        has_modifier = Device:hasScreenKB() or Device:hasKeyboard()
+        modifier = Device:hasScreenKB() and "ScreenKB" or "Shift"
+        direction_left = _mirrored_ui and "Right" or "Left"
+        direction_right = _mirrored_ui and "Left" or "Right"
+    end
+    local button_row = {
+        {
+            text = "\u{21BA}", -- Anticlockwise Open Circle Arrow
+            key_bindings = has_modifier and { modifier, "Back" } or nil,
+            callback = function()
+                dialog:onClose()
+                self:onGoToStartPage()
+                self.ui.link:popFromLocationStack()
+            end,
         },
+        {
+            text = "-1",
+            font_bold = false,
+            enabled_func = function()
+                return self.ui:getCurrentPage() > 1
+            end,
+            key_bindings = has_keys and { { "LPgBack", "RPgBack" } } or nil,
+            callback = function()
+                (self.ui.rolling or self.ui.paging):onGotoViewRel(-1)
+            end,
+        },
+        {
+            icon = chevron_left,
+            icon_width = icon_size,
+            icon_height = icon_size,
+            enabled_func = function()
+                return current_index > 1
+            end,
+            key_bindings = has_modifier and { modifier, direction_left } or nil,
+            callback = function()
+                updateInPlace(current_index - 1)
+            end,
+            hold_callback = function()
+                updateInPlace(1)
+            end,
+        },
+        {
+            id = "result_counter",
+            text_func = function()
+                return T(_("%1 / %2"), current_index, max_items)
+            end,
+            font_bold = false,
+            width = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.25),
+            callback = function()
+                dialog:onClose()
+                self.findall_results_item_index = current_index
+                self:onShowFindAllResults()
+            end,
+        },
+        {
+            icon = chevron_right,
+            icon_width = icon_size,
+            icon_height = icon_size,
+            enabled_func = function()
+                return current_index < max_items
+            end,
+            key_bindings = has_keys and { modifier, direction_right } or nil,
+            callback = function()
+                updateInPlace(current_index + 1)
+            end,
+            hold_callback = function()
+                updateInPlace(max_items)
+            end,
+        },
+        {
+            text = "+1",
+            font_bold = false,
+            enabled_func = function()
+                return self.ui:getCurrentPage() < max_pages
+            end,
+            key_bindings = has_keys and { { "LPgFwd", "RPgFwd" } } or nil,
+            callback = function()
+                (self.ui.rolling or self.ui.paging):onGotoViewRel(1)
+            end,
+        },
+        {
+            icon = "appbar.search",
+            icon_width = icon_size,
+            icon_height = icon_size,
+            key_bindings = has_modifier and { { "ScreenKBPress", "AA" } } or nil,
+            callback = function()
+                dialog:onClose()
+                self:onShowFulltextSearchInput()
+            end,
+        },
+    }
+    -- Row Layout is already reversed when self.mirrored_ui is true.
+    -- We can't use BD.invert() as we are not fullscreen and it would re-invert other
+    -- Reader features like footer. So, we need to re-order all the things ourselves.
+    if invert_buttons then
+        util.arrayReverse(button_row)
+    end
+
+    dialog = ButtonDialog:new{
+        buttons = { button_row },
         tap_close_callback = function()
             self:restorePageView()
         end,
     }
     UIManager:show(dialog)
+    result_counter_button = dialog:getButtonById("result_counter") -- to refresh
 end
 
 function ReaderSearch:onGoToStartPage()
