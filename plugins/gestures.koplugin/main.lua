@@ -28,14 +28,17 @@ local C_ = _.pgettext
 local T = ffiUtil.template
 
 local Gestures = WidgetContainer:extend{
+    -- static
     name = "gestures",
     settings_file = DataStorage:getSettingsDir() .. "/gestures.lua",
     settings = nil,
     data = nil, -- direct access to the settings table
-    gestures = nil,
-    defaults = nil,
     custom_multiswipes = nil,
     updated = false,
+
+    -- instance
+    gestures = nil,
+    defaults = nil,
     has_multitouch = Device:hasMultitouch(),
 }
 
@@ -227,19 +230,21 @@ end
 function Gestures:loadSettings()
     if not Gestures.settings then
         Gestures.default_settings = LuaSettings:open(ffiUtil.joinPath(self.path, "defaults.lua"))
-        Gestures.settings = LuaSettings:open(self.settings_file)
+        Gestures.settings = LuaSettings:open(Gestures.settings_file)
         if not next(Gestures.settings.data) then
             logger.warn("No gestures file or invalid gestures file found, copying defaults")
             Gestures.settings.data = util.tableDeepCopy(Gestures.default_settings.data)
-            self.updated = true
+            Gestures.updated = true
         end
         if G_reader_settings:has("gesture_fm") or G_reader_settings:has("gesture_reader") then
             logger.info("Migrate old gestures")
             local Migration = require("migration")
             Migration.migrateGestures(self)
-            self.updated = true
+            Gestures.updated = true
         end
         Gestures.rtl_applied = {}
+        Gestures.data = Gestures.settings.data
+        Gestures.custom_multiswipes = Gestures.data["custom_multiswipes"]
     end
 
     self.ignore_hold_corners = G_reader_settings:isTrue("ignore_hold_corners")
@@ -247,9 +252,7 @@ function Gestures:loadSettings()
     self.is_docless = self.ui.document == nil
     self.ges_mode = self.is_docless and "gesture_fm" or "gesture_reader"
     self.defaults = Gestures.default_settings.data[self.ges_mode]
-    self.data = Gestures.settings.data
-    self.gestures = self.data[self.ges_mode]
-    self.custom_multiswipes = self.data["custom_multiswipes"]
+    self.gestures = Gestures.data[self.ges_mode]
 
     if Gestures.rtl_applied[self.ges_mode] then return end
     Gestures.rtl_applied[self.ges_mode] = true
@@ -286,7 +289,7 @@ function Gestures:loadSettings()
             end
         end
         if reset then
-            self.updated = true
+            Gestures.updated = true
             logger.info("UI language direction changed: resetting some gestures to direction default")
         end
         G_reader_settings:flipNilOrFalse(ges_dir_setting)
@@ -316,7 +319,7 @@ function Gestures:genMenu(ges)
             callback = function(touchmenu_instance)
                 local function do_remove()
                     self.gestures[ges] = util.tableDeepCopy(self.defaults[ges])
-                    self.updated = true
+                    Gestures.updated = true
                     touchmenu_instance:updateItems()
                 end
                 Dispatcher.removeActions(self.gestures[ges], do_remove)
@@ -334,13 +337,13 @@ function Gestures:genMenu(ges)
         callback = function(touchmenu_instance)
             local function do_remove()
                 self.gestures[ges] = nil
-                self.updated = true
+                Gestures.updated = true
                 touchmenu_instance:updateItems()
             end
             Dispatcher.removeActions(self.gestures[ges], do_remove)
         end,
     })
-    Dispatcher:addSubMenu(self, sub_items, self.gestures, ges)
+    Dispatcher:addSubMenu(Gestures, sub_items, self.gestures, ges)
     sub_items.max_per_page = nil -- restore default, settings in page 2
     table.insert(sub_items, {
         text = _("Always active"),
@@ -354,7 +357,7 @@ function Gestures:genMenu(ges)
                 else
                     util.tableSetValue(self.gestures, true, ges, "settings", "always_active")
                 end
-                self.updated = true
+                Gestures.updated = true
             end
         end,
     })
@@ -484,8 +487,8 @@ function Gestures:multiswipeRecorder(touchmenu_instance)
                             return
                         end
 
-                        self.custom_multiswipes[recorded_multiswipe] = true
-                        self.updated = true
+                        Gestures.custom_multiswipes[recorded_multiswipe] = true
+                        Gestures.updated = true
                         --touchmenu_instance.item_table = self:genMultiswipeMenu()
                         -- We need to update touchmenu_instance.item_table in-place for the upper
                         -- menu to have it updated too
@@ -534,18 +537,18 @@ function Gestures:genCustomMultiswipeSubmenu()
             help_text = _("The number of possible multiswipe gestures is theoretically infinite. With the multiswipe recorder you can easily record your own."),
         },
     }
-    for item in ffiUtil.orderedPairs(self.custom_multiswipes) do
+    for item in ffiUtil.orderedPairs(Gestures.custom_multiswipes) do
         local hold_callback = function(touchmenu_instance)
             UIManager:show(ConfirmBox:new{
                 text = T(_("Remove custom multiswipe %1?"), self:friendlyMultiswipeName(item)),
                 ok_text = _("Remove"),
                 ok_callback = function()
                     -- remove from list of custom multiswipes
-                    self.custom_multiswipes[item] = nil
+                    Gestures.custom_multiswipes[item] = nil
                     -- remove any settings for the muliswipe
-                    self.data["gesture_fm"][item] = nil
-                    self.data["gesture_reader"][item] = nil
-                    self.updated = true
+                    Gestures.data["gesture_fm"][item] = nil
+                    Gestures.data["gesture_reader"][item] = nil
+                    Gestures.updated = true
 
                     --touchmenu_instance.item_table = self:genMultiswipeMenu()
                     -- We need to update touchmenu_instance.item_table in-place for the upper
@@ -630,9 +633,9 @@ function Gestures:onShowGestureOverview()
     end
     if self.multiswipes_enabled then
         add_section("multiswipes", self:genMultiswipeMenu(true))
-        if next(self.custom_multiswipes) then
+        if next(Gestures.custom_multiswipes) then
             local items = {}
-            for item in ffiUtil.orderedPairs(self.custom_multiswipes) do
+            for item in ffiUtil.orderedPairs(Gestures.custom_multiswipes) do
                 table.insert(items, item)
             end
             add_section("custom_multiswipes", items)
@@ -1384,15 +1387,15 @@ function Gestures:onIgnoreHoldCornersTime(seconds)
 end
 
 function Gestures:onFlushSettings()
-    if self.updated then
+    if Gestures.updated then
         Gestures.settings:flush()
-        self.updated = false
+        Gestures.updated = false
     end
 end
 
 function Gestures:onDispatcherActionNameChanged(action)
     for _, section in ipairs({ "gesture_fm", "gesture_reader" }) do
-        local gestures = self.data[section]
+        local gestures = Gestures.data[section]
         for gesture_name, gesture in pairs(gestures) do
             if gesture[action.old_name] ~= nil then
                 if gesture.settings and gesture.settings.order then
@@ -1418,10 +1421,10 @@ function Gestures:onDispatcherActionNameChanged(action)
                     gesture[action.new_name] = true
                 else
                     if next(gesture) == nil then
-                        self.data[section][gesture_name] = nil
+                        Gestures.data[section][gesture_name] = nil
                     end
                 end
-                self.updated = true
+                Gestures.updated = true
             end
         end
     end
@@ -1429,7 +1432,7 @@ end
 
 function Gestures:onDispatcherActionValueChanged(action)
     for _, section in ipairs({ "gesture_fm", "gesture_reader" }) do
-        local gestures = self.data[section]
+        local gestures = Gestures.data[section]
         for gesture_name, gesture in pairs(gestures) do
             if gesture[action.name] == action.old_value then
                 gesture[action.name] = action.new_value
@@ -1449,10 +1452,10 @@ function Gestures:onDispatcherActionValueChanged(action)
                         end
                     end
                     if next(gesture) == nil then
-                        self.data[section][gesture_name] = nil
+                        Gestures.data[section][gesture_name] = nil
                     end
                 end
-                self.updated = true
+                Gestures.updated = true
             end
         end
     end
