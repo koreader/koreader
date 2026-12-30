@@ -507,7 +507,9 @@ function ReaderUI:init()
         summary.modified = os.date("%Y-%m-%d", os.time())
     end
 
-    if summary.status ~= "complete" or not G_reader_settings:isTrue("history_freeze_finished_books") then
+    self.is_last_read_date_frozen = summary.status == "complete"
+        and G_reader_settings:isTrue("history_freeze_finished_books")
+    if not self.is_last_read_date_frozen then
         require("readhistory"):addItem(file) -- (will update "lastfile")
     end
 
@@ -879,8 +881,12 @@ function ReaderUI:onClose(full_refresh)
     local file
     if self.document ~= nil then
         file = self.document.file
-        require("readhistory"):updateLastBookTime(self.tearing_down)
-        require("readcollection"):updateLastBookTime(file)
+        if not self.is_last_read_date_frozen then
+            require("readhistory"):updateLastBookTime(self.tearing_down)
+            require("readcollection"):updateLastBookTime(file)
+        elseif not self.tearing_down then
+            require("readhistory"):_flush() -- save the closing time of the previous book
+        end
         -- Serialize the most recently displayed page for later launch
         DocCache:serialize(file)
         logger.dbg("closing document")
