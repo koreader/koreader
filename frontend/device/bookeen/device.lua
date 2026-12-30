@@ -565,8 +565,9 @@ function BookeenOmap:initNetworkManager(NetworkMgr)
         end
         conf = conf or supplicant_conf()
         if conf then
-            os.execute("/usr/sbin/wpa_supplicant -B -Dtiwlan -i " .. WIFACE .. " -c " .. conf)
+            return os.execute("/usr/sbin/wpa_supplicant -B -Dtiwlan -i " .. WIFACE .. " -c " .. conf) == 0
         end
+        return false
     end
 
     function NetworkMgr:turnOffWifi(complete_callback)
@@ -625,6 +626,37 @@ function BookeenOmap:initNetworkManager(NetworkMgr)
         os.execute("killall udhcpc 2>/dev/null; /sbin/ifconfig " .. WIFACE .. " 0.0.0.0 2>/dev/null")
     end
 
+    local function restore_saved_network(wcli, ssid_hex, network)
+        -- ADD_NETWORK returns a numeric string on success or FAIL on rejection.
+        local id = wcli:addNetwork()
+        id = tonumber(id)
+        if not id then
+            logger.warn("Bookeen OMAP: could not add saved Wi-Fi network")
+            return false
+        end
+
+        local key, value = "key_mgmt", "NONE"
+        if network.psk then
+            key, value = "psk", network.psk
+        elseif network.password and #network.password > 0 then
+            key, value = "psk", '"' .. network.password .. '"'
+        end
+
+        if wcli:setNetwork(id, "ssid", ssid_hex) == "OK" and wcli:setNetwork(id, key, value) == "OK" then
+            -- Unlike SET_NETWORK, enableNetworkByID returns the raw reply.
+            local reply = wcli:enableNetworkByID(id)
+            if reply == "OK\n" or reply == "OK" then
+                return true
+            end
+        end
+
+        logger.warn("Bookeen OMAP: could not configure or enable a saved Wi-Fi network")
+        if wcli:removeNetwork(id) ~= "OK" then
+            logger.warn("Bookeen OMAP: could not remove the failed Wi-Fi network entry")
+        end
+        return false
+    end
+
     function NetworkMgr:restoreWifiAsync()
         -- Called at startup/resume when Wi-Fi was on: bring the radio and the
         -- supplicant back, feed the supplicant the networks KOReader has saved
@@ -632,30 +664,56 @@ function BookeenOmap:initNetworkManager(NetworkMgr)
         logger.info("Bookeen OMAP: restoring Wi-Fi")
         os.execute("/etc/init.d/wlan start >/dev/null 2>&1")
         local conf, has_saved_network = supplicant_conf()
-        start_supplicant(conf)
-        wait_for_supplicant_socket(40)
+        if not start_supplicant(conf) then
+            logger.warn("Bookeen OMAP: could not start Wi-Fi supplicant")
+            return
+        end
+        if not wait_for_supplicant_socket(40) then
+            logger.warn("Bookeen OMAP: Wi-Fi control socket did not appear")
+            return
+        end
+        local saved
         if not has_saved_network then
-            local WpaClient = require("lj-wpaclient/wpaclient")
-            local bin_to_hex = require("ffi/sha2").bin_to_hex
-            local wcli = WpaClient.new(WPA_CTRL .. "/" .. WIFACE)
-            if wcli then
-                local saved = self:getAllSavedNetworks()
-                for ssid, network in pairs(saved and saved.data or {}) do
-                    local id = wcli:addNetwork()
-                    if id then
-                        wcli:setNetwork(id, "ssid", bin_to_hex(ssid))
-                        if network.psk then
-                            wcli:setNetwork(id, "psk", network.psk)
-                        elseif network.password and #network.password > 0 then
-                            wcli:setNetwork(id, "psk", '"' .. network.password .. '"')
-                        else
-                            wcli:setNetwork(id, "key_mgmt", "NONE")
-                        end
-                        wcli:enableNetworkByID(id)
-                    end
-                end
-                wcli:close()
+            saved = self:getAllSavedNetworks()
+            if not saved or not saved.data or not next(saved.data) then
+                return
             end
+        end
+
+        local WpaClient = require("lj-wpaclient/wpaclient")
+        local wcli = WpaClient.new(WPA_CTRL .. "/" .. WIFACE)
+        if not wcli then
+            logger.warn("Bookeen OMAP: could not open Wi-Fi control socket")
+            return
+        end
+
+        local ready = false
+        if has_saved_network then
+            -- The boot config on disk does not prove that the live supplicant
+            -- loaded it. Check its enabled networks without replaying credentials.
+            local configured = wcli:listNetworks()
+            for _, network in ipairs(configured or {}) do
+                local flags = network.flags or ""
+                if tonumber(network.id) and not flags:find("[DISABLED]", 1, true)
+                    and not flags:find("[TEMP-DISABLED]", 1, true) then
+                    ready = true
+                    break
+                end
+            end
+            if not ready then
+                logger.warn("Bookeen OMAP: no enabled Wi-Fi networks in the live supplicant")
+            end
+        else
+            local bin_to_hex = require("ffi/sha2").bin_to_hex
+            for ssid, network in pairs(saved.data) do
+                if restore_saved_network(wcli, bin_to_hex(ssid), network) then
+                    ready = true
+                end
+            end
+        end
+        wcli:close()
+        if not ready then
+            return
         end
         self:obtainIP()
     end
