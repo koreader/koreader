@@ -19,6 +19,14 @@ describe("Book status", function()
         assert.are.equal("reading", BookList.getBookStatus(file))
     end)
 
+    it("marks an abandoned book as finished from the end-of-book popup", function()
+        local ReaderStatus = require("apps/reader/modules/readerstatus")
+        local settings = LuaSettings:wrap{ summary = { status = "dnf" } }
+        ReaderStatus.markBook({ ui = { doc_settings = settings }, document = { file = file } })
+        assert.are.equal("complete", settings:readSetting("summary").status)
+        assert.are.equal("complete", BookList.getBookStatus(file))
+    end)
+
     it("skips finished and abandoned books in both directions, but keeps on-hold books", function()
         local FileChooser = require("ui/widget/filechooser")
         local items = {}

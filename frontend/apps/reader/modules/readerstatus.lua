@@ -48,8 +48,7 @@ function ReaderStatus:onEndOfBook()
     end
 
     -- Should we start by marking the book as finished?
-    local is_abandoned = self.ui.doc_settings:readSetting("summary").status == "dnf"
-    if not is_abandoned and G_reader_settings:isTrue("end_document_auto_mark") then
+    if G_reader_settings:isTrue("end_document_auto_mark") then
         self:markBook(true)
     end
 
@@ -64,7 +63,7 @@ function ReaderStatus:onEndOfBook()
                 {
                     text_func = function()
                         local status = self.ui.doc_settings:readSetting("summary").status
-                        return BookList.isFinishedOrAbandoned(status) and _("Mark as reading") or _("Mark as finished")
+                        return status == "complete" and _("Mark as reading") or _("Mark as finished")
                     end,
                     callback = function()
                         UIManager:close(button_dialog)
@@ -147,7 +146,7 @@ function ReaderStatus:onEndOfBook()
         UIManager:nextTick(function()
             self:openFileBrowser()
         end)
-    elseif settings == "mark_read" and not is_abandoned then
+    elseif settings == "mark_read" then
         self:markBook(true)
         UIManager:show(InfoMessage:new{
             text = _("You've reached the end of the document.\nThe current book has been marked as finished."),
@@ -208,10 +207,11 @@ function ReaderStatus:deleteFile()
     FileManager:showDeleteFileDialog(self.document.file, post_delete_callback, pre_delete_callback)
 end
 
--- Toggle finished and abandoned books back to reading unless explicitly marking as finished.
+-- If mark_read is true then we change status only from reading/abandoned to complete.
+-- Otherwise we change status from reading/abandoned to complete or from complete to reading.
 function ReaderStatus:markBook(mark_read)
     local summary = self.ui.doc_settings:readSetting("summary")
-    summary.status = (not mark_read and BookList.isFinishedOrAbandoned(summary.status)) and "reading" or "complete"
+    summary.status = (not mark_read and summary.status == "complete") and "reading" or "complete"
     summary.modified = os.date("%Y-%m-%d", os.time())
     BookList.setBookInfoCacheProperty(self.document.file, "status", summary.status)
 end
