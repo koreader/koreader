@@ -148,6 +148,7 @@ local order = {
         "screen_eink_opt",
         "autowarmth",
         "color_rendering",
+        "color_saturation",
         "----------------------------",
         "screen_timeout",
         "fullscreen",
