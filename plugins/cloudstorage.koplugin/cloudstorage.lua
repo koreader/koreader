@@ -1100,9 +1100,63 @@ function CloudStorage:showSyncSettingsDialog(item)
                     end,
                 },
             },
+            {
+                {
+                    text = _("Include subfolders"),
+                    checked_func = function() return server.sync_recursive end,
+                    callback = function()
+                        server.sync_recursive = not server.sync_recursive or nil
+                        self._manager.updated = true
+                    end,
+                },
+            },
         },
     }
     UIManager:show(sync_dialog)
+end
+
+-- Build local paths from individual names. Only the provider interprets the URLs.
+local function getSyncDownloadList(provider, server)
+    local url = server.sync_source_folder == "/" and "" or server.sync_source_folder
+    local folders = { { url = url, prefix = "" } }
+    local visited = { [url] = true }
+    local downloads = {}
+    for _i, folder in ipairs(folders) do
+        if not Trapper:info(_("Retrieving files…")) then return end
+        local items = provider.listFolder(folder.url, server.sync_recursive)
+        if not items then
+            return nil, _("Could not fetch server's content.\nPlease check your configuration or network connection.")
+        end
+        local names = {}
+        for _j, item in ipairs(items) do
+            if item.is_file or (server.sync_recursive and item.is_folder) then
+                local name = type(item.text) == "string" and item.text or ""
+                if item.is_folder then
+                    name = name:gsub("/$", "")
+                end
+                if name == "" or name == "." or name == ".." or name:find("[/\\%z]")
+                        or names[name] or not item.url then
+                    return nil, T(_("Invalid or duplicate server item:\n%1"), name ~= "" and name or _("unknown"))
+                end
+                names[name] = true
+                local relative_path = folder.prefix .. name
+                local path = ffiUtil.joinPath(server.sync_dest_folder, relative_path)
+                local attr = lfs.symlinkattributes(path)
+                if attr and attr.mode ~= (item.is_folder and "directory" or "file") then
+                    return nil, T(_("Could not save file to:\n%1"), BD.filepath(path))
+                end
+                if item.is_file then
+                    if not attr or attr.size ~= item.filesize then
+                        table.insert(downloads, { url = item.url, path = path, text = relative_path })
+                    end
+                elseif not visited[item.url] then
+                    visited[item.url] = true
+                    table.insert(folders, { url = item.url, prefix = relative_path .. "/" })
+                end
+            end
+        end
+    end
+    return downloads
 end
 
 function CloudStorage:syncCloud(item)
@@ -1110,58 +1164,28 @@ function CloudStorage:syncCloud(item)
     self.provider.run(function()
         Trapper:wrap(function()
             Trapper:setPausedText("Download paused.\nDo you want to continue or abort downloading files?")
-            Trapper:info(_("Retrieving files…"))
-            local url = server.sync_source_folder == "/" and "" or server.sync_source_folder
-            local remote_files = self.provider.listFolder(url) -- excluding folders
-            if not remote_files then
+            local downloads, err = getSyncDownloadList(self.provider, server)
+            if not downloads or #downloads == 0 then
                 Trapper:clear()
-                UIManager:show(InfoMessage:new{
-                    text = T(_("Server: %1"), server.name) .. "\n" ..
-                        _("Could not fetch server's content.\nPlease check your configuration or network connection."),
-                })
+                if err then
+                    UIManager:show(InfoMessage:new{ text = T(_("Server: %1"), server.name) .. "\n" .. err })
+                elseif downloads then
+                    UIManager:show(InfoMessage:new{ text = _("No files to download.") })
+                end
                 return
             end
 
-            local local_files = {}
-            local path = server.sync_dest_folder
-            local ok, iter, dir_obj = pcall(lfs.dir, path)
-            if ok then
-                for f in iter, dir_obj do
-                    local filename = path .."/" .. f
-                    local attributes = lfs.attributes(filename)
-                    if attributes.mode == "file" then
-                        local_files[f] = attributes.size
-                    end
+            local success_files, unsuccess_files = 0, 0
+            for i, file in ipairs(downloads) do
+                local text = string.format("Downloading file (%d/%d):\n%s", i, #downloads, file.text)
+                if not Trapper:info(text) then
+                    break
                 end
-            end
-
-            local files_to_download = 0
-            for i, file in ipairs(remote_files) do
-                if not local_files[file.text] or local_files[file.text] ~= file.filesize then
-                    files_to_download = files_to_download + 1
-                    remote_files[i].download = true
-                end
-            end
-            if files_to_download == 0 then
-                Trapper:clear()
-                UIManager:show(InfoMessage:new{ text = _("No files to download.") })
-                return
-            end
-
-            local proccessed_files, success_files, unsuccess_files = 0, 0, 0
-            for _, file in ipairs(remote_files) do
-                if file.download then
-                    proccessed_files = proccessed_files + 1
-                    local text = string.format("Downloading file (%d/%d):\n%s", proccessed_files, files_to_download, file.text)
-                    if not Trapper:info(text) then
-                        break
-                    end
-                    local code = self.provider.downloadFile(file.url, server.sync_dest_folder .. "/" .. file.text)
-                    if code == 200 then
-                        success_files = success_files + 1
-                    else
-                        unsuccess_files = unsuccess_files + 1
-                    end
+                local dir = ffiUtil.dirname(file.path)
+                if util.makePath(dir) and self.provider.downloadFile(file.url, file.path) == 200 then
+                    success_files = success_files + 1
+                else
+                    unsuccess_files = unsuccess_files + 1
                 end
             end
             Trapper:clear()
