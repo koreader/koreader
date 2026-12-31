@@ -218,6 +218,42 @@ describe("ExternalKeyboard plugin", function()
         end)
     end)
 
+    describe("page-turn inversion", function()
+        it("propagates runtime inversion to the keyboard's map", function()
+            ExternalKeyboard:setupKeyboard(keyboard("/dev/input/event5", 7))
+            local fd_map = fake_input.fd_event_maps[7]
+            assert.are.equal("RPgFwd", fd_map[109])
+            assert.are.equal("LPgBack", fd_map[64])
+            Device:invertButtons()
+            assert.are.equal("RPgBack", fd_map[109])
+            assert.are.equal("LPgFwd", fd_map[64])
+            assert.are.equal("LPgFwd", fake_input.event_map[105])
+            Device:invertButtons()
+            assert.are.equal("RPgFwd", fd_map[109])
+        end)
+
+        it("only swaps the requested side", function()
+            ExternalKeyboard:setupKeyboard(keyboard("/dev/input/event5", 7))
+            local fd_map = fake_input.fd_event_maps[7]
+            Device:invertButtonsRight()
+            assert.are.equal("RPgBack", fd_map[109])
+            assert.are.equal("LPgBack", fd_map[64])
+        end)
+
+        it("applies saved inversion settings to a newly connected keyboard", function()
+            local old = G_reader_settings:readSetting("input_invert_page_turn_keys")
+            G_reader_settings:saveSetting("input_invert_page_turn_keys", true)
+            fake_input.event_map[200] = "LPgBack" -- not in the keyboard map
+            ExternalKeyboard:setupKeyboard(keyboard("/dev/input/event5", 7))
+            G_reader_settings:saveSetting("input_invert_page_turn_keys", old)
+            local fd_map = fake_input.fd_event_maps[7]
+            assert.are.equal("RPgBack", fd_map[109])
+            assert.are.equal("RPgFwd", fd_map[104])
+            -- The device-derived entries were already inverted and must not be swapped again.
+            assert.are.equal("LPgBack", fd_map[200])
+        end)
+    end)
+
     describe("_onEvdevInputRemove", function()
         local path = "/dev/input/event-does-not-exist-5"
 

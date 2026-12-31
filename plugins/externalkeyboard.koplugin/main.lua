@@ -362,9 +362,12 @@ function ExternalKeyboard:setupKeyboard(data)
         Device.input:resetModifierKeys()
         -- Keyboard key codes only apply to this fd, so they can't shadow the device's own buttons (e.g., Oasis page turns).
         -- Built from the device map, so synthetic events and user overrides carry over.
+        -- The device map already reflects the page-turn inversion settings; the keyboard's own page keys need it applied.
+        local keyboard_map = dofile("plugins/externalkeyboard.koplugin/event_map_keyboard.lua")
+        Device:applyPageTurnInversion(keyboard_map)
         local event_map = {}
         util.tableMerge(event_map, Device.input.event_map)
-        util.tableMerge(event_map, dofile("plugins/externalkeyboard.koplugin/event_map_keyboard.lua"))
+        util.tableMerge(event_map, keyboard_map)
         Device.input.fd_event_maps[fd] = event_map
         ExternalKeyboard.connected_keyboards = ExternalKeyboard.connected_keyboards + 1
         logger.dbg("ExternalKeyboard: USB keyboard", keyboard_info.name, "@", keyboard_info.event_path, "was connected; total:", ExternalKeyboard.connected_keyboards)
