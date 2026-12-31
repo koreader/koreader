@@ -91,7 +91,98 @@ describe("Cloud storage folder sync", function()
         listings[folder.url] = nil
         cloud:syncCloud(item)
         assert.is_nil(lfs.attributes(dir .. "/book.epub"))
-        assert.stub(UIManager.show).was.called(1)
+        assert.is_truthy(dialog.text:find("Could not fetch", 1, true))
+    end)
+
+    it("stops listing subfolders when cancelled", function()
+        server.sync_recursive = true
+        local calls = 0
+        cloud.providers.test.listFolder = function(url)
+            calls = calls + 1
+            dialog.cancel_callback()
+            return listings[url]
+        end
+        cloud:syncCloud(item)
+        assert.equals(1, calls)
+        assert.equals("Download cancelled.", dialog.text)
+        assert.is_nil(lfs.attributes(dir .. "/book.epub"))
+    end)
+
+    it("weights progress by the bytes to download across folders", function()
+        server.sync_recursive = true
+        listings[folder.url] = {
+            { is_file = true, text = "large.epub", url = "large", filesize = 12 },
+            { is_file = true, text = "skip.epub", url = "skip", filesize = 4 },
+        }
+        assert(lfs.mkdir(dir .. "/Books"))
+        assert(util.writeToFile("skip", dir .. "/Books/skip.epub"))
+        local clock = require("mock_time")
+        clock:install()
+        local samples = {}
+        cloud.providers.test.downloadFile = function(url, path, progress)
+            local data = url == book.url and "book" or "abcdefghijkl"
+            clock:increase(1)
+            progress(#data / 2)
+            table.insert(samples, { dialog.progress_bar.percentage, dialog.progress_left.text, dialog.progress_right.text })
+            progress(#data)
+            assert(util.writeToFile(data, path))
+            return 200
+        end
+
+        cloud:syncCloud(item)
+        clock:uninstall()
+        assert.same({
+            { 2 / 16, "2 B/s", "2 B / 16 B" },
+            { 10 / 16, "8 B/s", "10 B / 16 B" },
+        }, samples)
+    end)
+
+    it("uses file counts for an all-empty batch", function()
+        listings[""] = { { is_file = true, text = "empty.epub", url = "empty", filesize = 0 } }
+        local total
+        cloud.providers.test.downloadFile = function(_, path)
+            total = dialog.progress_max
+            assert(util.writeToFile("", path))
+            return 200
+        end
+        cloud:syncCloud(item)
+        assert.equals(1, total)
+    end)
+
+    it("falls back to file counts when a later size is missing and preserves books on cancellation", function()
+        server.sync_recursive = true
+        local existing = dir .. "/Books/book.epub"
+        assert(lfs.mkdir(dir .. "/Books"))
+        assert(util.writeToFile("old", existing))
+        listings[folder.url] = { book, { is_file = true, text = "next.epub", url = "next" } }
+        local calls, percentage, amount, keep_downloading = 0
+        cloud.providers.test.downloadFile = function(url, path, progress)
+            calls = calls + 1
+            assert.equals(book.url, url)
+            if calls == 1 then
+                assert(util.writeToFile("book", path))
+                return 200
+            end
+            assert(util.writeToFile("bo", path))
+            assert.is_true(progress(2))
+            percentage = dialog.progress_bar.percentage
+            dialog:redrawProgressbar()
+            amount = dialog.progress_right.text
+            dialog.cancel_callback()
+            keep_downloading = progress(3)
+        end
+
+        cloud:syncCloud(item)
+        assert.equals(2, calls)
+        assert.equals(0.5, percentage)
+        assert.equals("6 B", amount)
+        assert.is_false(keep_downloading)
+        assert.equals("book", util.readFromFile(dir .. "/book.epub"))
+        assert.equals("old", util.readFromFile(existing))
+        assert.equals("Download cancelled.\nDownloaded 1 file.", dialog.text)
+        for name in lfs.dir(dir .. "/Books") do
+            assert.is_nil(name:match("%.part$"))
+        end
     end)
 
     it("rejects unsafe and conflicting paths before downloading", function()

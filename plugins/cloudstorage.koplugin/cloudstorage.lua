@@ -15,6 +15,7 @@ local UIManager = require("ui/uimanager")
 local ffiUtil = require("ffi/util")
 local filemanagerutil = require("apps/filemanager/filemanagerutil")
 local lfs = require("libs/libkoreader-lfs")
+local logger = require("logger")
 local Trapper = require("ui/trapper")
 local time = require("ui/time")
 local util = require("util")
@@ -1115,16 +1116,46 @@ function CloudStorage:showSyncSettingsDialog(item)
     UIManager:show(sync_dialog)
 end
 
+local function showSyncProgress(title, subtitle, total, progress_text)
+    local dialog
+    dialog = ProgressbarDialog:new{
+        title = title,
+        subtitle = subtitle,
+        progress_max = total,
+        progress_text = progress_text,
+        refresh_time_seconds = 0.5,
+        modal = true,
+        dismissable = false,
+        cancel_callback = function() dialog.cancelled = true end,
+        cancel_confirm_text = _("Stop synchronizing files?"),
+    }
+    dialog:show()
+    return dialog
+end
+
+-- Wait for Stop or Continue between requests. LuaSocket callbacks cannot yield.
+local function syncCancelled(dialog)
+    if dialog.cancelled then return true end
+    UIManager:drainInput()
+    while dialog._confirm_box do
+        local co = coroutine.running()
+        UIManager:scheduleIn(0.1, function() coroutine.resume(co) end)
+        coroutine.yield()
+    end
+    return dialog.cancelled
+end
+
 -- Build local paths from individual names. Only the provider interprets the URLs.
-local function getSyncDownloadList(provider, server)
+local function getSyncDownloadList(provider, server, dialog)
     local url = server.sync_source_folder == "/" and "" or server.sync_source_folder
     local folders = { { url = url, prefix = "" } }
     local visited = { [url] = true }
     local downloads = {}
     for _i, folder in ipairs(folders) do
-        if not Trapper:info(_("Retrieving files…")) then return end
-        local items = provider.listFolder(folder.url, server.sync_recursive)
-        if not items then
+        local ok, items = pcall(provider.listFolder, folder.url, server.sync_recursive)
+        if syncCancelled(dialog) then return end
+        if not ok or not items then
+            if not ok then logger.warn("Cloud sync listing failed:", items) end
             return nil, _("Could not fetch server's content.\nPlease check your configuration or network connection.")
         end
         local names = {}
@@ -1147,7 +1178,12 @@ local function getSyncDownloadList(provider, server)
                 end
                 if item.is_file then
                     if not attr or attr.size ~= item.filesize then
-                        table.insert(downloads, { url = item.url, path = path, text = relative_path })
+                        table.insert(downloads, {
+                            url = item.url,
+                            path = path,
+                            text = relative_path,
+                            size = item.filesize,
+                        })
                     end
                 elseif not visited[item.url] then
                     visited[item.url] = true
@@ -1159,37 +1195,125 @@ local function getSyncDownloadList(provider, server)
     return downloads
 end
 
+local function getSyncSize(downloads)
+    local total = 0
+    for _, file in ipairs(downloads) do
+        if not file.size then return end
+        total = total + file.size
+    end
+    return total
+end
+
+local function getSyncProgressText(progress, received)
+    local elapsed = time.since(progress.sample_time)
+    if elapsed >= time.s(1) then
+        local speed = progress.sample_bytes / time.to_s(elapsed)
+        -- @translators %1 is a data size with units, e.g. 1.5 MB
+        progress.speed = T(_("%1/s"), util.getFriendlySize(speed))
+        progress.sample_time = time.now()
+        progress.sample_bytes = 0
+    end
+    local amount = util.getFriendlySize(progress.downloaded + received)
+    if progress.total_size_text then
+        amount = T(_("%1 / %2"), amount, progress.total_size_text)
+    end
+    return progress.speed or "—", amount
+end
+
+-- Return true on success, false on failure, nil to stop the whole sync.
+local function downloadSyncFile(provider, file, title, progress)
+    local dir = ffiUtil.dirname(file.path)
+    if not util.makePath(dir) then return false end
+    local received = 0
+    local dialog = showSyncProgress(title, BD.filepath(file.text), progress.total, function()
+        return getSyncProgressText(progress, received)
+    end)
+    dialog:reportProgress(progress.offset)
+    local last_check = 0
+    local function progress_callback(bytes)
+        progress.sample_bytes = progress.sample_bytes + (bytes - received)
+        received = bytes
+        if time.since(last_check) >= time.ms(200) then
+            last_check = time.now()
+            local fraction = file.size and file.size > 0 and math.min(bytes / file.size, 1) or 0
+            dialog:reportProgress(progress.offset + progress.weight * fraction)
+            UIManager:drainInput()
+            UIManager:forceRePaint()
+        end
+        return not dialog.cancelled
+    end
+
+    -- A cancelled download must not truncate an existing book or leave a partial one.
+    local tmp_path = ffiUtil.joinPath(dir, "." .. require("random").uuid() .. ".part")
+    local ok, code = pcall(provider.downloadFile, file.url, tmp_path, progress_callback)
+    if syncCancelled(dialog) then
+        os.remove(tmp_path)
+        return nil
+    end
+    if not ok then logger.warn("Cloud sync download failed:", code) end
+    local size = ok and code == 200 and lfs.attributes(tmp_path, "size")
+    local success = size and (not file.size or size == file.size) and os.rename(tmp_path, file.path)
+    if success then
+        progress.downloaded = progress.downloaded + size
+    else
+        os.remove(tmp_path)
+    end
+    received = 0
+    dialog:reportProgress(progress.offset + progress.weight)
+    dialog:close()
+    return success or false
+end
+
 function CloudStorage:syncCloud(item)
     local server = self:initServer(item.server_idx)
     self.provider.run(function()
         Trapper:wrap(function()
-            Trapper:setPausedText("Download paused.\nDo you want to continue or abort downloading files?")
-            local downloads, err = getSyncDownloadList(self.provider, server)
-            if not downloads or #downloads == 0 then
-                Trapper:clear()
-                if err then
-                    UIManager:show(InfoMessage:new{ text = T(_("Server: %1"), server.name) .. "\n" .. err })
-                elseif downloads then
-                    UIManager:show(InfoMessage:new{ text = _("No files to download.") })
-                end
+            local dialog = showSyncProgress(_("Retrieving files…"))
+            UIManager:forceRePaint()
+            local downloads, err = getSyncDownloadList(self.provider, server, dialog)
+            if dialog.cancelled then
+                UIManager:show(InfoMessage:new{ text = _("Download cancelled.") })
+                return
+            end
+            dialog:close()
+            if err then
+                UIManager:show(InfoMessage:new{ text = T(_("Server: %1"), server.name) .. "\n" .. err })
+                return
+            elseif #downloads == 0 then
+                UIManager:show(InfoMessage:new{ text = _("No files to download.") })
                 return
             end
 
             local success_files, unsuccess_files = 0, 0
+            local cancelled = false
+            local total_size = getSyncSize(downloads)
+            local by_size = total_size and total_size > 0
+            local progress = {
+                total = by_size and total_size or #downloads,
+                total_size_text = total_size and util.getFriendlySize(total_size),
+                offset = 0,
+                downloaded = 0,
+                sample_time = time.now(),
+                sample_bytes = 0,
+            }
             for i, file in ipairs(downloads) do
-                local text = string.format("Downloading file (%d/%d):\n%s", i, #downloads, file.text)
-                if not Trapper:info(text) then
+                local title = T(_("Downloading file (%1/%2)"), i, #downloads)
+                progress.weight = by_size and file.size or 1
+                local success = downloadSyncFile(self.provider, file, title, progress)
+                if success == nil then
+                    cancelled = true
                     break
-                end
-                local dir = ffiUtil.dirname(file.path)
-                if util.makePath(dir) and self.provider.downloadFile(file.url, file.path) == 200 then
+                elseif success then
                     success_files = success_files + 1
                 else
                     unsuccess_files = unsuccess_files + 1
                 end
+                progress.offset = progress.offset + progress.weight
             end
-            Trapper:clear()
             local text = T(N_("Downloaded 1 file.", "Downloaded %1 files.", success_files), success_files)
+            if cancelled then
+                text = _("Download cancelled.") .. "\n" .. text
+            end
             if unsuccess_files > 0 then
                 text = text .. "\n" ..
                     T(N_("Could not download 1 file.", "Could not download %1 files.", unsuccess_files), unsuccess_files)

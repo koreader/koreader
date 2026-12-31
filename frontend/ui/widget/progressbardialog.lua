@@ -16,6 +16,7 @@ Note: provide at least one of title, subtitle or progress_max
                     progress (value between 0-progress_max) to update the progress bar
                     optional: if `progress_max` is nil, the progress bar will be hidden
 @param refresh_time_seconds number refresh time in seconds
+@param progress_text optional function returning left and right labels below the bar on each refresh
 
 -- Attach progress callback and call show()
 progressbar_dialog:show()
@@ -42,6 +43,7 @@ local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local OverlapGroup = require("ui/widget/overlapgroup")
 local ProgressWidget = require("ui/widget/progresswidget")
 local Size = require("ui/size")
 local TextWidget = require("ui/widget/textwidget")
@@ -123,6 +125,26 @@ function ProgressbarDialog:init()
             percentage = 0,
         }
         vertical_group[#vertical_group + 1] = self.progress_bar
+        if self.progress_text then
+            local face = Font:getFace("smallffont")
+            local left_width = math.floor(progress_bar_width / 3)
+            self.progress_left = TextWidget:new{
+                face = face,
+                text = "",
+                max_width = left_width,
+            }
+            self.progress_right = TextWidget:new{
+                face = face,
+                text = "",
+                max_width = progress_bar_width - left_width - Size.padding.default,
+                overlap_align = "right",
+            }
+            vertical_group[#vertical_group + 1] = OverlapGroup:new{
+                dimen = Geom:new{ w = progress_bar_width, h = self.progress_left:getSize().h },
+                self.progress_left,
+                self.progress_right,
+            }
+        end
     end
     if self.cancel_callback then
         vertical_group[#vertical_group + 1] = ButtonTable:new {
@@ -207,6 +229,11 @@ function ProgressbarDialog:redrawProgressbarIfNeeded()
 end
 
 function ProgressbarDialog:redrawProgressbar()
+    if self.progress_text then
+        local left, right = self.progress_text()
+        self.progress_left:setText(left)
+        self.progress_right:setText(right)
+    end
     --UI is not updating during file download so force an update
     UIManager:setDirty(self, function() return "fast", self.dimen end)
     UIManager:forceRePaint()
