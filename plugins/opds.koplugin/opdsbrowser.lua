@@ -1512,7 +1512,7 @@ function OPDSBrowser:checkDownloadFile(local_path, remote_url, username, passwor
     end
 end
 
-function OPDSBrowser:downloadFile(local_path, remote_url, username, password, caller_callback)
+function OPDSBrowser:downloadFile(local_path, remote_url, username, password, caller_callback, quiet)
     logger.dbg("Downloading file", local_path, "from", remote_url)
     local code, headers, status, block_timeout, total_timeout
     local parsed = url.parse(remote_url)
@@ -1528,7 +1528,7 @@ function OPDSBrowser:downloadFile(local_path, remote_url, username, password, ca
             password = password,
         }
         socketutil:reset_timeout()
-    else
+    elseif not quiet then
         UIManager:show(InfoMessage:new {
             text = T(_("Invalid protocol:\n%1"), parsed.scheme),
         })
@@ -1541,21 +1541,25 @@ function OPDSBrowser:downloadFile(local_path, remote_url, username, password, ca
         return true
     elseif code == 302 and remote_url:match("^https") and headers.location:match("^http[^s]") then
         util.removeFile(local_path)
-        UIManager:show(InfoMessage:new{
-            text = T(_("Insecure HTTPS → HTTP downgrade attempted by redirect from:\n\n'%1'\n\nto\n\n'%2'.\n\nPlease inform the server administrator that many clients disallow this because it could be a downgrade attack."), BD.url(remote_url), BD.url(headers.location)),
-            icon = "notice-warning",
-        })
+        if not quiet then
+            UIManager:show(InfoMessage:new{
+                text = T(_("Insecure HTTPS → HTTP downgrade attempted by redirect from:\n\n'%1'\n\nto\n\n'%2'.\n\nPlease inform the server administrator that many clients disallow this because it could be a downgrade attack."), BD.url(remote_url), BD.url(headers.location)),
+                icon = "notice-warning",
+            })
+        end
     else
         util.removeFile(local_path)
         logger.warn("OPDSBrowser:downloadFile: Request failed:", remote_url, status or code,
                     "block_timeout:", block_timeout, "total_timeout:", total_timeout)
         logger.dbg("OPDSBrowser:downloadFile: Response headers:", headers)
-        UIManager:show(InfoMessage:new {
-            text = T(_("Could not save file to:\n%1\n%2"),
-                BD.filepath(local_path),
-                socketutil.describe_error(code, block_timeout, total_timeout)
-                    or status or code or _("Network unreachable.")),
-        })
+        if not quiet then
+            UIManager:show(InfoMessage:new {
+                text = T(_("Could not save file to:\n%1\n%2"),
+                    BD.filepath(local_path),
+                    socketutil.describe_error(code, block_timeout, total_timeout)
+                        or status or code or _("Network unreachable.")),
+            })
+        end
     end
 end
 
@@ -1837,6 +1841,7 @@ function OPDSBrowser:checkSyncDownload(server_to_sync)
 
     self.syncing = true
     self.sync_server_list = {}
+    self.sync_pending_last_download = {}
     local info
     local ok, err = pcall(function()
         info = InfoMessage:new{
@@ -1862,6 +1867,7 @@ function OPDSBrowser:checkSyncDownload(server_to_sync)
                 self:downloadPendingSyncs()
             end)
         else
+            self:updateSyncLastDownloads()
             UIManager:show(InfoMessage:new{
                 text = _("Up to date!"),
             })
@@ -1938,9 +1944,34 @@ function OPDSBrowser:fillPendingSyncs(server)
     end
     self.sync_server_list[server.url] = true
     if new_last_download then
-        logger.dbg("Updating opds last download for server", server.title, "to", new_last_download)
-        server.last_download = new_last_download
-        self._manager.updated = true
+        -- Only remember the marker for now: it is stored once the downloads
+        -- for this catalog have finished without failures (see
+        -- updateSyncLastDownloads), so a failed sync is retried next time
+        -- instead of being reported as up to date.
+        self.sync_pending_last_download = self.sync_pending_last_download or {}
+        self.sync_pending_last_download[server.url] = {
+            server = server,
+            href = new_last_download,
+        }
+    end
+end
+
+-- Store the last_download markers collected by fillPendingSyncs, except for
+-- catalogs in failed_catalogs (a set of catalog urls), whose marker is kept
+-- pending so the next sync tries those downloads again.
+function OPDSBrowser:updateSyncLastDownloads(failed_catalogs)
+    if not self.sync_pending_last_download then
+        return
+    end
+    for catalog, pending in pairs(self.sync_pending_last_download) do
+        if not (failed_catalogs and failed_catalogs[catalog]) then
+            logger.dbg("Updating opds last download for server", pending.server.title, "to", pending.href)
+            pending.server.last_download = pending.href
+            if self._manager then
+                self._manager.updated = true
+            end
+            self.sync_pending_last_download[catalog] = nil
+        end
     end
 end
 
@@ -2013,21 +2044,22 @@ function OPDSBrowser:downloadPendingSyncs()
         local info = InfoMessage:new{ text = _("Downloading… (tap to cancel)") }
         UIManager:show(info)
         UIManager:forceRePaint()
-        local completed, downloaded, duplicate_list = Trapper:dismissableRunInSubprocess(function()
+        local completed, downloaded, duplicate_list, failed_list = Trapper:dismissableRunInSubprocess(function()
             local dl = {}
             local dupe_list = {}
+            local failed = {}
             for _, item in ipairs(dl_list) do
                 if self.sync_server_list[item.catalog] then
                     if lfs.attributes(item.file) and not self.sync_force then
                         table.insert(dupe_list, item)
+                    elseif self:downloadFile(item.file, item.url, item.username, item.password, nil, true) then
+                        dl[item.file] = true
                     else
-                        if self:downloadFile(item.file, item.url, item.username, item.password) then
-                            dl[item.file] = true
-                        end
+                        table.insert(failed, item)
                     end
                 end
             end
-            return dl, dupe_list
+            return dl, dupe_list, failed
         end, info)
 
         if completed then
@@ -2063,6 +2095,18 @@ function OPDSBrowser:downloadPendingSyncs()
         end
         if dl_count > 0 then
             UIManager:show(InfoMessage:new{ text = T(N_("1 book downloaded", "%1 books downloaded", dl_count), dl_count), timeout = timeout,})
+        end
+        if completed then
+            local failed_catalogs = {}
+            for _, item in ipairs(failed_list or {}) do
+                failed_catalogs[item.catalog] = true
+            end
+            self:updateSyncLastDownloads(failed_catalogs)
+            if failed_list and #failed_list > 0 then
+                UIManager:show(InfoMessage:new{
+                    text = T(N_("1 book could not be downloaded", "%1 books could not be downloaded", #failed_list), #failed_list),
+                })
+            end
         end
         self._manager.updated = true
         return duplicate_list
