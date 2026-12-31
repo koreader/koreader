@@ -73,6 +73,114 @@ describe("gesturedetector module", function()
         end)
     end)
 
+    describe("slots without coordinates", function()
+        -- Input keeps one persistent table per slot, so reuse it like the real driver does.
+        local slots
+        local function ev(slot, id, x, y, ms)
+            local t = slots[slot]
+            if not t then
+                t = { slot = slot }
+                slots[slot] = t
+            end
+            t.id = id
+            t.x = x
+            t.y = y
+            t.timev = time.s(1) + time.ms(ms)
+            return t
+        end
+
+        local function newDetector()
+            slots = {}
+            return GestureDetector:new{
+                input = {
+                    main_finger_slot = 0,
+                    setTimeout = function() end,
+                    clearTimeout = function() end,
+                },
+                screen = {
+                    scaleByDPI = function(_, value) return value end,
+                    getTouchRotation = function() return 0 end,
+                    DEVICE_ROTATED_UPRIGHT = 0,
+                },
+                active_contacts = {},
+                contact_count = 0,
+                previous_tap = {},
+                clock_id = 0,
+            }
+        end
+
+        it("should not crash when a buddy slot shows up without coordinates during a pan (#16061)", function()
+            local gd = newDetector()
+            gd:feedEvent{ ev(0, 1, 100, 100, 0) }
+            gd:feedEvent{ ev(0, 1, 200, 100, 50) }
+            gd:feedEvent{ ev(1, 2, nil, nil, 60) }
+            local gestures
+            assert.has_no.errors(function()
+                gestures = gd:feedEvent{ ev(0, 1, 260, 100, 80) }
+            end)
+            assert.are.equal(1, #gestures)
+            assert.are.equal("pan", gestures[1].ges)
+            assert.is_nil(gd:getContact(1))
+        end)
+
+        it("should not crash when a buddy slot shows up with only one coordinate", function()
+            local gd = newDetector()
+            gd:feedEvent{ ev(0, 1, 100, 100, 0) }
+            gd:feedEvent{ ev(0, 1, 200, 100, 50) }
+            gd:feedEvent{ ev(1, 2, 300, nil, 60) }
+            assert.has_no.errors(function()
+                gd:feedEvent{ ev(0, 1, 260, 100, 80) }
+            end)
+        end)
+
+        it("should not crash when a buddy slot without coordinates is paired on lift", function()
+            local gd = newDetector()
+            gd:feedEvent{ ev(0, 1, 100, 100, 0) }
+            gd:feedEvent{ ev(1, 2, nil, nil, 10) }
+            assert.has_no.errors(function()
+                gd:feedEvent{ ev(0, -1, 100, 100, 30) }
+            end)
+        end)
+
+        it("should start the contact once its coordinates arrive", function()
+            local gd = newDetector()
+            gd:feedEvent{ ev(0, 1, 100, 100, 0) }
+            gd:feedEvent{ ev(1, 2, nil, nil, 10) }
+            assert.is_nil(gd:getContact(1))
+            gd:feedEvent{ ev(1, 2, 300, 100, 20) }
+            assert.is_not_nil(gd:getContact(1))
+            local first_lift = gd:feedEvent{ ev(1, -1, 300, 100, 40) }
+            assert.are.equal(1, #first_lift)
+            assert.are.equal("two_finger_tap", first_lift[1].ges)
+        end)
+
+        it("should ignore a lift for a slot that never reported coordinates", function()
+            local gd = newDetector()
+            local gestures
+            assert.has_no.errors(function()
+                gestures = gd:feedEvent{ ev(1, -1, nil, nil, 0) }
+            end)
+            assert.are.equal(0, #gestures)
+            assert.is_nil(gd:getContact(1))
+            assert.are.equal(0, gd.contact_count)
+        end)
+
+        it("should still drop a lift-first contact that has coordinates", function()
+            local gd = newDetector()
+            local gestures = gd:feedEvent{ ev(0, -1, 100, 100, 0) }
+            assert.are.equal(0, #gestures)
+            assert.is_nil(gd:getContact(0))
+        end)
+
+        it("should treat zero coordinates as valid", function()
+            local gd = newDetector()
+            local gestures = gd:feedEvent{ ev(0, 1, 0, 0, 0) }
+            assert.are.equal(1, #gestures)
+            assert.are.equal("touch", gestures[1].ges)
+            assert.is_not_nil(gd:getContact(0))
+        end)
+    end)
+
     describe("adjustGesCoordinate", function()
         local function adjustTest(ges_type, direction, rotation_mode)
             local ges = {
