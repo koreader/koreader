@@ -199,8 +199,9 @@ function ExternalKeyboard:_onEvdevInputRemove(event_path)
         return
     end
 
-    -- Clear the screen-rotation exemption before its fd can be reused.
+    -- Clear the per-fd state before the fd can be reused.
     Device.input.rotation_ignored_fds[ExternalKeyboard.keyboard_fds[event_path]] = nil
+    Device.input.fd_event_maps[ExternalKeyboard.keyboard_fds[event_path]] = nil
 
     -- Close our Input handle on it
     Device.input:close(event_path)
@@ -214,7 +215,6 @@ function ExternalKeyboard:_onEvdevInputRemove(event_path)
     logger.dbg("ExternalKeyboard: USB keyboard", event_path, "was disconnected; total:", ExternalKeyboard.connected_keyboards)
     -- If that was the last keyboard we knew about, restore native input-related device caps.
     if ExternalKeyboard.connected_keyboards == 0 and ExternalKeyboard.original_device_values then
-        Device.input.event_map = ExternalKeyboard.original_device_values.event_map
         Device.input.hw_text_layout = ExternalKeyboard.original_device_values.hw_text_layout
         Device.keyboard_layout = ExternalKeyboard.original_device_values.keyboard_layout
         Device.hasKeyboard = ExternalKeyboard.original_device_values.hasKeyboard
@@ -360,6 +360,12 @@ function ExternalKeyboard:setupKeyboard(data)
         -- Modifier key_release may have been lost while the keyboard
         -- was disconnected, don't let them stay stuck true.
         Device.input:resetModifierKeys()
+        -- Keyboard key codes only apply to this fd, so they can't shadow the device's own buttons (e.g., Oasis page turns).
+        -- Built from the device map, so synthetic events and user overrides carry over.
+        local event_map = {}
+        util.tableMerge(event_map, Device.input.event_map)
+        util.tableMerge(event_map, dofile("plugins/externalkeyboard.koplugin/event_map_keyboard.lua"))
+        Device.input.fd_event_maps[fd] = event_map
         ExternalKeyboard.connected_keyboards = ExternalKeyboard.connected_keyboards + 1
         logger.dbg("ExternalKeyboard: USB keyboard", keyboard_info.name, "@", keyboard_info.event_path, "was connected; total:", ExternalKeyboard.connected_keyboards)
 
@@ -369,10 +375,8 @@ function ExternalKeyboard:setupKeyboard(data)
     end
 
     -- If this is our first external input device, keep a snapshot of the native input-related device caps.
-    -- The setting for input_invert_page_turn_keys wouldn't mess up the new event map. Device module applies it on initialization, not dynamically.
     if not ExternalKeyboard.original_device_values then
         ExternalKeyboard.original_device_values = {
-            event_map = Device.input.event_map,
             hw_text_layout = Device.input.hw_text_layout,
             keyboard_layout = Device.keyboard_layout,
             hasKeyboard = Device.hasKeyboard,
@@ -383,11 +387,6 @@ function ExternalKeyboard:setupKeyboard(data)
         }
     end
 
-    -- Using a new table avoids mutating the original event map.
-    local event_map = {}
-    util.tableMerge(event_map, Device.input.event_map)
-    util.tableMerge(event_map, dofile("plugins/externalkeyboard.koplugin/event_map_keyboard.lua"))
-    Device.input.event_map = event_map
     local KeyboardLayout = dofile("plugins/externalkeyboard.koplugin/keyboard_layout.lua")
     Device.input.hw_text_layout = function(key_name, modifiers)
         local layout_name = G_reader_settings:readSetting("external_keyboard_layout", "us")
