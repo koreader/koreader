@@ -1218,6 +1218,7 @@ local KindleColorSoft = Kindle:extend{
     display_dpi = 300,
     canHWDither = yes,
     canDoSwipeAnimation = yes,
+    canDoSwipeEffects = yes,
     hasColorScreen = yes,
     hasKaleidoWfm = yes,
 }
