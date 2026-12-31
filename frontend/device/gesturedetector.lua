@@ -231,8 +231,8 @@ function GestureDetector:feedEvent(tevs)
         local slot = tev.slot
         local contact = self:getContact(slot)
         if not contact then
-            -- Don't start a contact for a slot that has no coordinates yet (e.g., only a tracking id, as seen on the Kindle Colorsoft).
-            -- Otherwise it would crash due to no initial_tev and crash once it's used as a buddy (#16061).
+            -- Don't start a contact for a slot that has no coordinates yet (e.g., only a tracking id; likely what happened on the Kindle Colorsoft in #16061).
+            -- It would have no initial_tev, or one with nil x/y from the safety nets, and crash once it's used as a buddy.
             -- Input keeps the slot data around, so the contact starts normally once coordinates arrive.
             if tev.x == nil or tev.y == nil then
                 logger.dbg("GestureDetector:feedEvent: ignoring slot", slot, "until it reports coordinates")
