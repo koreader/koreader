@@ -1054,8 +1054,10 @@ end
 
 function ReaderView:onPageChangeAnimation(forward)
     if Device:canDoSwipeAnimation() and G_reader_settings:isTrue("swipe_animations") then
+        local effect = G_reader_settings:readSetting(Screen.night_mode and "swipe_animations_night" or "swipe_animations_day")
+        if effect == "off" then return end
         if self.inverse_reading_order then forward = not forward end
-        Screen:setSwipeAnimations(true)
+        Screen:setSwipeAnimations(true, effect)
         Screen:setSwipeDirection(forward)
     end
 end
