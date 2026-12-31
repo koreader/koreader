@@ -230,19 +230,28 @@ function GestureDetector:feedEvent(tevs)
     for _, tev in ipairs(tevs) do
         local slot = tev.slot
         local contact = self:getContact(slot)
-        if not contact then
-            contact = self:newContact(slot)
-            -- NOTE: tev is actually a simple reference to Input's self.ev_slots[slot],
-            --       which means a Contact's current_tev doesn't actually point to the *previous*
-            --       input frame for a given slot, but always points to the *current* input frame for that slot!
-            --       Meaning the tev we feed the state function *always* matches that Contact's current_tev.
-            --       Compare to initial_tev below, which does create a copy...
-            -- This is what allows us to only do this once on contact creation ;).
-            contact.current_tev = tev
-        end
-        local ges = contact.state(contact)
-        if ges then
-            table.insert(gestures, ges)
+        -- A slot can be reported before it has coordinates (e.g., only its tracking id).
+        -- Don't start a contact for it until both coordinates are known: the buddy system
+        -- assumes initial_tev is always set and sane, and the safety nets would otherwise
+        -- snapshot an initial_tev whose x/y are nil, which later crashes on arithmetic (#16061).
+        -- Input keeps the slot data around, so the contact starts normally once coordinates arrive.
+        if not contact and (tev.x == nil or tev.y == nil) then
+            logger.dbg("GestureDetector:feedEvent: ignoring slot", slot, "until it reports coordinates")
+        else
+            if not contact then
+                contact = self:newContact(slot)
+                -- NOTE: tev is actually a simple reference to Input's self.ev_slots[slot],
+                --       which means a Contact's current_tev doesn't actually point to the *previous*
+                --       input frame for a given slot, but always points to the *current* input frame for that slot!
+                --       Meaning the tev we feed the state function *always* matches that Contact's current_tev.
+                --       Compare to initial_tev below, which does create a copy...
+                -- This is what allows us to only do this once on contact creation ;).
+                contact.current_tev = tev
+            end
+            local ges = contact.state(contact)
+            if ges then
+                table.insert(gestures, ges)
+            end
         end
     end
     return gestures
