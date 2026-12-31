@@ -333,18 +333,23 @@ function AutoWarmth:scheduleMidnightUpdate(from_resume)
 
         local time2_h = times_h[index2]
         if not time2_h then return end -- to near to the pole
-        local warmth_diff = math.min(self.warmth[index2], 100) - math.min(self.warmth[index1], 100)
+        -- Interpolate the actual warmth values, without the offset of 1000 that flags night mode.
+        -- Night mode itself only changes at the scheduled times, so keep the one from index1 in between.
+        local night_offset = self.warmth[index1] > 100 and 1000 or 0
+        local warmth1 = self.warmth[index1] - night_offset
+        local warmth2 = self.warmth[index2] > 100 and self.warmth[index2] - 1000 or self.warmth[index2]
+        local warmth_diff = warmth2 - warmth1
         local time_diff_s = SunTime:getTimeInSec(time2_h) - time1_s
         if warmth_diff ~= 0 and time_diff_s > 0 then
             local delta_t = time_diff_s / math.abs(warmth_diff) -- cannot be inf, no problem
             local delta_w = warmth_diff > 0 and 1 or -1
             for i = 1, math.abs(warmth_diff) - 1 do
-                local next_warmth = math.min(self.warmth[index1], 100) + delta_w * i
+                local next_warmth = warmth1 + delta_w * i
                 -- only apply warmth for steps the hardware has (e.g. Tolino has 0-10 hw steps
                 -- which map to warmth 0, 10, 20, 30 ... 100)
                 if frac(next_warmth * device_warmth_fit_scale) == 0 then
                     table.insert(self.sched_times_s, time1_s + delta_t * i)
-                    table.insert(self.sched_warmths, next_warmth)
+                    table.insert(self.sched_warmths, next_warmth + night_offset)
                 end
             end
         end
