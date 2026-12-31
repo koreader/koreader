@@ -114,6 +114,21 @@ describe("CalibreWireless collections", function()
         return wireless
     end
 
+    describe("NOOP", function()
+        it("asks calibre to read the books KOReader has no title for", function()
+            local CalibreMetadata = require("metadata")
+            CalibreMetadata.books = { { lpath = "new.epub" }, { lpath = "known.epub" } }
+            CalibreMetadata.new_books = { ["new.epub"] = true }
+            local wireless = new_wireless()
+            wireless:noop({ count = 2 })
+            wireless:noop({ priKey = 1 })
+            wireless:noop({ priKey = 2 })
+            assert.is_true(wireless.responses[1].data._new_book_)
+            assert.is_nil(wireless.responses[2].data._new_book_)
+            assert.is_nil(CalibreMetadata.books[1]._new_book_)
+        end)
+    end)
+
     describe("GET_COLLECTIONS", function()
         it("returns all collections including empty collections", function()
             ReadCollection.coll = {

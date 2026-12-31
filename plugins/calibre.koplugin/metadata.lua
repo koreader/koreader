@@ -8,9 +8,12 @@ of storing it.
 @module koplugin.calibre.metadata
 --]]--
 
+local CalibreExtensions = require("extensions")
+local DataStorage = require("datastorage")
 local lfs = require("libs/libkoreader-lfs")
 local rapidjson = require("rapidjson")
 local logger = require("logger")
+local random = require("random")
 local util = require("util")
 local time = require("ui/time")
 
@@ -61,12 +64,16 @@ local function findCalibreFiles(dir)
                 return true, fullname
             end
         end
-        return false, fullname
+        return false, dir .. "/" .. file
     end
     local ok_meta, file_meta = existOrLast("metadata.calibre")
     local ok_drive, file_drive = existOrLast("driveinfo.calibre")
     return ok_meta, ok_drive, file_meta, file_drive
 end
+
+-- Keeps new_books across connects, so a connect interrupted before calibre read all the books
+-- resumes. Not a field of the entries: rapidjson.load_calibre only keeps the known keys.
+local NEW_BOOKS_FILE = ".new_books.koreader"
 
 local CalibreMetadata = {
     -- info about the library itself. It should
@@ -75,6 +82,10 @@ local CalibreMetadata = {
     -- info about the books in this library. It should
     -- hold a table with the contents of "metadata.calibre"
     books = rapidjson.array({}),
+    -- lpaths of the books listed by addNewBooks() that KOReader has no title for: calibre has to
+    -- read their metadata from the file. A book leaves it when calibre sends its real metadata.
+    -- Saved in NEW_BOOKS_FILE by saveBookList(), loaded by init().
+    new_books = {},
 }
 
 --- loads driveinfo from JSON file
@@ -128,6 +139,19 @@ function CalibreMetadata:saveBookList()
     local file = self.metadata
     local books = self.books
     rapidjson.dump(books, file, { pretty = true })
+    -- only the books still listed, and no file when calibre has read them all
+    local new_books = {}
+    for _, book in ipairs(books) do
+        if self.new_books[book.lpath] then
+            table.insert(new_books, book.lpath)
+        end
+    end
+    file = self.path .. "/" .. NEW_BOOKS_FILE
+    if #new_books > 0 then
+        rapidjson.dump(new_books, file)
+    else
+        os.remove(file)
+    end
 end
 
 -- add a book to our books table
@@ -143,6 +167,7 @@ function CalibreMetadata:updateBook(book)
     local _, index = self:getBookUuid(book.lpath)
     if index then
         self.books[index] = slim(book)
+        self.new_books[book.lpath] = nil
         return true
     end
     return false
@@ -197,6 +222,46 @@ function CalibreMetadata:prune()
         self:saveBookList()
     end
     return count
+end
+
+local comic_exts = { cb7 = true, cbr = true, cbt = true, cbz = true }
+
+function CalibreMetadata:addNewBooks()
+    local known = {}
+    for _, book in ipairs(self.books) do
+        known[book.lpath] = true
+    end
+    local extensions = {}
+    for _, ext in ipairs(CalibreExtensions:get()) do
+        extensions[ext] = true
+    end
+    local data_dir = DataStorage:getDataDir() .. "/"
+    local ui = require("apps/filemanager/filemanager").instance or require("apps/reader/readerui").instance
+    util.findFiles(self.path, function(path, name, attr)
+        local lpath = path:sub(#self.path + 2)
+        local ext = util.getFileNameSuffix(name)
+        if extensions[ext:lower()] and not known[lpath] and not ("/" .. lpath):find("/%.")
+                and path:find(data_dir, 1, true) ~= 1 then
+            local props = ui.bookinfo:getDocProps(path, nil, true)
+            -- display_title falls back to the file name, title is nil when KOReader has none.
+            -- If KOReader has read the file (it knows the page count) and found no title, calibre
+            -- won't find one either and would name the book after its temporary file: keep the file
+            -- name. Not for comics: calibre reads their ComicInfo.xml, KOReader doesn't.
+            if not props.title and (not props.pages or comic_exts[ext:lower()]) then
+                self.new_books[lpath] = true
+            end
+            table.insert(self.books, {
+                uuid = random.uuid(true):lower(),
+                lpath = lpath,
+                last_modified = os.date("!%FT%T.000000+00:00", attr.modification),
+                size = attr.size,
+                title = props.display_title,
+                authors = props.authors and props.authors ~= "" and util.splitToArray(props.authors, "%s*[\n&]%s*")
+                    or { "Unknown" },
+                tags = rapidjson.array({}),
+            })
+        end
+    end)
 end
 
 -- removes unused metadata from books
@@ -266,7 +331,13 @@ function CalibreMetadata:init(dir, is_search)
         msg = string.format("(search) in %.3f milliseconds: %d books",
             time.to_ms(time.since(start_time)), #self.books)
     else
+        self.new_books = {}
+        local new_books_file = self.path .. "/" .. NEW_BOOKS_FILE
+        for _, lpath in ipairs(util.fileExists(new_books_file) and rapidjson.load(new_books_file) or {}) do
+            self.new_books[lpath] = true
+        end
         local deleted_count = self:prune()
+        self:addNewBooks()
         self:cleanUnused()
         msg = string.format("in %.3f milliseconds: %d books. %d pruned",
             time.to_ms(time.since(start_time)), #self.books, deleted_count)
