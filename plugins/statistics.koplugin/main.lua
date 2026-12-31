@@ -292,27 +292,15 @@ function ReaderStatistics:checkInitDatabase()
     local conn = SQ3.open(db_location)
     if self.settings.convert_to_db then      -- if conversion to sqlite DB has already been done
         if not conn:exec("PRAGMA table_info('book');") then
-            UIManager:show(ConfirmBox:new{
+            -- createDB also sets the schema version, so the migration below is skipped.
+            self:createDB(conn)
+            UIManager:show(InfoMessage:new{
                 text = T(_([[
 Cannot open database in %1.
 The database may have been moved or deleted.
-Do you want to create an empty database?
+A new empty database has been created.
 ]]),
                         BD.filepath(db_location)),
-                cancel_text = _("Close"),
-                cancel_callback = function()
-                    return
-                end,
-                ok_text = _("Create"),
-                ok_callback = function()
-                    local conn_new = SQ3.open(db_location)
-                    self:createDB(conn_new)
-                    conn_new:close()
-                    UIManager:show(InfoMessage:new{text =_("A new empty database has been created."), timeout = 3 })
-                    if self.document then
-                        self:initData()
-                    end
-                end,
             })
         end
 
