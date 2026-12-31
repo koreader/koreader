@@ -4,6 +4,7 @@ local ReaderUI = require("apps/reader/readerui")
 local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 local T = require("ffi/util").template
+local util = require("util")
 
 local page_turns_tap_zones_sub_items = {} -- build the Tap zones submenu
 local tap_zones = {
@@ -82,6 +83,49 @@ table.insert(page_turns_tap_zones_sub_items, {
         })
     end,
 })
+
+-- Page turn animations, set separately for day and night mode
+local function genAnimationsMenu(title, setting)
+    local effects = {
+        { "off", _("Off") },
+        { "slide", _("Slide (default)") },
+    }
+    if Device:canDoSwipeEffects() then
+        util.arrayAppend(effects, {
+            { "vertical_slide", _("Vertical slide") },
+            { "curtain", _("Curtain") },
+            { "vertical_curtain", _("Vertical curtain") },
+        })
+    end
+    local sub_items = {}
+    for _, effect in ipairs(effects) do
+        local id, text = unpack(effect)
+        table.insert(sub_items, {
+            text = text,
+            radio = true,
+            checked_func = function()
+                return G_reader_settings:readSetting(setting, "slide") == id
+            end,
+            callback = function()
+                G_reader_settings:saveSetting(setting, id)
+            end,
+        })
+    end
+    return {
+        text_func = function()
+            for _, effect in ipairs(effects) do
+                if effect[1] == G_reader_settings:readSetting(setting, "slide") then
+                    return T(title, effect[2])
+                end
+            end
+            return T(title, "")
+        end,
+        enabled_func = function()
+            return G_reader_settings:isTrue("swipe_animations")
+        end,
+        sub_item_table = sub_items,
+    }
+end
 
 local PageTurns = {
     text = _("Page turns"),
@@ -211,9 +255,20 @@ Useful when used alongside 'Invert page turn taps and swipes'.]]),
             checked_func = function()
                 return G_reader_settings:isTrue("swipe_animations")
             end,
-            callback = function()
-                G_reader_settings:flipNilOrFalse("swipe_animations")
-            end,
+            sub_item_table = {
+                {
+                    text = _("Enable"),
+                    checked_func = function()
+                        return G_reader_settings:isTrue("swipe_animations")
+                    end,
+                    callback = function()
+                        G_reader_settings:flipNilOrFalse("swipe_animations")
+                    end,
+                    separator = true,
+                },
+                genAnimationsMenu(_("Day mode: %1"), "swipe_animations_day"),
+                genAnimationsMenu(_("Night mode: %1"), "swipe_animations_night"),
+            },
         } or nil -- must be the last item
     }
 }
