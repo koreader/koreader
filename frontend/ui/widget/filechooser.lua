@@ -494,4 +494,28 @@ function FileChooser:selectAllFilesInFolder(do_select)
     self:updateItems(1, true)
 end
 
+-- Rapid paging can leave overlapping titles on the Libra Colour.
+-- Wait for the previous update and flash once when paging stops.
+if Device.model == "Kobo_monza" then
+    local function refreshLibrary(chooser)
+        local manager = chooser.show_parent
+        if manager and manager.file_chooser == chooser and UIManager:getTopmostVisibleWidget() == manager then
+            UIManager:waitForVSync()
+            UIManager:setDirty(nil, "full")
+        end
+    end
+
+    function FileChooser:onGotoPage(page)
+        local manager = self.show_parent
+        if not manager or manager.file_chooser ~= self or page == self.page then
+            return BookList.onGotoPage(self, page)
+        end
+        UIManager:unschedule(refreshLibrary)
+        UIManager:waitForVSync()
+        local result = BookList.onGotoPage(self, page)
+        UIManager:scheduleIn(0.65, refreshLibrary, self)
+        return result
+    end
+end
+
 return FileChooser
