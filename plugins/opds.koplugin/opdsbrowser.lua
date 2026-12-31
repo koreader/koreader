@@ -2096,13 +2096,27 @@ function OPDSBrowser:downloadPendingSyncs()
         if dl_count > 0 then
             UIManager:show(InfoMessage:new{ text = T(N_("1 book downloaded", "%1 books downloaded", dl_count), dl_count), timeout = timeout,})
         end
-        if completed then
+        -- The subprocess can report completion without returning its
+        -- results (e.g. it died or its output could not be decoded).
+        -- Only trust the outcome when all three result tables are there;
+        -- otherwise keep every marker pending so the next sync retries.
+        local results_ok = completed
+            and type(downloaded) == "table"
+            and type(duplicate_list) == "table"
+            and type(failed_list) == "table"
+        if completed and not results_ok then
+            logger.warn("OPDSBrowser:downloadPendingSyncs: subprocess returned no usable results")
+            UIManager:show(InfoMessage:new{
+                text = _("Sync did not finish, please try again."),
+            })
+        end
+        if results_ok then
             local failed_catalogs = {}
-            for _, item in ipairs(failed_list or {}) do
+            for _, item in ipairs(failed_list) do
                 failed_catalogs[item.catalog] = true
             end
             self:updateSyncLastDownloads(failed_catalogs)
-            if failed_list and #failed_list > 0 then
+            if #failed_list > 0 then
                 UIManager:show(InfoMessage:new{
                     text = T(N_("1 book could not be downloaded", "%1 books could not be downloaded", #failed_list), #failed_list),
                 })
