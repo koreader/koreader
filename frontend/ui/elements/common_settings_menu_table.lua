@@ -313,7 +313,7 @@ end
 if Screen:isColorEnabled() or Screen:isColorScreen() then
     common_settings.color_rendering = dofile("frontend/ui/elements/screen_color_menu_table.lua")
 end
-if Device:hasColorScreen() then
+if Device:hasColorScreen() and Screen.setColorSaturation then
     common_settings.color_saturation = dofile("frontend/ui/elements/screen_color_saturation_menu_table.lua")
 end
 
