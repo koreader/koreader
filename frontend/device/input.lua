@@ -165,6 +165,8 @@ local Input = {
     rotation_map = nil, -- hash
     -- Input-device fds that must not follow screen rotation (e.g., external keyboards).
     rotation_ignored_fds = {},
+    -- Per-fd event maps (e.g., external keyboards), used instead of the device-wide event_map for events from that fd.
+    fd_event_maps = {},
 
     timer_callbacks = nil, -- instance-specific table, because the object may get destroyed & recreated at runtime
     disable_double_tap = true,
@@ -814,7 +816,7 @@ function Input:handleKeyBoardEv(ev)
         return
     end
 
-    local keycode = self.event_map[ev.code]
+    local keycode = (self.fd_event_maps[ev.fd] or self.event_map)[ev.code]
     if not keycode then
         -- do not handle keypress for keys we don't know
         return
@@ -963,7 +965,7 @@ end
 -- Mangled variant of handleKeyBoardEv that will only handle power management related keys.
 -- (Used when blocking input during suspend via sleep cover).
 function Input:handlePowerManagementOnlyEv(ev)
-    local keycode = self.event_map[ev.code]
+    local keycode = (self.fd_event_maps[ev.fd] or self.event_map)[ev.code]
     if not keycode then
         -- Do not handle keypress for keys we don't know
         return
@@ -1775,7 +1777,7 @@ function Input:waitEvent(now, deadline)
                 if event.type == C.EV_KEY then
                     logger.dbg(string.format(
                         "key event => code: %d (%s), value: %s, time: %d.%06d",
-                        event.code, self.event_map[event.code] or linux_evdev_key_code_map[event.code], event.value,
+                        event.code, (self.fd_event_maps[event.fd] or self.event_map)[event.code] or linux_evdev_key_code_map[event.code], event.value,
                         event.time.sec, event.time.usec))
                 elseif event.type == C.EV_SYN then
                     logger.dbg(string.format(

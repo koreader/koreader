@@ -204,49 +204,54 @@ function Device:extend(o)
     return o
 end
 
+-- Swaps the Fwd/Back page-turn keys of the given sides ("L" and/or "R") in a single event map.
+local function swapPageTurnKeys(event_map, left, right)
+    for key, value in pairs(event_map) do
+        if left and value == "LPgFwd" then
+            event_map[key] = "LPgBack"
+        elseif left and value == "LPgBack" then
+            event_map[key] = "LPgFwd"
+        elseif right and value == "RPgFwd" then
+            event_map[key] = "RPgBack"
+        elseif right and value == "RPgBack" then
+            event_map[key] = "RPgFwd"
+        end
+    end
+end
+
+-- Applies the swap to the device-wide event map, as well as to any per-fd map (e.g., external keyboards).
+local function swapAllPageTurnKeys(device, left, right)
+    if device:hasKeys() and device.input and device.input.event_map then
+        swapPageTurnKeys(device.input.event_map, left, right)
+        for __, fd_event_map in pairs(device.input.fd_event_maps or {}) do
+            swapPageTurnKeys(fd_event_map, left, right)
+        end
+    end
+end
+
+-- Applies the currently saved page-turn inversion settings to a standalone event map
+-- (for maps that were built after the inversion was applied to the device's own map).
+function Device:applyPageTurnInversion(event_map)
+    local invert_all = G_reader_settings:isTrue("input_invert_page_turn_keys")
+    swapPageTurnKeys(event_map,
+        invert_all ~= G_reader_settings:isTrue("input_invert_left_page_turn_keys"),
+        invert_all ~= G_reader_settings:isTrue("input_invert_right_page_turn_keys"))
+end
+
 -- Inverts PageTurn button mappings
 -- NOTE: For ref. on Kobo, stored by Nickel in the [Reading] section as invertPageTurnButtons=true
+-- NOTE: We currently leave self.input.rotation_map alone,
+--       which will definitely yield fairly stupid mappings in Landscape...
 function Device:invertButtons()
-    if self:hasKeys() and self.input and self.input.event_map then
-        for key, value in pairs(self.input.event_map) do
-            if value == "LPgFwd" then
-                self.input.event_map[key] = "LPgBack"
-            elseif value == "LPgBack" then
-                self.input.event_map[key] = "LPgFwd"
-            elseif value == "RPgFwd" then
-                self.input.event_map[key] = "RPgBack"
-            elseif value == "RPgBack" then
-                self.input.event_map[key] = "RPgFwd"
-            end
-        end
-
-        -- NOTE: We currently leave self.input.rotation_map alone,
-        --       which will definitely yield fairly stupid mappings in Landscape...
-    end
+    swapAllPageTurnKeys(self, true, true)
 end
 
 function Device:invertButtonsLeft()
-    if self:hasKeys() and self.input and self.input.event_map then
-        for key, value in pairs(self.input.event_map) do
-            if value == "LPgFwd" then
-                self.input.event_map[key] = "LPgBack"
-            elseif value == "LPgBack" then
-                self.input.event_map[key] = "LPgFwd"
-            end
-        end
-    end
+    swapAllPageTurnKeys(self, true, false)
 end
 
 function Device:invertButtonsRight()
-    if self:hasKeys() and self.input and self.input.event_map then
-        for key, value in pairs(self.input.event_map) do
-            if value == "RPgFwd" then
-                self.input.event_map[key] = "RPgBack"
-            elseif value == "RPgBack" then
-                self.input.event_map[key] = "RPgFwd"
-            end
-        end
-    end
+    swapAllPageTurnKeys(self, false, true)
 end
 
 function Device:init()

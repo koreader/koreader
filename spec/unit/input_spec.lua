@@ -310,4 +310,66 @@ Event: time 1510346969.076908, -------------- SYN_REPORT ------------
         end)
     end)
 
+    describe("per-fd keyboard event maps", function()
+        local function withState(overrides, callback)
+            local old = {}
+            for k, v in pairs(overrides) do old[k] = Input[k]; Input[k] = v end
+            local ok, err = pcall(callback)
+            for k, v in pairs(old) do Input[k] = v end
+            if not ok then error(err) end
+        end
+        local function state(extra)
+            local s = {
+                device = {
+                    isSDL = function() return false end,
+                    screen = { getRotationMode = function() return C.DEVICE_ROTATED_UPRIGHT end },
+                },
+                event_map = { [105] = "LPgBack" },
+                event_map_adapter = {},
+                hw_text_layout = nil,
+                rotation_map = { [C.DEVICE_ROTATED_UPRIGHT] = {} },
+                rotation_ignored_fds = {},
+                fd_event_maps = { [42] = { [105] = "Left", [30] = "A" } },
+            }
+            for k, v in pairs(extra or {}) do s[k] = v end
+            return s
+        end
+
+        it("uses the fd specific map for events from that fd", function()
+            withState(state(), function()
+                local event = Input:handleKeyBoardEv({ code = 105, value = 1, fd = 42 })
+                assert.are.equal("Left", event.args[1].key)
+            end)
+        end)
+
+        it("keeps the device map for events from other fds", function()
+            withState(state(), function()
+                local event = Input:handleKeyBoardEv({ code = 105, value = 1, fd = 41 })
+                assert.are.equal("LPgBack", event.args[1].key)
+            end)
+        end)
+
+        it("ignores keys unknown to the fd map even if the device map knows them", function()
+            withState(state({ fd_event_maps = { [42] = { [30] = "A" } } }), function()
+                assert.is_nil(Input:handleKeyBoardEv({ code = 105, value = 1, fd = 42 }))
+            end)
+        end)
+
+        it("does not map keyboard-only keys from other fds", function()
+            withState(state(), function()
+                assert.is_nil(Input:handleKeyBoardEv({ code = 30, value = 1, fd = 41 }))
+            end)
+        end)
+
+        it("resolves power management keys through the fd map", function()
+            withState(state({
+                event_map = { [200] = "Suspend" },
+                fd_event_maps = { [42] = { [200] = "A" } },
+            }), function()
+                assert.is_nil(Input:handlePowerManagementOnlyEv({ code = 200, value = 1, fd = 42 }))
+                assert.are.equal("Suspend", Input:handlePowerManagementOnlyEv({ code = 200, value = 1, fd = 41 }))
+            end)
+        end)
+    end)
+
 end)
