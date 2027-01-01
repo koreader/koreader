@@ -122,6 +122,7 @@ local Device = {
     canModifyFBInfo = no, -- some NTX boards do wonky things with the rotate flag after a FBIOPUT_VSCREENINFO ioctl
     canUseCBB = yes, -- The C BB maintains a 1:1 feature parity with the Lua BB, except that is has NO support for BB4, and limited support for BBRGB24
     hasColorScreen = no,
+    canToggleVividColors = no,
     hasBGRFrameBuffer = no,
     canImportFiles = no,
     canShareText = no,
@@ -361,11 +362,6 @@ function Device:init()
     local rotation_mode = G_reader_settings:readSetting("closed_rotation_mode")
     if rotation_mode and rotation_mode ~= self.screen:getRotationMode() then
         self.screen:setRotationMode(rotation_mode)
-    end
-
-    -- Color saturation
-    if self:hasColorScreen() and self.screen.setColorSaturation then
-        self.screen:setColorSaturation(G_reader_settings:readSetting("color_saturation", 100) / 100)
     end
 
     -- Dithering
