@@ -524,14 +524,40 @@ local status_strings_singular = {
     dnf       = C_("Status of single book", "Abandoned"),
 }
 
+-- Status values after a label can differ from the standalone choices above.
+local status_values = {
+    all       = C_("Status of group of books", "all"),
+    deleted   = C_("Status of group of books", "deleted"),
+    new       = C_("Status of group of books", "new"),
+    reading   = C_("Status of group of books", "reading"),
+    abandoned = C_("Status of group of books", "on hold"),
+    complete  = C_("Status of group of books", "finished"),
+    dnf       = C_("Status of group of books", "abandoned"),
+}
+
+local status_values_singular = {
+    new       = C_("Status of single book", "new"),
+    reading   = C_("Status of single book", "reading"),
+    abandoned = C_("Status of single book", "on hold"),
+    complete  = C_("Status of single book", "finished"),
+    dnf       = C_("Status of single book", "abandoned"),
+}
+
+function BookList.getBookStatusValue(status, singular)
+    return singular and status_values_singular[status] or status_values[status]
+end
+
 -- Only assignable statuses belong in a book's summary.
 function BookList.normalizeReadingStatus(status)
     return status_strings_singular[status] and status or "reading"
 end
 
 function BookList.getBookStatusString(status, with_prefix, singular)
-    local status_string = status and (singular and status_strings_singular[status] or status_strings[status])
-    return status_string and (with_prefix and T(_("Status: %1"), util.stringLower(status_string)) or status_string)
+    if with_prefix then
+        local value = BookList.getBookStatusValue(status, singular)
+        return value and T(_("Status: %1"), value)
+    end
+    return singular and status_strings_singular[status] or status_strings[status]
 end
 
 -- Filters include unopened books. Only the reading statuses can be assigned.
