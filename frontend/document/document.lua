@@ -408,9 +408,6 @@ function Document:getPagePartHash(pageno, zoom, rotation, gamma, saturation, rec
 end
 
 function Document:renderPage(pageno, rect, zoom, rotation, gamma, saturation, hinting)
-    -- Apply the global setting on top of the document's own one
-    saturation = math.min(saturation * CanvasContext.color_saturation, 2.0)
-
     -- If rect contains a nested scaled_rect object, our caller handled scaling itself (e.g., drawPagePart)
     local is_prescaled = rect and rect.scaled_rect ~= nil or false
 
