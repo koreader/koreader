@@ -8,7 +8,6 @@ local CheckButton = require("ui/widget/checkbutton")
 local ConfirmBox = require("ui/widget/confirmbox")
 local DateTimeWidget = require("ui/widget/datetimewidget")
 local Device = require("device")
-local DeviceListener = require("device/devicelistener")
 local Dispatcher = require("dispatcher")
 local DoubleSpinWidget = require("ui/widget/doublespinwidget")
 local Event = require("ui/event")
@@ -571,7 +570,8 @@ function AutoWarmth:setWarmth(val, force_warmth)
     -- We use an offset of 1000 to "flag", that night mode is on.
     if val then
         if self.control_nightmode then
-            DeviceListener:onSetNightMode(val > 100)
+            -- Use the instance of the current UI, so that the cached page of the open document is dropped, too.
+            self.ui.devicelistener:onSetNightMode(val > 100)
             UIManager:broadcastEvent(Event:new(self.event_auto_night_mode_activated))
         end
 
