@@ -33,6 +33,10 @@ local KOSync = WidgetContainer:extend{
     last_page_turn_timestamp = nil,
     periodic_push_task = nil,
     periodic_push_scheduled = nil,
+    wake_sync_task = nil,
+    wake_sync_deadline = nil,
+    wake_sync_active = nil,
+    network_connected_task = nil,
 
     settings = nil,
 }
@@ -50,6 +54,13 @@ local CHECKSUM_METHOD = {
 
 -- Debounce push/pull attempts
 local API_CALL_DEBOUNCE_DELAY = time.s(25)
+
+-- Passive wait for connectivity after resume before pulling progress
+local WAKE_SYNC_DEADLINE = 20 -- seconds to wait for Wi-Fi on wake before giving up
+local WAKE_SYNC_POLL_INTERVAL = 1 -- seconds between Wi-Fi checks
+local WAKE_SYNC_SETTLE_DELAY = 2 -- seconds to wait after Wi-Fi connects before pulling
+local WAKE_SYNC_RETRY_DELAY = 3 -- seconds between failed pull retries
+local WAKE_SYNC_ERROR_TIMEOUT = 5 -- seconds to display the failure InfoMessage
 
 -- NOTE: This is used in a migration script by ui/data/onetime_migration,
 --       which is why it's public.
@@ -87,11 +98,16 @@ function KOSync:init()
     self.last_page = -1
     self.last_page_turn_timestamp = 0
     self.periodic_push_scheduled = false
+    self.wake_sync_task = nil
+    self.wake_sync_deadline = nil
+    self.wake_sync_active = false
+    self.network_connected_task = nil
 
     -- Like AutoSuspend, we need an instance-specific task for scheduling/resource management reasons.
     self.periodic_push_task = function()
         self.periodic_push_scheduled = false
         self.page_update_counter = 0
+        if not self:_hasOpenDocument() then return end
         -- We do *NOT* want to make sure networking is up here, as the nagging would be extremely annoying; we're leaving that to the network activity check...
         self:updateProgress(false, false)
     end
@@ -773,6 +789,7 @@ function KOSync:updateProgress(ensure_networking, interactive, on_suspend)
             logger.dbg("KOSync: [Push] progress to", percentage * 100, "% =>", progress, "for", self.view.document.file)
             logger.dbg("KOSync: ok:", ok, "body:", body)
             if ok then
+                self.push_timestamp = now
                 if interactive then
                     UIManager:show(InfoMessage:new{
                         text = _("Progress has been pushed."),
@@ -815,25 +832,25 @@ function KOSync:updateProgress(ensure_networking, interactive, on_suspend)
             NetworkMgr:disableWifi()
         end
     end
-
-    self.push_timestamp = now
 end
 
-function KOSync:getProgress(ensure_networking, interactive)
+function KOSync:getProgress(ensure_networking, interactive, done_func)
     if not self.settings.username or not self.settings.userkey then
         if interactive then
             promptLogin()
         end
+        if done_func then done_func(false) end
         return
     end
 
     local now = UIManager:getElapsedTimeSinceBoot()
     if not interactive and now - self.pull_timestamp <= API_CALL_DEBOUNCE_DELAY then
         logger.dbg("KOSync: We've already pulled progress less than 25s ago!")
+        if done_func then done_func(true) end
         return
     end
 
-    if ensure_networking and NetworkMgr:willRerunWhenOnline(function() self:getProgress(ensure_networking, interactive) end) then
+    if ensure_networking and NetworkMgr:willRerunWhenOnline(function() self:getProgress(ensure_networking, interactive, done_func) end) then
         return
     end
 
@@ -855,8 +872,12 @@ function KOSync:getProgress(ensure_networking, interactive)
                 if interactive then
                     showSyncError()
                 end
+                if done_func then done_func(false) end
                 return
             end
+
+            self.pull_timestamp = now
+            if done_func then done_func(true) end
 
             if not body.percentage then
                 if interactive then
@@ -944,17 +965,140 @@ function KOSync:getProgress(ensure_networking, interactive)
     if not ok then
         if interactive then showSyncError() end
         if err then logger.dbg("err:", err) end
+        if done_func then done_func(false) end
     end
+end
 
-    self.pull_timestamp = now
+function KOSync:_hasOpenDocument()
+    return self.ui ~= nil and self.ui.document ~= nil
+end
+
+function KOSync:_clearWakeSync()
+    if self.wake_sync_active then
+        logger.dbg("KOSync:_clearWakeSync self.wake_sync_active:", self.wake_sync_active)
+    end
+    if self.wake_sync_task then
+        UIManager:unschedule(self.wake_sync_task)
+        self.wake_sync_task = nil
+    end
+    if self.network_connected_task then
+        UIManager:unschedule(self.network_connected_task)
+        self.network_connected_task = nil
+    end
+    self.wake_sync_deadline = nil
+    self.wake_sync_active = false
+end
+
+function KOSync:_scheduleWakeSyncTask(delay, callback)
+    if self.wake_sync_task then
+        UIManager:unschedule(self.wake_sync_task)
+    end
+    self.wake_sync_task = function()
+        self.wake_sync_task = nil
+        callback()
+    end
+    UIManager:scheduleIn(delay, self.wake_sync_task)
+end
+
+function KOSync:_armWakeSync()
+    if self.wake_sync_active then return end
+    if not self:_hasOpenDocument() then return end
+    if not self.settings.username or not self.settings.userkey then return end
+    self.wake_sync_active = true
+    self.wake_sync_deadline = time.now() + time.s(WAKE_SYNC_DEADLINE)
+    if NetworkMgr:isConnected() then
+        self:_scheduleWakeSyncPull()
+        return
+    end
+    self:_scheduleWakeSyncTask(WAKE_SYNC_POLL_INTERVAL, function() self:_pollWakeSync() end)
+end
+
+function KOSync:_pollWakeSync()
+    if not self.wake_sync_active or not self:_hasOpenDocument() then
+        self:_clearWakeSync()
+        return
+    end
+    if time.now() >= self.wake_sync_deadline then
+        self:_finishWakeSync(false)
+        return
+    end
+    if NetworkMgr:isConnected() then
+        self:_scheduleWakeSyncPull()
+        return
+    end
+    self:_scheduleWakeSyncTask(WAKE_SYNC_POLL_INTERVAL, function() self:_pollWakeSync() end)
+end
+
+function KOSync:_scheduleWakeSyncPull()
+    if not self.wake_sync_active or not self:_hasOpenDocument() then
+        self:_clearWakeSync()
+        return
+    end
+    if time.now() >= self.wake_sync_deadline then
+        self:_finishWakeSync(false)
+        return
+    end
+    self:_scheduleWakeSyncTask(WAKE_SYNC_SETTLE_DELAY, function() self:_attemptWakeSyncPull() end)
+end
+
+function KOSync:_attemptWakeSyncPull()
+    if not self.wake_sync_active or not self:_hasOpenDocument() then
+        self:_clearWakeSync()
+        return
+    end
+    if time.now() >= self.wake_sync_deadline then
+        self:_finishWakeSync(false)
+        return
+    end
+    if not NetworkMgr:isConnected() then
+        self:_scheduleWakeSyncTask(WAKE_SYNC_POLL_INTERVAL, function() self:_pollWakeSync() end)
+        return
+    end
+    self:drainQueue(function()
+        self:getProgress(false, false, function(ok)
+            self:_onWakeSyncPullDone(ok)
+        end)
+    end)
+end
+
+function KOSync:_onWakeSyncPullDone(ok)
+    if not self.wake_sync_active or not self:_hasOpenDocument() then
+        self:_clearWakeSync()
+        return
+    end
+    if ok then
+        self:_finishWakeSync(true)
+        return
+    end
+    if time.now() >= self.wake_sync_deadline then
+        self:_finishWakeSync(false)
+        return
+    end
+    self:_scheduleWakeSyncTask(WAKE_SYNC_RETRY_DELAY, function() self:_attemptWakeSyncPull() end)
+end
+
+function KOSync:_finishWakeSync(success)
+    local was_active = self.wake_sync_active
+    logger.dbg("KOSync:_finishWakeSync success:", success, "was_active:", was_active, "hasOpenDocument:", self:_hasOpenDocument())
+    self:_clearWakeSync()
+    if not was_active or not self:_hasOpenDocument() then return end
+    if not success then
+        UIManager:show(InfoMessage:new{
+            text = _("Could not sync progress: Wi-Fi did not connect."),
+            timeout = WAKE_SYNC_ERROR_TIMEOUT,
+        })
+    end
 end
 
 function KOSync:_onCloseDocument()
     logger.dbg("KOSync: onCloseDocument")
+    self:_clearWakeSync()
     -- NOTE: Because everything is terrible, on Android, opening the system settings to enable WiFi means we lose focus,
     --       and we handle those system focus events via... Suspend & Resume events, so we need to neuter those handlers early.
     self.onResume = nil
     self.onSuspend = nil
+    self.onNetworkConnected = nil
+    self.onNetworkDisconnecting = nil
     -- If we're already online, push normally.
     -- Otherwise, queue progress for later instead of blocking with goOnlineToRun.
     if NetworkMgr:isOnline() then
@@ -1000,34 +1144,36 @@ end
 
 function KOSync:_onResume()
     logger.dbg("KOSync: onResume")
-    -- If we have auto_restore_wifi enabled, skip this to prevent both the "Connecting..." UI to pop-up,
-    -- *and* a duplicate NetworkConnected event from firing...
-    if Device:hasWifiRestore() and NetworkMgr.wifi_was_on and G_reader_settings:isTrue("auto_restore_wifi") then
-        return
-    end
-
-    -- And if we don't, this *will* (attempt to) trigger a connection and as such a NetworkConnected event,
-    -- but only a single pull will happen, since getProgress debounces itself.
-    UIManager:scheduleIn(1, function()
-        self:getProgress(true, false)
-    end)
+    self:_armWakeSync()
 end
 
 function KOSync:_onSuspend()
     logger.dbg("KOSync: onSuspend")
+    self:_clearWakeSync()
     -- We request an extra flashing refresh on success, to deal with potential ghosting left by the NetworkMgr UI
     self:updateProgress(true, false, true)
 end
 
 function KOSync:_onNetworkConnected()
     logger.dbg("KOSync: onNetworkConnected")
-    UIManager:scheduleIn(0.5, function()
+    if not self:_hasOpenDocument() then return end
+    if self.wake_sync_active then
+        self:_scheduleWakeSyncPull()
+        return
+    end
+    if self.network_connected_task then
+        UIManager:unschedule(self.network_connected_task)
+    end
+    self.network_connected_task = function()
+        self.network_connected_task = nil
+        if not self:_hasOpenDocument() then return end
         -- Drain any queued progress updates first
         self:drainQueue(function()
             -- Pull only after queued uploads have completed.
             self:getProgress(false, false)
         end)
-    end)
+    end
+    UIManager:scheduleIn(WAKE_SYNC_SETTLE_DELAY, self.network_connected_task)
 end
 
 function KOSync:drainQueue(done_func)
@@ -1112,6 +1258,7 @@ function KOSync:registerEvents()
         self.onNetworkConnected = self._onNetworkConnected
         self.onNetworkDisconnecting = self._onNetworkDisconnecting
     else
+        self:_clearWakeSync()
         self.onCloseDocument = nil
         self.onPageUpdate = nil
         self.onResume = nil
@@ -1122,6 +1269,7 @@ function KOSync:registerEvents()
 end
 
 function KOSync:onCloseWidget()
+    self:_clearWakeSync()
     UIManager:unschedule(self.periodic_push_task)
     self.periodic_push_task = nil
 end

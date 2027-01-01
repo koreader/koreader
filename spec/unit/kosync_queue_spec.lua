@@ -253,6 +253,30 @@ describe("KOSyncQueue module", function()
         assert.are.equal(0, KOSyncQueue:count())
     end)
 
+    it("should invoke pending done callbacks after an overlapping drain settles", function()
+        KOSyncQueue:push({ document = "a", progress = "1" })
+        local pending
+        local done1, done2 = 0, 0
+        local send2_called = false
+        KOSyncQueue:drain(function(_, callback) pending = callback end, function(sent)
+            assert.are.equal(1, sent)
+            done1 = done1 + 1
+        end)
+        KOSyncQueue:drain(function()
+            send2_called = true
+        end, function(sent)
+            assert.are.equal(1, sent)
+            done2 = done2 + 1
+        end)
+        assert.are.equal(0, done1)
+        assert.are.equal(0, done2)
+        pending(true)
+        assert.are.equal(1, done1)
+        assert.are.equal(1, done2)
+        assert.is_false(send2_called)
+        assert.are.equal(0, KOSyncQueue:count())
+    end)
+
     it("should retain items when sending throws and allow another drain", function()
         KOSyncQueue:push({ document = "a", progress = "1" })
         local sent
@@ -354,6 +378,7 @@ describe("KOSyncQueue module", function()
         local sync = setmetatable({
             settings = { username = "user", userkey = "key" },
             path = "plugins/kosync.koplugin",
+            ui = { document = {} },
             getProgress = function() pulls = pulls + 1 end,
         }, { __index = KOSync })
         KOSyncQueue:push({ document = "a", progress = "1" })
