@@ -537,6 +537,7 @@ function Screensaver:show()
                 widget_settings.file_do_cache = false
             end
             widget_settings.alpha = true
+            widget_settings.keep_background_in_nightmode = not self:withBackground()
         end -- set cover or file
         if G_reader_settings:isTrue("screensaver_rotate_auto_for_best_fit") then
             local angle = rotation_mode == 3 and 180 or 0 -- match mode if possible
@@ -565,6 +566,11 @@ function Screensaver:show()
         background = Blitbuffer.COLOR_WHITE
     elseif self.screensaver_background == "none" then
         background = nil
+        -- What's below is visible around the image or through it, so it needs to be repainted, too
+        -- (e.g., if night mode is toggled while we're still shown), unless we had to rotate the screen.
+        if self:modeIsImage() and not Device.orig_rotation_mode then
+            covers_fullscreen = false
+        end
     end
 
     local message_height
@@ -669,6 +675,8 @@ function Screensaver:show()
             widget = widget,
             background = background,
             covers_fullscreen = covers_fullscreen,
+            covers_footer = self:modeIsImage(),
+            covers_header = self:modeIsImage(),
         }
         self.screensaver_widget.modal = true
         self.screensaver_widget.dithered = true
