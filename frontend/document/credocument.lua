@@ -856,11 +856,6 @@ function CreDocument:drawCurrentView(target, x, y, rect, pos)
     --local end_time = time.now()
     --print(string.format("CreDocument:drawCurrentView: Rendering took %9.3f ms", time.to_ms(end_time - start_time))
 
-    -- Grays are left as-is
-    if self.render_color and CanvasContext.color_saturation ~= 1.0 and self._drawn_images_count > 0 then
-        self.buffer:adjustSaturation(CanvasContext.color_saturation)
-    end
-
     --start = time.now()
     target:blitFrom(self.buffer, x, y, 0, 0, rect.w, rect.h)
     --end_time = time.now()
