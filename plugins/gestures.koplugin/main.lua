@@ -19,6 +19,7 @@ local Screen = require("device").screen
 local SpinWidget = require("ui/widget/spinwidget")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local PluginShare = require("pluginshare")
 local ffiUtil = require("ffi/util")
 local logger = require("logger")
 local time = require("ui/time")
@@ -26,18 +27,6 @@ local util = require("util")
 local _ = require("gettext")
 local C_ = _.pgettext
 local T = ffiUtil.template
-
-local Gestures = WidgetContainer:extend{
-    name = "gestures",
-    settings_file = DataStorage:getSettingsDir() .. "/gestures.lua",
-    settings = nil,
-    data = nil, -- direct access to the settings table
-    gestures = nil,
-    defaults = nil,
-    custom_multiswipes = nil,
-    updated = false,
-    has_multitouch = Device:hasMultitouch(),
-}
 
 local section_titles = {
     tap_corner          = _("Tap corner"),
@@ -188,10 +177,167 @@ local gestures_list = {
     multiswipe_southeast_northeast_northwest = "⬊ ⬈ ⬉",
 }
 
+local multiswipe_to_arrow = {
+    east = "➡",
+    west = "⬅",
+    north = "⬆",
+    south = "⬇",
+    northeast = "⬈",
+    northwest = "⬉",
+    southeast = "⬊",
+    southwest = "⬋",
+}
+
 local multiswipes_info_text = _([[
 Multiswipes allow you to perform complex gestures built up out of multiple swipe directions, never losing touch with the screen.
 
 These advanced gestures consist of either straight swipes or diagonal swipes. To ensure accuracy, they can't be mixed.]])
+
+local Gestures = WidgetContainer:extend{
+    -- static
+    name = "gestures",
+    apps = {
+        gesture_fm = {
+            key = "gesture_fm",
+            menu_title = _("Gestures in file browser"),
+            is_ui_root = true,
+            disable_action = {
+                tap_top_left_corner = true,
+                tap_top_right_corner = true,
+                hold_top_left_corner = true,
+            },
+            hide_section = {
+                double_tap = true,
+            },
+            overrides = {
+                tap_corner = {
+                    "filemanager_ext_tap",
+                    "filemanager_tap",
+                },
+                horizontal_edge = {
+                    "filemanager_ext_swipe",
+                    "filemanager_swipe",
+                },
+                short_diagonal_swipe = {
+                    "filemanager_ext_tap",
+                    "filemanager_tap",
+                    "filemanager_ext_swipe",
+                    "filemanager_swipe",
+                },
+            },
+        },
+        gesture_reader = {
+            key = "gesture_reader",
+            menu_title = _("Gestures in reader"),
+            is_ui_root = true,
+            disable_action = {},
+            hide_section = {},
+            overrides = {
+                tap_corner = {
+                    "readerfooter_tap",
+                    "readerconfigmenu_ext_tap",
+                    "readerconfigmenu_tap",
+                    "readermenu_ext_tap",
+                    "readermenu_tap",
+                    "tap_forward",
+                    "tap_backward",
+                },
+                double_tap_corner = {
+                    "double_tap_left_side",
+                    "double_tap_right_side",
+                },
+                hold_corner = {
+                    -- As hold corners are "ignored" by default, and we have
+                    -- a "Ignore hold on corners" menu item and gesture, let
+                    -- them have priority over word lookup and text selection.
+                    "readerhighlight_hold",
+                    "readerfooter_hold",
+                },
+                vertical_edge = {
+                    "readerconfigmenu_ext_swipe",
+                    "readerconfigmenu_swipe",
+                    "readermenu_ext_swipe",
+                    "readermenu_swipe",
+                    "paging_swipe",
+                    "rolling_swipe",
+                },
+                horizontal_edge = {
+                    "swipe_link",
+                    "readerconfigmenu_ext_swipe",
+                    "readerconfigmenu_swipe",
+                    "readermenu_ext_swipe",
+                    "readermenu_swipe",
+                    "paging_swipe",
+                    "rolling_swipe",
+                },
+                swipe_pan = {
+                    "paging_swipe",
+                    "rolling_swipe",
+                },
+                swipe_pan_release = {
+                    "paging_pan_release",
+                },
+                short_diagonal_swipe = {
+                    "paging_swipe",
+                    "rolling_swipe",
+                },
+            },
+        }
+    },
+    settings_file = DataStorage:getSettingsDir() .. "/gestures.lua",
+    settings = nil,
+    data = nil, -- direct access to the settings table
+    custom_multiswipes = nil,
+    updated = false,
+
+    -- instance
+    ui = nil,
+    app = nil,
+    gestures = nil,
+    defaults = nil,
+    zones = nil,
+    has_multitouch = Device:hasMultitouch(),
+}
+
+function Gestures.safeMultiswipeName(multiswipe)
+    return multiswipe:gsub(" ", "_")
+end
+
+function Gestures.friendlyMultiswipeName(multiswipe)
+    return multiswipe:gsub("multiswipe", ""):gsub("_", " "):gsub("%S+", multiswipe_to_arrow)
+end
+
+function Gestures.hasOldSettings()
+    for _,app in pairs(Gestures.apps) do
+        if G_reader_settings:has(app.key) then return true end
+    end
+    return false
+end
+
+function Gestures.defineApp(app)
+    assert(type(app.key) == "string", "App must have key")
+    assert(util.stringStartsWith(app.key, "gesture_"), "App key must start with 'gesture_'")
+    assert(Gestures.apps[app.key] == nil, "Gestures app already defined")
+    assert(type(app.menu_title) == "string", "App must have menu title")
+    if not app.disable_action then app.disable_action = {} end
+    if not app.hide_section then app.hide_section = {} end
+    if not app.overrides then app.overrides = {} end
+    Gestures.apps[app.key] = app
+    if Gestures.settings then
+        Gestures.migrate()
+        if not Gestures.data[app.key] then Gestures.data[app.key] = {} end
+    end
+    return app
+end
+
+function Gestures.migrate()
+    if Gestures.hasOldSettings() then
+        logger.info("Migrate old gestures")
+        local Migration = require("migration")
+        Migration.migrateGestures(Gestures)
+        Gestures.updated = true
+    end
+end
 
 -- If the gesture contains "toggle_touch_input" or "touch_input_on" actions, or is set "Always active" manually,
 -- mark it "always active" to make sure that InputContainer won't block it after the IgnoreTouchInput Event.
@@ -200,9 +346,9 @@ function Gestures:isGestureAlwaysActive(ges, multiswipe_directions)
     -- NOTE: This is a bit clunky, as ges comes from the list of registered touch zones,
     --       while multiswipe_directions comes from the actual input event.
     --       Alas, all our multiswipe gestures are handled by a single "multiswipe" zone.
-    if self.multiswipes_enabled then
+    if Gestures.multiswipes_enabled then
         if ges == "multiswipe" and multiswipe_directions then
-            ges = "multiswipe_" .. self:safeMultiswipeName(multiswipe_directions)
+            ges = "multiswipe_" .. Gestures.safeMultiswipeName(multiswipe_directions)
         end
     end
 
@@ -214,45 +360,43 @@ function Gestures:isGestureAlwaysActive(ges, multiswipe_directions)
 end
 
 function Gestures:init()
+    self.app = self.app or (self.ui.document == nil and Gestures.apps.gesture_fm or Gestures.apps.gesture_reader)
+    self.zones = {}
     self:loadSettings()
-    self.ui.menu:registerToMainMenu(self)
     Dispatcher:init()
-    self:initGesture()
-    -- Overload InputContainer's stub to allow it to recognize "always active" gestures
-    InputContainer.isGestureAlwaysActive = function(this, ges, multiswipe_directions)
-        return self:isGestureAlwaysActive(ges, multiswipe_directions)
+    if self.app.is_ui_root then
+        self.ui.menu:registerToMainMenu(self)
+        self:attach(self.ui)
+        -- Overload InputContainer's stub to allow it to recognize "always active" gestures
+        InputContainer.isGestureAlwaysActive = function(this, ges, multiswipe_directions)
+            return self:isGestureAlwaysActive(ges, multiswipe_directions)
+        end
     end
 end
 
 function Gestures:loadSettings()
     if not Gestures.settings then
         Gestures.default_settings = LuaSettings:open(ffiUtil.joinPath(self.path, "defaults.lua"))
-        Gestures.settings = LuaSettings:open(self.settings_file)
+        Gestures.settings = LuaSettings:open(Gestures.settings_file)
         if not next(Gestures.settings.data) then
             logger.warn("No gestures file or invalid gestures file found, copying defaults")
             Gestures.settings.data = util.tableDeepCopy(Gestures.default_settings.data)
-            self.updated = true
+            Gestures.updated = true
         end
-        if G_reader_settings:has("gesture_fm") or G_reader_settings:has("gesture_reader") then
-            logger.info("Migrate old gestures")
-            local Migration = require("migration")
-            Migration.migrateGestures(self)
-            self.updated = true
-        end
+        Gestures.migrate()
         Gestures.rtl_applied = {}
+        Gestures.data = Gestures.settings.data
+        if not Gestures.data[self.app.key] then Gestures.data[self.app.key] = {} end
+        Gestures.custom_multiswipes = Gestures.data["custom_multiswipes"]
+        Gestures.multiswipes_enabled = G_reader_settings:isTrue("multiswipes_enabled")
+        Gestures.ignore_hold_corners = G_reader_settings:isTrue("ignore_hold_corners")
     end
 
-    self.ignore_hold_corners = G_reader_settings:isTrue("ignore_hold_corners")
-    self.multiswipes_enabled = G_reader_settings:isTrue("multiswipes_enabled")
-    self.is_docless = self.ui.document == nil
-    self.ges_mode = self.is_docless and "gesture_fm" or "gesture_reader"
-    self.defaults = Gestures.default_settings.data[self.ges_mode]
-    self.data = Gestures.settings.data
-    self.gestures = self.data[self.ges_mode]
-    self.custom_multiswipes = self.data["custom_multiswipes"]
+    self.defaults = Gestures.default_settings.data[self.app.key] or {}
+    self.gestures = Gestures.data[self.app.key]
 
-    if Gestures.rtl_applied[self.ges_mode] then return end
-    Gestures.rtl_applied[self.ges_mode] = true
+    if Gestures.rtl_applied[self.app.key] then return end
+    Gestures.rtl_applied[self.app.key] = true
     -- Some of these defaults need to be reversed in RTL mirrored UI,
     -- and as we set them in the saved gestures, we need to reset them
     -- to the defaults in case of UI language's direction change.
@@ -269,7 +413,7 @@ function Gestures:loadSettings()
     end
     -- We remember the last UI direction gestures were made on. If it changes,
     -- reset the mirrored_if_rtl ones to the default for the new direction.
-    local ges_dir_setting = self.ges_mode.."ui_lang_direction_rtl"
+    local ges_dir_setting = self.app.key.."ui_lang_direction_rtl"
     local prev_lang_dir_rtl = G_reader_settings:isTrue(ges_dir_setting)
     if (is_rtl and not prev_lang_dir_rtl) or (not is_rtl and prev_lang_dir_rtl) then
         local reset = false
@@ -286,20 +430,46 @@ function Gestures:loadSettings()
             end
         end
         if reset then
-            self.updated = true
+            Gestures.updated = true
             logger.info("UI language direction changed: resetting some gestures to direction default")
         end
         G_reader_settings:flipNilOrFalse(ges_dir_setting)
     end
 end
 
+function Gestures:attach(ui)
+    local zones = {}
+    for ges, _ in pairs(gestures_list) do
+        self:setupGesture(ui, zones, ges)
+    end
+    logger.dbg("Attaching gestures to UI", self.app.key, "->", ui.name or ui.id or tostring(ui))
+    ui:registerTouchZones(zones)
+    table.insert(self.zones, { ui = ui, zones = zones })
+end
+
+function Gestures:detach(ui)
+    local remaining = {}
+    for _, item in ipairs(self.zones) do
+        if ui == nil or ui == item.ui then
+            logger.dbg("Detaching gestures from UI", self.app.key, "-/->", item.ui.name or item.ui.id or tostring(item.ui))
+            item.ui:unRegisterTouchZones(item.zones)
+        else
+            table.insert(remaining, item)
+        end
+    end
+    self.zones = remaining
+end
+
 function Gestures:onCloseWidget()
-    -- Restore the stub implementation on teardown, to avoid pinning a stale instance of ourselves
-    InputContainer.isGestureAlwaysActive = InputContainer._isGestureAlwaysActive
+    self:detach()
+    if self.app.is_ui_root then
+        -- Restore the stub implementation on teardown, to avoid pinning a stale instance of ourselves
+        InputContainer.isGestureAlwaysActive = InputContainer._isGestureAlwaysActive
+    end
 end
 
 function Gestures:gestureTitleFunc(ges)
-    local title = gestures_list[ges] or self:friendlyMultiswipeName(ges)
+    local title = gestures_list[ges] or Gestures.friendlyMultiswipeName(ges)
     return T(_("%1   (%2)"), title, Dispatcher:menuTextFunc(self.gestures[ges], true)) -- honor cycle
 end
 
@@ -316,7 +486,7 @@ function Gestures:genMenu(ges)
             callback = function(touchmenu_instance)
                 local function do_remove()
                     self.gestures[ges] = util.tableDeepCopy(self.defaults[ges])
-                    self.updated = true
+                    Gestures.updated = true
                     touchmenu_instance:updateItems()
                 end
                 Dispatcher.removeActions(self.gestures[ges], do_remove)
@@ -334,13 +504,13 @@ function Gestures:genMenu(ges)
         callback = function(touchmenu_instance)
             local function do_remove()
                 self.gestures[ges] = nil
-                self.updated = true
+                Gestures.updated = true
                 touchmenu_instance:updateItems()
             end
             Dispatcher.removeActions(self.gestures[ges], do_remove)
         end,
     })
-    Dispatcher:addSubMenu(self, sub_items, self.gestures, ges)
+    Dispatcher:addSubMenu(Gestures, sub_items, self.gestures, ges)
     sub_items.max_per_page = nil -- restore default, settings in page 2
     table.insert(sub_items, {
         text = _("Always active"),
@@ -354,7 +524,7 @@ function Gestures:genMenu(ges)
                 else
                     util.tableSetValue(self.gestures, true, ges, "settings", "always_active")
                 end
-                self.updated = true
+                Gestures.updated = true
             end
         end,
     })
@@ -362,10 +532,9 @@ function Gestures:genMenu(ges)
 end
 
 function Gestures:genSubItem(ges, separator, hold_callback)
-    local reader_only = {tap_top_left_corner=true, tap_top_right_corner=true, hold_top_left_corner=true,}
     local enabled_func
-    if reader_only[ges] then
-       enabled_func = function() return self.ges_mode == "gesture_reader" end
+    if self.app.disable_action[ges] then
+       enabled_func = function() return false end
     end
     return {
         text_func = function() return self:gestureTitleFunc(ges) end,
@@ -435,29 +604,12 @@ function Gestures:genMultiswipeMenu(get_list)
     return sub_item_table
 end
 
-local multiswipe_to_arrow = {
-    east = "➡",
-    west = "⬅",
-    north = "⬆",
-    south = "⬇",
-    northeast = "⬈",
-    northwest = "⬉",
-    southeast = "⬊",
-    southwest = "⬋",
-}
-function Gestures:friendlyMultiswipeName(multiswipe)
-    return multiswipe:gsub("multiswipe", ""):gsub("_", " "):gsub("%S+", multiswipe_to_arrow)
-end
-
-function Gestures:safeMultiswipeName(multiswipe)
-    return multiswipe:gsub(" ", "_")
-end
-
 function Gestures:multiswipeRecorder(touchmenu_instance)
     local multiswipe_recorder
     multiswipe_recorder = InputDialog:new{
         title = _("Multiswipe recorder"),
         input_hint = _("Make a multiswipe gesture"),
+        is_movable = false,
         buttons = {
             {
                 {
@@ -484,8 +636,8 @@ function Gestures:multiswipeRecorder(touchmenu_instance)
                             return
                         end
 
-                        self.custom_multiswipes[recorded_multiswipe] = true
-                        self.updated = true
+                        Gestures.custom_multiswipes[recorded_multiswipe] = true
+                        Gestures.updated = true
                         --touchmenu_instance.item_table = self:genMultiswipeMenu()
                         -- We need to update touchmenu_instance.item_table in-place for the upper
                         -- menu to have it updated too
@@ -516,8 +668,8 @@ function Gestures:multiswipeRecorder(touchmenu_instance)
     }
 
     function multiswipe_recorder:onMultiswipe(arg, ges)
-        multiswipe_recorder._raw_multiswipe = "multiswipe_" .. Gestures:safeMultiswipeName(ges.multiswipe_directions)
-        multiswipe_recorder:setInputText(Gestures:friendlyMultiswipeName(ges.multiswipe_directions))
+        multiswipe_recorder._raw_multiswipe = "multiswipe_" .. Gestures.safeMultiswipeName(ges.multiswipe_directions)
+        multiswipe_recorder:setInputText(Gestures.friendlyMultiswipeName(ges.multiswipe_directions))
     end
 
     UIManager:show(multiswipe_recorder)
@@ -534,18 +686,19 @@ function Gestures:genCustomMultiswipeSubmenu()
             help_text = _("The number of possible multiswipe gestures is theoretically infinite. With the multiswipe recorder you can easily record your own."),
         },
     }
-    for item in ffiUtil.orderedPairs(self.custom_multiswipes) do
+    for item in ffiUtil.orderedPairs(Gestures.custom_multiswipes) do
         local hold_callback = function(touchmenu_instance)
             UIManager:show(ConfirmBox:new{
-                text = T(_("Remove custom multiswipe %1?"), self:friendlyMultiswipeName(item)),
+                text = T(_("Remove custom multiswipe %1?"), Gestures.friendlyMultiswipeName(item)),
                 ok_text = _("Remove"),
                 ok_callback = function()
                     -- remove from list of custom multiswipes
-                    self.custom_multiswipes[item] = nil
+                    Gestures.custom_multiswipes[item] = nil
                     -- remove any settings for the muliswipe
-                    self.data["gesture_fm"][item] = nil
-                    self.data["gesture_reader"][item] = nil
-                    self.updated = true
+                    for _,app in pairs(Gestures.apps) do
+                        Gestures.data[app.key][item] = nil
+                    end
+                    Gestures.updated = true
 
                     --touchmenu_instance.item_table = self:genMultiswipeMenu()
                     -- We need to update touchmenu_instance.item_table in-place for the upper
@@ -571,6 +724,7 @@ function Gestures:onShowGestureOverview()
     local nothing = Dispatcher:menuTextFunc({})
     local kv_pairs = {}
     local function add_section(section_id, items)
+        if self.app.hide_section[section_id] then return end
         items = items or section_items[section_id]
         local pos = #kv_pairs + 1
         local added
@@ -582,7 +736,7 @@ function Gestures:onShowGestureOverview()
             if gest then
                 local value = Dispatcher:menuTextFunc(gest, true) -- honor cycle
                 if value ~= nothing then
-                    local key = gestures_list[ges_name] or self:friendlyMultiswipeName(ges_name)
+                    local key = gestures_list[ges_name] or Gestures.friendlyMultiswipeName(ges_name)
                     local callback
                     if Dispatcher:_itemsCount(gest) > 1 then -- multi-action gesture
                         local text = {}
@@ -619,7 +773,7 @@ function Gestures:onShowGestureOverview()
     add_section("tap_corner")
     add_section("hold_corner")
     add_section("one_finger_swipe")
-    if not self.is_docless and self.ui.disable_double_tap ~= true then
+    if not self.ui or self.ui.disable_double_tap ~= true then
         add_section("double_tap")
     end
     if self.has_multitouch then
@@ -628,25 +782,21 @@ function Gestures:onShowGestureOverview()
         add_section("spread_and_pinch")
         add_section("two_finger_rotation")
     end
-    if self.multiswipes_enabled then
+    if Gestures.multiswipes_enabled then
         add_section("multiswipes", self:genMultiswipeMenu(true))
-        if next(self.custom_multiswipes) then
+        if next(Gestures.custom_multiswipes) then
             local items = {}
-            for item in ffiUtil.orderedPairs(self.custom_multiswipes) do
+            for item in ffiUtil.orderedPairs(Gestures.custom_multiswipes) do
                 table.insert(items, item)
             end
             add_section("custom_multiswipes", items)
         end
     end
     UIManager:show(KeyValuePage:new{
-        title = self:getMenuTitle(),
+        title = self.app.menu_title,
         value_overflow_align = "right",
         kv_pairs = kv_pairs,
     })
-end
-
-function Gestures:getMenuTitle()
-    return self.is_docless and _("Gestures in file browser") or _("Gestures in reader")
 end
 
 function Gestures:addIntervals(menu_items)
@@ -849,69 +999,85 @@ The interval value is in milliseconds and can range from 100 (0.1 seconds) to 20
 end
 
 function Gestures:addToMainMenu(menu_items)
+    local function prepare_section_item(section_id, opts)
+        local function is_visible() return not self.app.hide_section[section_id] end
+
+        opts.text = opts.text or section_titles[section_id]
+        if opts.enabled_func then
+            local original_enabled_fn = opts.enabled_func
+            opts.enabled_func = function()
+                return is_visible() and original_enabled_fn()
+            end
+        else
+            opts.enabled_func = is_visible
+        end
+
+        return opts
+    end
+
     menu_items.gesture_manager = {
-        text = self:getMenuTitle(),
+        text = self.app.menu_title,
         sub_item_table = {
             max_per_page = 11,
             {
                 text = _("Turn on multiswipes"),
-                checked_func = function() return self.multiswipes_enabled end,
+                checked_func = function() return Gestures.multiswipes_enabled end,
                 callback = function()
                     G_reader_settings:toggle("multiswipes_enabled")
-                    self.multiswipes_enabled = G_reader_settings:isTrue("multiswipes_enabled")
+                    Gestures.multiswipes_enabled = G_reader_settings:isTrue("multiswipes_enabled")
                 end,
                 help_text = multiswipes_info_text,
             },
-            {
-                text = section_titles.multiswipes,
+            prepare_section_item("multiswipes", {
                 sub_item_table = self:genMultiswipeMenu(),
-                enabled_func = function() return self.multiswipes_enabled end,
-            },
-            {
-                text = section_titles.custom_multiswipes,
-                sub_item_table = self:genCustomMultiswipeSubmenu(),
-                enabled_func = function() return self.multiswipes_enabled end,
+                enabled_func = function() return Gestures.multiswipes_enabled end,
+            }),
+            prepare_section_item("custom_multiswipes", {
+                sub_item_table_func = function() return self:genCustomMultiswipeSubmenu() end,
+                enabled_func = function() return Gestures.multiswipes_enabled end,
                 separator = true,
-            },
-            {
-                text = section_titles.tap_corner,
+            }),
+            prepare_section_item("tap_corner", {
                 sub_item_table = self:genSubItemTable(section_items.tap_corner),
-            },
-            {
-                text = section_titles.hold_corner,
+            }),
+            prepare_section_item("hold_corner", {
                 sub_item_table = self:genSubItemTable(section_items.hold_corner),
-            },
-            {
-                text = section_titles.one_finger_swipe,
+            }),
+            prepare_section_item("one_finger_swipe", {
                 sub_item_table = self:genSubItemTable(section_items.one_finger_swipe),
-            },
-            {
-                text = section_titles.double_tap,
-                enabled_func = function()
-                    return not self.is_docless and self.ui.disable_double_tap ~= true
-                end,
+            }),
+            prepare_section_item("double_tap", {
+                enabled_func = function() return not self.ui or self.ui.disable_double_tap ~= true end,
                 sub_item_table = self:genSubItemTable(section_items.double_tap),
-            },
+            }),
         },
     }
 
     if self.has_multitouch then
-        table.insert(menu_items.gesture_manager.sub_item_table, {
-            text = section_titles.two_finger_tap,
-            sub_item_table = self:genSubItemTable(section_items.two_finger_tap),
-        })
-        table.insert(menu_items.gesture_manager.sub_item_table, {
-            text = section_titles.two_finger_swipe,
-            sub_item_table = self:genSubItemTable(section_items.two_finger_swipe),
-        })
-        table.insert(menu_items.gesture_manager.sub_item_table, {
-            text = section_titles.spread_and_pinch,
-            sub_item_table = self:genSubItemTable(section_items.spread_and_pinch),
-        })
-        table.insert(menu_items.gesture_manager.sub_item_table, {
-            text = section_titles.two_finger_rotation,
-            sub_item_table = self:genSubItemTable(section_items.two_finger_rotation),
-        })
+        table.insert(
+            menu_items.gesture_manager.sub_item_table,
+            prepare_section_item("two_finger_tap", {
+                sub_item_table = self:genSubItemTable(section_items.two_finger_tap),
+            })
+        )
+        table.insert(
+            menu_items.gesture_manager.sub_item_table,
+            prepare_section_item("two_finger_swipe", {
+                sub_item_table = self:genSubItemTable(section_items.two_finger_swipe),
+            })
+        )
+        table.insert(
+            menu_items.gesture_manager.sub_item_table,
+            prepare_section_item("spread_and_pinch", {
+                sub_item_table = self:genSubItemTable(section_items.spread_and_pinch),
+            })
+        )
+        table.insert(
+            menu_items.gesture_manager.sub_item_table,
+            prepare_section_item("two_finger_rotation", {
+                sub_item_table = self:genSubItemTable(section_items.two_finger_rotation),
+            })
+        )
     end
 
     menu_items.gesture_overview = {
@@ -922,19 +1088,12 @@ function Gestures:addToMainMenu(menu_items)
         end,
     }
 
-    self:addIntervals(menu_items)
+    if self.app.is_ui_root then self:addIntervals(menu_items) end
 end
 
-function Gestures:initGesture()
-    for ges, _ in pairs(gestures_list) do
-        self:setupGesture(ges)
-    end
-end
-
-function Gestures:setupGesture(ges)
-    local ges_type
+function Gestures:setupGesture(ui, target_list, ges)
+    local ges_group, ges_type
     local zone
-    local overrides
     local direction, distance
 
     local zone_fullscreen = {
@@ -1015,68 +1174,6 @@ function Gestures:setupGesture(ges)
         ratio_h = ddouble_tap_zone_next_chapter.h,
     }
 
-    local overrides_tap_corner
-    local overrides_double_tap_corner
-    local overrides_hold_corner
-    local overrides_vertical_edge, overrides_horizontal_edge
-    local overrides_pan, overrides_pan_release
-    local overrides_swipe_pan, overrides_swipe_pan_release
-    if self.is_docless then
-        overrides_tap_corner = {
-            "filemanager_ext_tap",
-            "filemanager_tap",
-        }
-        overrides_horizontal_edge = {
-            "filemanager_ext_swipe",
-            "filemanager_swipe",
-        }
-    else
-        overrides_tap_corner = {
-            "readerfooter_tap",
-            "readerconfigmenu_ext_tap",
-            "readerconfigmenu_tap",
-            "readermenu_ext_tap",
-            "readermenu_tap",
-            "tap_forward",
-            "tap_backward",
-        }
-        overrides_double_tap_corner = {
-            "double_tap_left_side",
-            "double_tap_right_side",
-        }
-        overrides_hold_corner = {
-            -- As hold corners are "ignored" by default, and we have
-            -- a "Ignore hold on corners" menu item and gesture, let
-            -- them have priority over word lookup and text selection.
-            "readerhighlight_hold",
-            "readerfooter_hold",
-        }
-        overrides_vertical_edge = {
-            "readerconfigmenu_ext_swipe",
-            "readerconfigmenu_swipe",
-            "readermenu_ext_swipe",
-            "readermenu_swipe",
-            "paging_swipe",
-            "rolling_swipe",
-        }
-        overrides_horizontal_edge = {
-            "swipe_link",
-            "readerconfigmenu_ext_swipe",
-            "readerconfigmenu_swipe",
-            "readermenu_ext_swipe",
-            "readermenu_swipe",
-            "paging_swipe",
-            "rolling_swipe",
-        }
-        overrides_pan = {
-            "paging_swipe",
-            "rolling_swipe",
-        }
-        overrides_pan_release = {
-            "paging_pan_release",
-        }
-    end
-
     if ges == "multiswipe" then
         ges_type = "multiswipe"
         zone = zone_fullscreen
@@ -1087,21 +1184,21 @@ function Gestures:setupGesture(ges)
             north = true, south = true,
         }
     elseif ges == "tap_top_left_corner" then
+        ges_group = "tap_corner"
         ges_type = "tap"
         zone = zone_top_left_corner
-        overrides = overrides_tap_corner
     elseif ges == "tap_top_right_corner" then
+        ges_group = "tap_corner"
         ges_type = "tap"
         zone = zone_top_right_corner
-        overrides = overrides_tap_corner
     elseif ges == "tap_right_bottom_corner" then
+        ges_group = "tap_corner"
         ges_type = "tap"
         zone = zone_bottom_right_corner
-        overrides = overrides_tap_corner
     elseif ges == "tap_left_bottom_corner" then
+        ges_group = "tap_corner"
         ges_type = "tap"
         zone = zone_bottom_left_corner
-        overrides = overrides_tap_corner
     elseif ges == "double_tap_left_side" then
         ges_type = "double_tap"
         zone = zone_left
@@ -1109,93 +1206,77 @@ function Gestures:setupGesture(ges)
         ges_type = "double_tap"
         zone = zone_right
     elseif ges == "double_tap_top_left_corner" then
+        ges_group = "double_tap_corner"
         ges_type = "double_tap"
         zone = zone_top_left_corner
-        overrides = overrides_double_tap_corner
     elseif ges == "double_tap_top_right_corner" then
+        ges_group = "double_tap_corner"
         ges_type = "double_tap"
         zone = zone_top_right_corner
-        overrides = overrides_double_tap_corner
     elseif ges == "double_tap_bottom_right_corner" then
+        ges_group = "double_tap_corner"
         ges_type = "double_tap"
         zone = zone_bottom_right_corner
-        overrides = overrides_double_tap_corner
     elseif ges == "double_tap_bottom_left_corner" then
+        ges_group = "double_tap_corner"
         ges_type = "double_tap"
         zone = zone_bottom_left_corner
-        overrides = overrides_double_tap_corner
     elseif ges == "hold_top_left_corner" then
+        ges_group = "hold_corner"
         ges_type = "hold"
         zone = zone_top_left_corner
-        overrides = overrides_hold_corner
     elseif ges == "hold_top_right_corner" then
+        ges_group = "hold_corner"
         ges_type = "hold"
         zone = zone_top_right_corner
-        overrides = overrides_hold_corner
     elseif ges == "hold_bottom_right_corner" then
+        ges_group = "hold_corner"
         ges_type = "hold"
         zone = zone_bottom_right_corner
-        overrides = overrides_hold_corner
     elseif ges == "hold_bottom_left_corner" then
+        ges_group = "hold_corner"
         ges_type = "hold"
         zone = zone_bottom_left_corner
-        overrides = overrides_hold_corner
     elseif ges == "one_finger_swipe_left_edge_down" then
+        ges_group = "vertical_edge"
         ges_type = "swipe"
         zone = zone_left_edge
         direction = {south = true}
-        overrides = overrides_vertical_edge
-        overrides_swipe_pan = overrides_pan
-        overrides_swipe_pan_release = overrides_pan_release
     elseif ges == "one_finger_swipe_left_edge_up" then
+        ges_group = "vertical_edge"
         ges_type = "swipe"
         zone = zone_left_edge
         direction = {north = true}
-        overrides = overrides_vertical_edge
-        overrides_swipe_pan = overrides_pan
-        overrides_swipe_pan_release = overrides_pan_release
     elseif ges == "one_finger_swipe_right_edge_down" then
+        ges_group = "vertical_edge"
         ges_type = "swipe"
         zone = zone_right_edge
         direction = {south = true}
-        overrides = overrides_vertical_edge
-        overrides_swipe_pan = overrides_pan
-        overrides_swipe_pan_release = overrides_pan_release
     elseif ges == "one_finger_swipe_right_edge_up" then
+        ges_group = "vertical_edge"
         ges_type = "swipe"
         zone = zone_right_edge
         direction = {north = true}
-        overrides = overrides_vertical_edge
-        overrides_swipe_pan = overrides_pan
-        overrides_swipe_pan_release = overrides_pan_release
     elseif ges == "one_finger_swipe_top_edge_right" then
+        ges_group = "horizontal_edge"
         ges_type = "swipe"
         zone = zone_top_edge
         direction = {east = true}
-        overrides = overrides_horizontal_edge
-        overrides_swipe_pan = overrides_pan
-        overrides_swipe_pan_release = overrides_pan_release
     elseif ges == "one_finger_swipe_top_edge_left" then
+        ges_group = "horizontal_edge"
         ges_type = "swipe"
         zone = zone_top_edge
         direction = {west = true}
-        overrides = overrides_horizontal_edge
-        overrides_swipe_pan = overrides_pan
-        overrides_swipe_pan_release = overrides_pan_release
     elseif ges == "one_finger_swipe_bottom_edge_right" then
+        ges_group = "horizontal_edge"
         ges_type = "swipe"
         zone = zone_bottom_edge
         direction = {east = true}
-        overrides = overrides_horizontal_edge
-        overrides_swipe_pan = overrides_pan
-        overrides_swipe_pan_release = overrides_pan_release
     elseif ges == "one_finger_swipe_bottom_edge_left" then
+        ges_group = "horizontal_edge"
         ges_type = "swipe"
         zone = zone_bottom_edge
         direction = {west = true}
-        overrides = overrides_horizontal_edge
-        overrides_swipe_pan = overrides_pan
-        overrides_swipe_pan_release = overrides_pan_release
     elseif ges == "two_finger_tap_top_left_corner" then
         ges_type = "two_finger_tap"
         zone = zone_top_left_corner
@@ -1248,19 +1329,6 @@ function Gestures:setupGesture(ges)
         }
         direction = {northeast = true, northwest = true, southeast = true, southwest = true}
         distance = "short"
-        if self.is_docless then
-            overrides = {
-                "filemanager_ext_tap",
-                "filemanager_tap",
-                "filemanager_ext_swipe",
-                "filemanager_swipe",
-            }
-        else
-            overrides = {
-                "paging_swipe",
-                "rolling_swipe",
-            }
-        end
     elseif ges == "spread_gesture" then
         ges_type = "spread"
         zone = zone_fullscreen
@@ -1277,38 +1345,39 @@ function Gestures:setupGesture(ges)
         direction = {ccw = true}
     else return
     end
-    self:registerGesture(ges, ges_type, zone, overrides, direction, distance)
+    local app_overrides = self.app.overrides[ges] or self.app.overrides[ges_group] or self.app.overrides[ges_type]
+    table.insert(target_list, self:registerGesture(ui, ges, ges_type, zone, app_overrides, direction, distance))
     -- make dummy zone to disable panning and panning_release when gesture is swipe
     if ges_type == "swipe" and ges ~= "short_diagonal_swipe" then
         local pan_gesture = ges.."_pan"
         local pan_release_gesture = ges.."_pan_release"
-        self:registerGesture(pan_gesture, "pan", zone, overrides_swipe_pan, direction, distance)
-        self:registerGesture(pan_release_gesture, "pan_release", zone, overrides_swipe_pan_release, direction, distance)
+        table.insert(target_list, self:registerGesture(ui, pan_gesture, "pan", zone, self.app.overrides.swipe_pan, direction, distance))
+        table.insert(target_list, self:registerGesture(ui, pan_release_gesture, "pan_release", zone, self.app.overrides.swipe_pan_release, direction, distance))
     end
 end
 
-function Gestures:registerGesture(ges, ges_type, zone, overrides, direction, distance)
-    self.ui:registerTouchZones({
-        {
-            id = ges,
-            ges = ges_type,
-            screen_zone = zone,
-            handler = function(gest)
-                if distance == "short" and gest.distance > Screen:scaleBySize(300) then return end
-                if direction and not direction[gest.direction] then return end
+function Gestures:registerGesture(ui, ges, ges_type, zone, overrides, direction, distance)
+    local id = self.app.is_ui_root and ges or self.app.key .. "/" .. ges
+    local zone = {
+        id = id,
+        ges = ges_type,
+        screen_zone = zone,
+        handler = function(gest)
+            if distance == "short" and gest.distance > Screen:scaleBySize(300) then return end
+            if direction and not direction[gest.direction] then return end
 
-                if ges == "multiswipe" then
-                    return self:multiswipeAction(gest.multiswipe_directions, gest)
-                end
+            if ges == "multiswipe" then
+                return self:multiswipeAction(ui, gest.multiswipe_directions, gest)
+            end
 
-                return self:gestureAction(ges, gest)
-            end,
-            overrides = overrides,
-        },
-    })
+            return self:gestureAction(ui, ges, gest)
+        end,
+        overrides = overrides,
+    }
+    return zone
 end
 
-function Gestures:gestureAction(action, ges)
+function Gestures:gestureAction(ui, action, ges)
     if G_reader_settings:isTrue("gestures_migrated") then
         UIManager:show(InfoMessage:new{
             text = _("Gestures have been upgraded. You may now set more than one action per gesture."),
@@ -1319,10 +1388,10 @@ function Gestures:gestureAction(action, ges)
     end
     local action_list = self.gestures[action]
     if action_list == nil
-        or (ges.ges == "hold" and self.ignore_hold_corners) then
+        or (ges.ges == "hold" and Gestures.ignore_hold_corners) then
         return
     else
-        self.ui:handleEvent(Event:new("HandledAsSwipe"))
+        ui:handleEvent(Event:new("HandledAsSwipe"))
         local exec_props = { gesture = ges }
         if action_list.settings and action_list.settings.anchor_quickmenu then
             exec_props.qm_anchor = ges.end_pos or ges.pos
@@ -1332,26 +1401,26 @@ function Gestures:gestureAction(action, ges)
     return true
 end
 
-function Gestures:multiswipeAction(multiswipe_directions, ges)
-    if self.multiswipes_enabled == nil then
+function Gestures:multiswipeAction(ui, multiswipe_directions, ges)
+    if Gestures.multiswipes_enabled == nil then
         UIManager:show(ConfirmBox:new{
             text = _("You have just performed your first multiswipe gesture.") .."\n\n".. multiswipes_info_text,
             ok_text = _("Turn on"),
             ok_callback = function()
                 G_reader_settings:makeTrue("multiswipes_enabled")
-                self.multiswipes_enabled = true
+                Gestures.multiswipes_enabled = true
             end,
             cancel_text = _("Turn off"),
             cancel_callback = function()
                 G_reader_settings:makeFalse("multiswipes_enabled")
-                self.multiswipes_enabled = false
+                Gestures.multiswipes_enabled = false
             end,
         })
         return
     else
-        if not self.multiswipes_enabled then return end
-        local multiswipe_gesture_name = "multiswipe_"..self:safeMultiswipeName(multiswipe_directions)
-        return self:gestureAction(multiswipe_gesture_name, ges)
+        if not Gestures.multiswipes_enabled then return end
+        local multiswipe_gesture_name = "multiswipe_"..Gestures.safeMultiswipeName(multiswipe_directions)
+        return self:gestureAction(ui, multiswipe_gesture_name, ges)
     end
 end
 
@@ -1361,7 +1430,7 @@ function Gestures:onIgnoreHoldCorners(ignore_hold_corners, no_notification)
     else
         G_reader_settings:saveSetting("ignore_hold_corners", ignore_hold_corners)
     end
-    self.ignore_hold_corners = G_reader_settings:isTrue("ignore_hold_corners")
+    Gestures.ignore_hold_corners = G_reader_settings:isTrue("ignore_hold_corners")
 
     if no_notification then return true end
 
@@ -1384,15 +1453,15 @@ function Gestures:onIgnoreHoldCornersTime(seconds)
 end
 
 function Gestures:onFlushSettings()
-    if self.updated then
+    if Gestures.updated then
         Gestures.settings:flush()
-        self.updated = false
+        Gestures.updated = false
     end
 end
 
 function Gestures:onDispatcherActionNameChanged(action)
-    for _, section in ipairs({ "gesture_fm", "gesture_reader" }) do
-        local gestures = self.data[section]
+    for _, section in pairs(Gestures.apps) do
+        local gestures = Gestures.data[section]
         for gesture_name, gesture in pairs(gestures) do
             if gesture[action.old_name] ~= nil then
                 if gesture.settings and gesture.settings.order then
@@ -1418,18 +1487,18 @@ function Gestures:onDispatcherActionNameChanged(action)
                     gesture[action.new_name] = true
                 else
                     if next(gesture) == nil then
-                        self.data[section][gesture_name] = nil
+                        Gestures.data[section][gesture_name] = nil
                     end
                 end
-                self.updated = true
+                Gestures.updated = true
             end
         end
     end
 end
 
 function Gestures:onDispatcherActionValueChanged(action)
-    for _, section in ipairs({ "gesture_fm", "gesture_reader" }) do
-        local gestures = self.data[section]
+    for _, section in pairs(Gestures.apps) do
+        local gestures = Gestures.data[section]
         for gesture_name, gesture in pairs(gestures) do
             if gesture[action.name] == action.old_value then
                 gesture[action.name] = action.new_value
@@ -1449,13 +1518,14 @@ function Gestures:onDispatcherActionValueChanged(action)
                         end
                     end
                     if next(gesture) == nil then
-                        self.data[section][gesture_name] = nil
+                        Gestures.data[section][gesture_name] = nil
                     end
                 end
-                self.updated = true
+                Gestures.updated = true
             end
         end
     end
 end
 
+PluginShare.Gestures = Gestures
 return Gestures
