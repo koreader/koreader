@@ -565,6 +565,11 @@ function Screensaver:show()
         background = Blitbuffer.COLOR_WHITE
     elseif self.screensaver_background == "none" then
         background = nil
+        -- What's below is visible around the image or through it, so it needs to be repainted, too
+        -- (e.g., if night mode is toggled while we're still shown), unless we had to rotate the screen.
+        if self:modeIsImage() and not Device.orig_rotation_mode then
+            covers_fullscreen = false
+        end
     end
 
     local message_height
@@ -669,6 +674,8 @@ function Screensaver:show()
             widget = widget,
             background = background,
             covers_fullscreen = covers_fullscreen,
+            covers_footer = self:modeIsImage(),
+            covers_header = self:modeIsImage(),
         }
         self.screensaver_widget.modal = true
         self.screensaver_widget.dithered = true
