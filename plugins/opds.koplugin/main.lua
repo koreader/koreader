@@ -41,6 +41,10 @@ local OPDS = WidgetContainer:extend{
             url = "https://firesidefolio.com/opds/catalog/v2",
         },
         {
+            title = "RedLectern",
+            url = "https://redlectern.com/opds.json",
+        },
+        {
             title = "textos.info (Spanish)",
             url = "https://www.textos.info/catalogo.atom",
         },
