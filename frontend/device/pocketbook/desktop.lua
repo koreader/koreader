@@ -79,7 +79,7 @@ end
 
 function Desktop.installIcon(root)
     local path = root .. "/system/config/desktop/view.json"
-    local backup, tmp = path .. ".koreader.bak", path .. ".koreader.tmp"
+    local backup = path .. ".koreader.bak"
     -- A backup also marks a previous install, even if the user later removed the icon.
     if util.pathExists(backup) then return end
     local attr = lfs.symlinkattributes(path)
@@ -96,8 +96,10 @@ function Desktop.installIcon(root)
         return
     end
 
-    -- Save the original before replacing the live menu. Check for concurrent edits.
+    -- Use a fresh name so an interrupted write can't block the next attempt.
+    local tmp = path .. ".koreader." .. require("random").uuid() .. ".tmp"
     assert(writeNew(tmp, updated))
+    -- Save the original before replacing the live menu. Check for concurrent edits.
     local ok, err = writeNew(backup, original)
     if not ok then
         os.remove(tmp)

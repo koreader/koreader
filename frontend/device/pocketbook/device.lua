@@ -517,14 +517,17 @@ end
 function PocketBook:UIManagerReady(uimgr)
     UIManager = uimgr
 
-    -- On first launch or after an update, let the UI paint before syncing the menu.
-    local Version = require("version")
-    if Version.last_version and Version.last_version ~= Version:getCurrentRevision() then
+    -- version.log is updated before the UI starts. Record the check only after it
+    -- runs so an interrupted startup doesn't skip it on the next launch.
+    local revision = require("version"):getCurrentRevision()
+    if revision and G_reader_settings:readSetting("pocketbook_desktop_revision") ~= revision then
         UIManager:tickAfterNext(function()
             local ok, err = pcall(function()
                 require("device/pocketbook/desktop").installIcon(self.home_dir)
             end)
-            if not ok then
+            if ok then
+                G_reader_settings:saveSetting("pocketbook_desktop_revision", revision)
+            else
                 logger.warn("PocketBook: error updating the Applications menu:", err)
             end
         end)

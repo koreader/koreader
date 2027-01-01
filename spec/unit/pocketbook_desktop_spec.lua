@@ -1,5 +1,5 @@
 describe("PocketBook Applications menu", function()
-    local Desktop, ffiUtil, rapidjson, util
+    local Desktop, ffiUtil, lfs, rapidjson, util
     local root, path, backup
     local original = [[{
         "version": "8",
@@ -14,6 +14,7 @@ describe("PocketBook Applications menu", function()
         require("commonrequire")
         Desktop = require("device/pocketbook/desktop")
         ffiUtil = require("ffi/util")
+        lfs = require("libs/libkoreader-lfs")
         rapidjson = require("rapidjson")
         util = require("util")
     end)
@@ -35,7 +36,7 @@ describe("PocketBook Applications menu", function()
         ffiUtil.purgeDir(root)
     end)
 
-    it("only checks the menu on the first launch of a revision", function()
+    it("retries an interrupted startup, then skips the menu for the rest of the revision", function()
         local inkview = package.loaded["ffi/inkview"]
         package.replace("ffi/inkview", { GetDeviceModel = function() return "PB710" end })
         local device = require("device/pocketbook/device")
@@ -43,17 +44,20 @@ describe("PocketBook Applications menu", function()
         package.unload("device/pocketbook/device")
         device.home_dir = root
 
-        local Version = require("version")
-        local previous = Version.last_version
-        local uimgr = { tickAfterNext = function(_, action) action() end }
-        Version.last_version = Version:getCurrentRevision()
+        local pending
+        local uimgr = { tickAfterNext = function(_, action) pending = action end }
+        -- The first process exits after recording the version, before the next UI tick.
         device:UIManagerReady(uimgr)
-        local unchanged = util.readFromFile(path)
-        Version.last_version = "previous build"
+        assert.is_function(pending)
+        pending = nil
         device:UIManagerReady(uimgr)
-        Version.last_version = previous
-        assert.are.equal(original, unchanged)
+        assert.is_function(pending)
+        pending()
         assert.are.equal(original, util.readFromFile(backup))
+        pending = nil
+        device:UIManagerReady(uimgr)
+        assert.is_nil(pending)
+        G_reader_settings:delSetting("pocketbook_desktop_revision")
     end)
 
     it("adds the launcher and both icons to General once and saves the original menu", function()
@@ -143,8 +147,11 @@ describe("PocketBook Applications menu", function()
             assert.is_false(ok)
             assert.matches("read%-only", err)
             assert.are.equal(original, util.readFromFile(path))
-            assert.is_false(util.pathExists(path .. ".koreader.tmp"))
-            assert.is_false(util.pathExists(backup))
+            for name in lfs.dir(root .. "/system/config/desktop") do
+                if name ~= "." and name ~= ".." then
+                    assert.are.equal("view.json", name)
+                end
+            end
         end
     end)
 end)
