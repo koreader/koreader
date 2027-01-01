@@ -537,6 +537,7 @@ function Screensaver:show()
                 widget_settings.file_do_cache = false
             end
             widget_settings.alpha = true
+            widget_settings.keep_background_in_nightmode = not self:withBackground()
         end -- set cover or file
         if G_reader_settings:isTrue("screensaver_rotate_auto_for_best_fit") then
             local angle = rotation_mode == 3 and 180 or 0 -- match mode if possible
