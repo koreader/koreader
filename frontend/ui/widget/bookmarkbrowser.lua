@@ -617,7 +617,8 @@ function BookmarkBrowser:getItemTable()
             local num = annotations_nb + 1
             local book_item_table = {}
             for i = 1, annotations_nb do
-                local a = book.annotations[self.is_reverse_sorting and num - i or i]
+                local anno_idx = self.is_reverse_sorting and num - i or i
+                local a = book.annotations[anno_idx]
                 local a_type = getBookmarkType(a)
                 if no_filter or self:doesBookmarkMatch(a, a_type) then
                     bookmark_idx = bookmark_idx + 1
@@ -640,7 +641,7 @@ function BookmarkBrowser:getItemTable()
                         type             = a_type,
                         bookmark_idx     = bookmark_idx,
                         book_idx         = book_item_table_idx,
-                        anno_idx         = i,
+                        anno_idx         = anno_idx,
                     }
                     item.text = self:getItemText(item)
                     if self.is_single then
