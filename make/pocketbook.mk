@@ -14,6 +14,8 @@ update-prepare: all
 	mkdir -p $(INSTALL_DIR)/system/bin
 	$(SYMLINK) $(POCKETBOOK_DIR)/koreader.app $(INSTALL_DIR)/applications/
 	$(SYMLINK) $(POCKETBOOK_DIR)/system_koreader.app $(INSTALL_DIR)/system/bin/koreader.app
+	# Keep both desktop icons in KOReader's own directory, including on OTA updates.
+	$(SYMLINK) $(POCKETBOOK_DIR)/koreader.bmp $(POCKETBOOK_DIR)/koreader_f.bmp $(INSTALL_DIR)/koreader/
 	$(SYMLINK) $(INSTALL_DIR)/koreader $(INSTALL_DIR)/applications/
 
 update-zip: update-prepare
