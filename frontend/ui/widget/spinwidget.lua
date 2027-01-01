@@ -38,7 +38,6 @@ local SpinWidget = FocusManager:extend{
     ok_always_enabled = false, -- set to true to enable OK button for unchanged value
     cancel_callback = nil,
     callback = nil,
-    value_updated_callback = nil, -- called with the new value each time it's changed, before it's applied
     close_callback = nil,
     keep_shown_on_apply = false,
     -- Set this to add upper default button that restores number to its default value
@@ -112,9 +111,6 @@ function SpinWidget:update(numberpicker_value, numberpicker_value_index)
         wrap = self.wrap,
         picker_updated_callback = function(value, value_index)
             self:update(value, value_index)
-            if self.value_updated_callback then
-                self.value_updated_callback(value, value_index)
-            end
         end,
         unit = self.unit,
     }
