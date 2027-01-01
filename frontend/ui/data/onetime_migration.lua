@@ -12,7 +12,7 @@ local util = require("util")
 local _ = require("gettext")
 
 -- Date at which the last migration snippet was added
-local CURRENT_MIGRATION_DATE = 20260804
+local CURRENT_MIGRATION_DATE = 20261214
 
 -- Retrieve the date of the previous migration, if any
 local last_migration_date = G_reader_settings:readSetting("last_migration_date", 0)
@@ -1030,6 +1030,44 @@ end
 if last_migration_date < 20260804 then
     logger.info("Performing one-time migration for 20260804")
     ffiUtil.purgeDir(DataStorage:getDataDir() .. "/frontend/apps/cloudstorage")
+end
+
+-- 20261214, OPDS, add Fireside Folio to existing catalog lists
+-- https://github.com/koreader/koreader/pull/16556
+if last_migration_date < 20261214 then
+    logger.info("Performing one-time migration for 20261214")
+
+    local settings = LuaSettings:open(DataStorage:getSettingsDir() .. "/opds.lua")
+    local servers = settings:readSetting("servers")
+    -- Leave alone a list the user emptied on purpose
+    if servers and #servers > 0 then
+        -- Check if the user hadn't already added it (the public catalog or a personal link)
+        local found = false
+        local archive_id
+        for i, server in ipairs(servers) do
+            if server.url and server.url:find("firesidefolio.com", 1, true) then
+                found = true
+            elseif server.url == "https://bookserver.archive.org/" or server.url == "https://bookserver.archive.org" then
+                archive_id = i
+            end
+        end
+
+        if not found then
+            local fireside_folio = {
+                title = "Fireside Folio",
+                url = "https://firesidefolio.com/opds/catalog/v2",
+            }
+
+            -- Insert it at the same position as on stock installs, if possible
+            if archive_id then
+                table.insert(servers, archive_id + 1, fireside_folio)
+            else
+                table.insert(servers, fireside_folio)
+            end
+            settings:saveSetting("servers", servers)
+            settings:flush()
+        end
+    end
 end
 
 -- We're done, store the current migration date
