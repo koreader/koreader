@@ -1,6 +1,4 @@
-local CanvasContext = require("document/canvascontext")
 local Device = require("device")
-local Event = require("ui/event")
 local SpinWidget = require("ui/widget/spinwidget")
 local UIManager = require("ui/uimanager")
 local _ = require("gettext")
@@ -12,9 +10,9 @@ local function getSaturation()
 end
 
 local function applySaturation(value)
-    if CanvasContext.color_saturation ~= value / 100 then
-        CanvasContext:setColorSaturation(value / 100)
-        UIManager:broadcastEvent(Event:new("ColorRenderingUpdate"))
+    if Screen.color_saturation ~= value / 100 then
+        Screen:setColorSaturation(value / 100)
+        UIManager:setDirty("all", "partial")
     end
 end
 
@@ -22,13 +20,13 @@ return {
     text_func = function()
         return T(_("Color saturation: %1 %"), getSaturation())
     end,
-    help_text = _([[Adjust the color saturation of images in books.
+    help_text = _([[Adjust the color saturation of everything that's shown on the screen: books, covers, menus…
 0 % is grayscale, 100 % keeps the original colors, and higher values increase color intensity.
 In PDF, DjVu and comics, this is applied on top of the document's own saturation setting.]]),
     enabled_func = Screen.isColorEnabled,
     keep_menu_open = true,
     callback = function(touchmenu_instance)
-        -- Close the menu, so that the changes can be seen on the page
+        -- Close the menu, so that the changes can be seen
         touchmenu_instance:closeMenu()
         local widget = SpinWidget:new{
             title_text = _("Color saturation"),
