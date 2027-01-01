@@ -1,7 +1,9 @@
 local BD = require("ui/bidi")
 local Device = require("device")
 local Event = require("ui/event")
+local Geom = require("ui/geometry")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local Size = require("ui/size")
 local UIManager = require("ui/uimanager")
 local bit = require("bit")
 local logger = require("logger")
@@ -331,10 +333,36 @@ local function canFastRepaint(item)
     return item.getFocusIndicatorRegion and item.repaintFocusIndicator
 end
 
+-- How far a focus border can grow outside an item's dimen: FrameContainer's default focus border
+-- makes its frame grow by up to twice its size, towards the right and bottom.
+local FOCUS_BORDER_MARGIN = Size.border.window * 4
+
+-- The region covering both items, with room for focus borders spilling out of their dimen.
+-- Returns nil if we can't tell where the items are.
+local function getFocusChangeRegion(prev_item, next_item)
+    local prev_dimen = prev_item.dimen
+    local next_dimen = next_item.dimen
+    if not (prev_dimen and next_dimen)
+            or prev_dimen.w <= 0 or prev_dimen.h <= 0
+            or next_dimen.w <= 0 or next_dimen.h <= 0 then
+        return nil
+    end
+    local x1 = math.max(math.min(prev_dimen.x, next_dimen.x) - FOCUS_BORDER_MARGIN, 0)
+    local y1 = math.max(math.min(prev_dimen.y, next_dimen.y) - FOCUS_BORDER_MARGIN, 0)
+    local x2 = math.min(math.max(prev_dimen.x + prev_dimen.w, next_dimen.x + next_dimen.w) + FOCUS_BORDER_MARGIN,
+                        Screen:getWidth())
+    local y2 = math.min(math.max(prev_dimen.y + prev_dimen.h, next_dimen.y + next_dimen.h) + FOCUS_BORDER_MARGIN,
+                        Screen:getHeight())
+    if x2 <= x1 or y2 <= y1 then
+        return nil
+    end
+    return Geom:new{ x = x1, y = y1, w = x2 - x1, h = y2 - y1 }
+end
+
 --- Repaint after focus moved from one item to another.
 --- When both items can paint their focus indicator on their own, we paint and refresh
 --- only those two indicators; otherwise we let the parent repaint it all.
---- A fast repaint does not count toward a flashing eink refresh.
+--- Neither a fast nor a ui refresh counts toward a flashing eink refresh.
 function FocusManager:_repaintFocusChange(prev_item, next_item)
     local parent = self.show_parent or self
     -- Painting outside UIManager's paint-pass skips Screen:beforePaint(), which is
@@ -353,10 +381,12 @@ function FocusManager:_repaintFocusChange(prev_item, next_item)
             return
         end
     end
-    -- We have to repaint the widget whole. We don't narrow the refresh here: a focus
-    -- border may grow outside the item's dimen (FrameContainer widens its own on focus),
-    -- and we have no way to tell how far.
-    UIManager:setDirty(parent, "fast")
+    -- We have to repaint the widget whole, unless we can exclusively refresh the area around the two items.
+    -- That refresh is "ui" rather than "fast": "fast" is lossy (i.e., any-shade -> B&W), which on some devices
+    -- (e.g., Kindle PW5) quantises every grey in the region (e.g., disabled text, separators or underlines).
+    -- The region is padded, because a focus border may grow outside the item's dimen (FrameContainer widens
+    -- its own on focus). If we can't tell where the items are, the region is nil and parent is refreshed whole.
+    UIManager:setDirty(parent, "ui", getFocusChangeRegion(prev_item, next_item))
 end
 
 function FocusManager:onPhysicalKeyboardConnected()
@@ -466,7 +496,7 @@ function FocusManager:moveFocusTo(x, y, focus_flags)
                     self:_repaintFocusChange(unfocused_item, target_item)
                 else
                     -- We did not unfocus a single item, so there is nothing to narrow to.
-                    UIManager:setDirty(self.show_parent or self, "fast")
+                    UIManager:setDirty(self.show_parent or self, "ui") -- "ui", same reason as _repaintFocusChange.
                 end
             end
         end
@@ -495,7 +525,8 @@ function FocusManager:unfocusAll(keep)
     local parent = self.show_parent or self
     local dimen = self.dimen
     local region = dimen and dimen.w > 0 and dimen.h > 0 and dimen:copy() or nil
-    UIManager:setDirty(parent, "fast", region)
+    -- "ui" rather than "fast", for the same reason as in _repaintFocusChange.
+    UIManager:setDirty(parent, "ui", region)
 end
 
 --- Go to the last valid item directly left or right of the current item.

@@ -397,6 +397,22 @@ function VirtualKey:onUnfocus()
     self[1].inner_bordersize = 0
 end
 
+-- Let FocusManager repaint and refresh just this key on focus changes, instead of the whole keyboard.
+-- The focus indicator is an inner border, drawn within the frame, so the frame's dimen is all we need to cover.
+function VirtualKey:getFocusIndicatorRegion()
+    return self[1].dimen and self[1].dimen:copy()
+end
+
+function VirtualKey:repaintFocusIndicator(bb)
+    local frame = self[1]
+    if not frame.dimen then
+        return false
+    end
+    -- The frame paints its own background, so there's nothing left over from the previous focus state to clear.
+    frame:paintTo(bb, frame.dimen.x, frame.dimen.y)
+    return true
+end
+
 function VirtualKey:onTapSelect(skip_flash)
     Device:performHapticFeedback("KEYBOARD_TAP")
     -- just in case it's not flipped to false on hold release where it's supposed to
