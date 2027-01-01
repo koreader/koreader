@@ -23,11 +23,16 @@ local used_metadata = {
     "last_modified",
     "size",
     "title",
+    "title_sort",
     "authors",
     "author_sort",
     "tags",
     "series",
-    "series_index"
+    "series_index",
+    "pubdate",
+    "publisher",
+    "rating",
+    "user_metadata",
 }
 
 -- The search metadata cache requires an even smaller subset
@@ -41,11 +46,46 @@ local search_used_metadata = {
     "series_index"
 }
 
+-- what calibre needs to use a custom column it reads back: it breaks on some of them without these
+local used_column_metadata = {
+    "datatype",
+    "name",
+    "is_custom",
+    "is_multiple",
+    "is_multiple2",
+    "display",
+    "#value#",
+    "#extra#",
+}
+
+-- Calibre describes every custom column in every book, set or not. That's most of a big metadata
+-- file, so only keep the columns that are set for this book.
+local function slimColumns(columns)
+    local function isSet(value)
+        -- false is a value: a Yes/No column set to No
+        return value ~= nil and value ~= rapidjson.null and not (type(value) == "table" and #value == 0)
+    end
+    local slim_columns = rapidjson.object({})
+    for name, column in pairs(type(columns) == "table" and columns or {}) do
+        if type(column) == "table" and isSet(column["#value#"]) then
+            slim_columns[name] = rapidjson.object({})
+            for _, k in ipairs(used_column_metadata) do
+                slim_columns[name][k] = column[k]
+            end
+        end
+    end
+    return slim_columns
+end
+
 local function slim(book, is_search)
     local slim_book = rapidjson.object({})
     for _, k in ipairs(is_search and search_used_metadata or used_metadata) do
         if k == "tags" or k == "authors" then
-            slim_book[k] = book[k] or rapidjson.array({})
+            -- an empty list may have been saved as an object
+            local list = book[k]
+            slim_book[k] = type(list) == "table" and #list > 0 and list or rapidjson.array({})
+        elseif k == "user_metadata" then
+            slim_book[k] = slimColumns(book[k]) -- never null: calibre skips the whole book if it is
         else
             slim_book[k] = book[k] or rapidjson.null
         end
@@ -71,8 +111,42 @@ local function findCalibreFiles(dir)
     return ok_meta, ok_drive, file_meta, file_drive
 end
 
+-- Loads and slims the books one by one: the whole file can take too much memory at once.
+-- Calibre and rapidjson.dump both indent it, so a book ends at the "}" aligned with its "{"
+-- (line breaks in strings are escaped). Returns nil if the file isn't laid out like that.
+local function loadBooks(path)
+    local file = io.open(path, "r")
+    if not file then return end
+    local books = rapidjson.array({})
+    local nextLine = file:lines()
+    local complete = false
+    local is_list = nextLine() == "["
+    local line = nextLine()
+    local book_start = is_list and line and line:match("^ +{$")
+    if book_start then
+        local book_end = book_start:gsub("{", "}")
+        local book_end_comma = book_end .. ","
+        while line == book_start do
+            local lines = {}
+            repeat
+                table.insert(lines, line)
+                line = nextLine()
+            until not line or line == book_end or line == book_end_comma
+            table.insert(lines, "}")
+            local book = line and rapidjson.decode(table.concat(lines, "\n"))
+            if not book then break end
+            table.insert(books, slim(book))
+            complete = line == book_end
+            line = nextLine()
+        end
+        complete = complete and line == "]"
+    end
+    file:close()
+    return complete and books or nil
+end
+
 -- Keeps new_books across connects, so a connect interrupted before calibre read all the books
--- resumes. Not a field of the entries: rapidjson.load_calibre only keeps the known keys.
+-- resumes. Not a field of the entries: slim() only keeps the known keys.
 local NEW_BOOKS_FILE = ".new_books.koreader"
 
 local CalibreMetadata = {
@@ -114,7 +188,7 @@ function CalibreMetadata:saveDeviceInfo(arg)
 end
 
 -- loads books' metadata from JSON file
-function CalibreMetadata:loadBookList()
+function CalibreMetadata:loadBookList(is_search)
     local attr = lfs.attributes(self.metadata)
     if not attr then
         logger.warn("Unable to get file attributes from JSON file:", self.metadata)
@@ -125,7 +199,14 @@ function CalibreMetadata:loadBookList()
         logger.warn("File is invalid", self.metadata)
         return rapidjson.array({})
     end
-    local books, err = rapidjson.load_calibre(self.metadata)
+    local books = not is_search and loadBooks(self.metadata)
+    if books then
+        return books
+    end
+    -- Fast and light on memory, but it only keeps the fields a search needs (not author_sort,
+    -- title_sort, custom columns...), and what it drops is lost when we write the file back.
+    local err
+    books, err = rapidjson.load_calibre(self.metadata)
     if not books then
         logger.warn(string.format("Unable to load library from json file %s: \n%s",
             self.metadata, err))
@@ -319,7 +400,7 @@ function CalibreMetadata:init(dir, is_search)
     end
     self.metadata = file_meta
     if ok_meta then
-        self.books = self:loadBookList()
+        self.books = self:loadBookList(is_search)
     elseif is_search then
         -- no metadata to search
         return false
