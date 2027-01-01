@@ -147,27 +147,39 @@ function CalibreWireless:init()
     self.calibre = {}
 end
 
-local function find_calibre_server()
+-- Returns every server that answered, so that the caller doesn't just pick the fastest one.
+local function find_calibre_servers()
     local socket = require("socket")
     local udp = socket.udp4()
     udp:setoption("broadcast", true)
     udp:setsockname("*", COMPANION_PORT)
-    udp:settimeout(3)
+    local servers = {}
     for _, port in ipairs(BROADCAST_PORTS) do
         -- broadcast anything to calibre ports and listen to the reply
+        udp:settimeout(3)
         local _, err = udp:sendto("hello", "255.255.255.255", port)
         if not err then
+            local seen = {}
             local dgram, host = udp:receivefrom()
-            if dgram and host then
+            -- keep listening for a moment, in case more than one server answers
+            udp:settimeout(1)
+            while dgram and host do
                 -- replied diagram has greet message from calibre and calibre hostname
                 -- calibre opds port and calibre socket port we will later connect to
-                local _, _, replied_port = dgram:match("calibre wireless device client %(on (.-)%);(%d+),(%d+)$")
-                udp:close()
-                return host, replied_port
+                local name, _, replied_port = dgram:match("calibre wireless device client %(on (.-)%);(%d+),(%d+)$")
+                if replied_port and not seen[host .. ":" .. replied_port] then
+                    seen[host .. ":" .. replied_port] = true
+                    table.insert(servers, { host = host, port = replied_port, name = name })
+                end
+                dgram, host = udp:receivefrom()
+            end
+            if #servers > 0 then
+                break
             end
         end
     end
     udp:close()
+    return servers
 end
 
 local function check_host_port(host, port)
@@ -290,14 +302,36 @@ function CalibreWireless:connect()
     else
         logger.info("calibre: searching for a server")
         Trapper:info(_("Searching for a calibre server… (tap to cancel)"))
-        ok, host, port = Trapper:dismissableRunInSubprocess(find_calibre_server)
+        local servers
+        ok, servers = Trapper:dismissableRunInSubprocess(find_calibre_servers)
         if not ok then
             -- Canceled.
             return
         end
-        if not host or not port then
+        if type(servers) ~= "table" or #servers == 0 then
             Trapper:info(_("Couldn't discover a calibre instance on the local network"))
             return
+        end
+        if #servers > 1 then
+            -- Anyone on the network can answer, so don't guess.
+            local list = {}
+            for _, server in ipairs(servers) do
+                table.insert(list, BD.ltr(T("%1:%2", server.host, server.port)))
+            end
+            Trapper:info(T(_("More than one calibre server answered:\n%1\n\nSet the server address manually."), table.concat(list, "\n")))
+            return
+        end
+        host, port = servers[1].host, servers[1].port
+        -- Ask before connecting to a server we haven't connected to before.
+        local known = G_reader_settings:readSetting("calibre_wireless_known_server")
+        if not (known and known.address == host and known.port == port) then
+            local question = T(_("Found calibre server \"%1\" at %2.\n\nConnect to it?"),
+                servers[1].name or "", BD.ltr(T("%1:%2", host, port)))
+            if not Trapper:confirm(question, _("Cancel"), _("Connect")) then
+                Trapper:clear()
+                return
+            end
+            G_reader_settings:saveSetting("calibre_wireless_known_server", { address = host, port = port })
         end
         address_type = "discovered"
     end
