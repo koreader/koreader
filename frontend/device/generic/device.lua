@@ -363,6 +363,11 @@ function Device:init()
         self.screen:setRotationMode(rotation_mode)
     end
 
+    -- Color saturation
+    if self:hasColorScreen() and self.screen.setColorSaturation then
+        self.screen:setColorSaturation(G_reader_settings:readSetting("color_saturation", 100) / 100)
+    end
+
     -- Dithering
     if self:hasEinkScreen() then
         self.screen:setupDithering()
