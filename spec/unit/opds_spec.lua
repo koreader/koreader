@@ -867,6 +867,28 @@ describe("OPDS module", function()
                 end)
             end)
 
+            it("should only store the sync marker for catalogs without download failures", function()
+                local comics = { url = "comics", title = "Comics" }
+                local ebooks = { url = "ebooks", title = "Ebooks", last_download = "old" }
+                local browser = OPDSBrowser:extend{
+                    _manager = {},
+                    sync_pending_last_download = {
+                        comics = { server = comics, href = "new-comic" },
+                        ebooks = { server = ebooks, href = "new-ebook" },
+                    },
+                }
+                browser:updateSyncLastDownloads({ ebooks = true })
+                assert.are.same("new-comic", comics.last_download)
+                assert.are.same("old", ebooks.last_download)
+                assert.is_nil(browser.sync_pending_last_download.comics)
+                assert.is_not_nil(browser.sync_pending_last_download.ebooks)
+                assert.is_true(browser._manager.updated)
+                -- A later successful sync stores the kept marker.
+                browser:updateSyncLastDownloads()
+                assert.are.same("new-ebook", ebooks.last_download)
+                assert.is_nil(browser.sync_pending_last_download.ebooks)
+            end)
+
             it("should prefer a catalog sync folder and fall back to the default sync folder", function()
                 local browser = OPDSBrowser:extend{
                     settings = {
