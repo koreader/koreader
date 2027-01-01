@@ -119,6 +119,39 @@ describe("Readersearch module", function()
             end
             assert.are.equal(13, count)
         end)
+        it("should tell a cancelled search from one with no results", function()
+            local Trapper = require("ui/trapper")
+            stub(Trapper, "dismissableRunInSubprocess", function(_, _, info)
+                info.invisible = nil -- as if the message had been shown
+                info:onTapDismiss()
+                return false
+            end)
+            rolling:onGotoPage(10)
+            local words, cancelled
+            Trapper:wrap(function()
+                words, cancelled = search:searchFromCurrent("Verona", 0)
+            end)
+            Trapper.dismissableRunInSubprocess:revert()
+            assert.is_nil(words)
+            assert.is_true(cancelled)
+        end)
+        it("should search in-process if the subprocess can't be started", function()
+            local Trapper = require("ui/trapper")
+            local tried
+            stub(Trapper, "dismissableRunInSubprocess", function()
+                tried = true
+                return false
+            end)
+            rolling:onGotoPage(10)
+            local words, cancelled
+            Trapper:wrap(function()
+                words, cancelled = search:searchFromCurrent("Verona", 0)
+            end)
+            Trapper.dismissableRunInSubprocess:revert()
+            assert.is_true(tried)
+            assert.truthy(words)
+            assert.falsy(cancelled)
+        end)
     end)
 
     describe("search API for PDF documents", function()
