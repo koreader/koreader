@@ -894,7 +894,7 @@ function FileManagerMenu:getShowFilterMenuTable()
     local statuses = BookList.getBookStatuses(true)
     local sub_item_table = {
         {
-            text = BookList.getBookStatusString("all"):lower(),
+            text = BookList.getBookStatusString("all"),
             checked_func = function()
                 return FileChooser.show_filter.status == nil
             end,
@@ -908,7 +908,7 @@ function FileManagerMenu:getShowFilterMenuTable()
     }
     for _, v in ipairs(statuses) do
         table.insert(sub_item_table, {
-            text = BookList.getBookStatusString(v):lower(),
+            text = BookList.getBookStatusString(v),
             checked_func = function()
                 return FileChooser.show_filter.status and FileChooser.show_filter.status[v]
             end,
@@ -927,11 +927,11 @@ function FileManagerMenu:getShowFilterMenuTable()
         text_func = function()
             local text
             if FileChooser.show_filter.status == nil then
-                text = BookList.getBookStatusString("all"):lower()
+                text = BookList.getBookStatusValue("all")
             else
                 for _, v in ipairs(statuses) do
                     if FileChooser.show_filter.status[v] then
-                        local status_string = BookList.getBookStatusString(v):lower()
+                        local status_string = BookList.getBookStatusValue(v)
                         text = text and text .. ", " .. status_string or status_string
                     end
                 end
