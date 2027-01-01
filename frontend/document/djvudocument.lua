@@ -1,6 +1,7 @@
 local Blitbuffer = require("ffi/blitbuffer")
 local Document = require("document/document")
 local DrawContext = require("ffi/drawcontext")
+local logger = require("logger")
 
 local DjvuDocument = Document:extend{
     _document = false,
@@ -149,7 +150,12 @@ local function setLineBbox(line_tbl)
 end
 
 function DjvuDocument:getPageTextBoxes(pageno)
-    local page_text = self._document:getPageText(pageno)
+    -- This throws a "table overflow" error on pages without a text layer.
+    local ok, page_text = pcall(self._document.getPageText, self._document, pageno)
+    if not ok then
+        logger.dbg("DjvuDocument: no text on page", pageno, page_text)
+        return {}
+    end
     -- DjVu text layers can be nested (page -> columns -> regions -> paragraphs -> lines -> words).
     -- Flatten them into an array of lines, each an array of word boxes { x0, y0, x1, y1, word }.
     local lines = {}
@@ -202,6 +208,10 @@ end
 
 function DjvuDocument:getTextBoxes(pageno)
     return self.koptinterface:getTextBoxes(self, pageno)
+end
+
+function DjvuDocument:getDisplayedTextBoxes(pageno)
+    return self.koptinterface:getDisplayedTextBoxes(self, pageno)
 end
 
 function DjvuDocument:getPanelFromPage(pageno, pos)
