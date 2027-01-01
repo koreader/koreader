@@ -2042,6 +2042,52 @@ function KindleScribeColorSoft:init()
     self.input.wacom_protocol = true
 end
 
+-- The native "Color Style" setting (Standard or Vivid) only changes the color lookup table used by the driver.
+local COLOR_TABLE_PARAMETER = "/sys/module/cfa/parameters/clut"
+local COLOR_TABLE_STANDARD = "/etc/clut/clut_standard.bin.gz"
+local COLOR_TABLE_VIVID = "/etc/clut/clut_vibrant.bin.gz"
+
+function KindleColorSoft:getColorTable()
+    local file = io.open(COLOR_TABLE_PARAMETER, "re")
+    if file then
+        local path = file:read("*l")
+        file:close()
+        return path
+    end
+end
+
+function KindleColorSoft:setColorTable(path)
+    if self:getColorTable() ~= path then
+        require("ffi/util").writeToSysfs(path, COLOR_TABLE_PARAMETER)
+    end
+    return self:getColorTable() == path
+end
+
+function KindleColorSoft:hasVividColors()
+    return self:getColorTable() == COLOR_TABLE_VIVID
+end
+
+function KindleColorSoft:setVividColors(toggle)
+    return self:setColorTable(toggle and COLOR_TABLE_VIVID or COLOR_TABLE_STANDARD)
+end
+
+function KindleColorSoft:setupVividColors()
+    self.orig_color_table = self:getColorTable()
+    if self.orig_color_table ~= COLOR_TABLE_STANDARD and self.orig_color_table ~= COLOR_TABLE_VIVID then
+        return
+    end
+    -- Never ask the driver to load a file that doesn't exist.
+    if lfs.attributes(COLOR_TABLE_STANDARD, "mode") ~= "file" or lfs.attributes(COLOR_TABLE_VIVID, "mode") ~= "file" then
+        return
+    end
+
+    self.canToggleVividColors = yes
+    -- Keep the native setting, until it's changed in KOReader.
+    if G_reader_settings:has("kindle_vivid_colors") then
+        self:setVividColors(G_reader_settings:isTrue("kindle_vivid_colors"))
+    end
+end
+
 function KindleColorSoft:init()
     self.screen = require("ffi/framebuffer_mxcfb"):new{device = self, debug = logger.dbg}
     self.powerd = require("device/kindle/powerd"):new{
@@ -2058,10 +2104,16 @@ function KindleColorSoft:init()
     self.screen:_MTK_ToggleFastMode(true)
 
     Kindle.init(self)
+
+    self:setupVividColors()
 end
 
 
 function KindleTouch:exit()
+    if self:canToggleVividColors() then
+        self:setColorTable(self.orig_color_table)
+    end
+
     if self:isMTK() then
         -- Disable the so-called "fast" mode
         self.screen:_MTK_ToggleFastMode(false)

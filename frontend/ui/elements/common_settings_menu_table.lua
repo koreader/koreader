@@ -313,6 +313,23 @@ end
 if Screen:isColorEnabled() or Screen:isColorScreen() then
     common_settings.color_rendering = dofile("frontend/ui/elements/screen_color_menu_table.lua")
 end
+if Device:canToggleVividColors() then
+    common_settings.vivid_colors = {
+        text = _("Vivid colors"),
+        help_text = _([[This is the same as the color style in the Kindle's own settings. It's restored when leaving KOReader.]]),
+        enabled_func = Screen.isColorEnabled,
+        checked_func = function()
+            return Device:hasVividColors()
+        end,
+        callback = function()
+            local vivid = not Device:hasVividColors()
+            if Device:setVividColors(vivid) then
+                G_reader_settings:saveSetting("kindle_vivid_colors", vivid)
+                UIManager:setDirty("all", "full")
+            end
+        end,
+    }
+end
 
 -- fullscreen toggle for supported devices
 if not Device:isAlwaysFullscreen() then

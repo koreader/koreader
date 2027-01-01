@@ -122,6 +122,7 @@ local Device = {
     canModifyFBInfo = no, -- some NTX boards do wonky things with the rotate flag after a FBIOPUT_VSCREENINFO ioctl
     canUseCBB = yes, -- The C BB maintains a 1:1 feature parity with the Lua BB, except that is has NO support for BB4, and limited support for BBRGB24
     hasColorScreen = no,
+    canToggleVividColors = no,
     hasBGRFrameBuffer = no,
     canImportFiles = no,
     canShareText = no,
