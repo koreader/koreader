@@ -15,7 +15,6 @@ local Mupdf = require("ffi/mupdf")
 
 local CanvasContext = {
     is_color_rendering_enabled = false,
-    color_saturation = 1.0,
     is_bgr = false,
 }
 
@@ -32,7 +31,6 @@ The following key is required for a device object:
     * getSize() -> Rect
     * scaleBySize(int) -> int
     * isColorEnabled() -> boolean
-* hasColorScreen: function() -> boolean
 ]]--
 function CanvasContext:init(device)
     self.device = device
@@ -53,9 +51,6 @@ function CanvasContext:init(device)
     self.isPocketBook = device.isPocketBook
     self.hasSystemFonts = device.hasSystemFonts
     self:setColorRenderingEnabled(device.screen:isColorEnabled())
-    if device:hasColorScreen() then
-        self:setColorSaturation(G_reader_settings:readSetting("color_saturation", 100) / 100)
-    end
 
     -- NOTE: At 32bpp, Kobo's fb is BGR, not RGB. Handle the conversion in MuPDF if needed.
     if device:hasBGRFrameBuffer() then
@@ -75,11 +70,6 @@ end
 
 function CanvasContext:setColorRenderingEnabled(val)
     self.is_color_rendering_enabled = val
-end
-
--- 0.0 is grayscale, 1.0 keeps the original colors, 2.0 is the maximum
-function CanvasContext:setColorSaturation(val)
-    self.color_saturation = val
 end
 
 function CanvasContext:getWidth()
