@@ -127,6 +127,7 @@ local Device = {
     canShareText = no,
     hasGSensor = no,
     isGSensorLocked = no,
+    followsSystemRotation = no, -- Android: the system rotates the screen, books' and FM's saved rotations are skipped
     canToggleMassStorage = no,
     canToggleChargingLED = no,
     _updateChargingLED = nil,
