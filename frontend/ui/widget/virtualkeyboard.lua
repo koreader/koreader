@@ -832,6 +832,7 @@ local VirtualKeyboard = FocusManager:extend{
         fa = "fa_keyboard",
         fr = "fr_keyboard",
         he = "he_keyboard",
+        hi = "hi_keyboard",
         hr = "hr_keyboard",
         hu = "hu_keyboard",
         ja = "ja_keyboard",
