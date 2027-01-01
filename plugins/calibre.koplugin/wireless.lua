@@ -4,6 +4,7 @@
 --]]
 
 local BD = require("ui/bidi")
+local BookList = require("ui/widget/booklist")
 local CalibreExtensions = require("extensions")
 local CalibreMetadata = require("metadata")
 local CalibreSearch = require("search")
@@ -774,6 +775,19 @@ function CalibreWireless:sendBook(arg)
                     timeout = 2,
                 })
                 CalibreMetadata:saveBookList()
+                -- Update book status
+                if G_reader_settings:isTrue("calibre_wireless_remove_complete") then
+                    if BookList.hasBookBeenOpened(filename) then
+                        local doc_settings = BookList.getDocSettings(filename)
+                        local summary = doc_settings:readSetting("summary")
+                        if summary.status == "complete" then
+                            summary.status = "reading"
+                            BookList.setBookInfoCacheProperty(filename, "status", "reading")
+                        end
+                        summary.modified = os.date("%Y-%m-%d", os.time())
+                        doc_settings:flush()
+                    end
+                end
                 updateDir(inbox_dir)
             end
             -- switch back to JSON data receiving mode
