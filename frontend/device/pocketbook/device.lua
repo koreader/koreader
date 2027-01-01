@@ -516,6 +516,22 @@ end
 
 function PocketBook:UIManagerReady(uimgr)
     UIManager = uimgr
+
+    -- version.log is updated before the UI starts. Record the check only after it
+    -- runs so an interrupted startup doesn't skip it on the next launch.
+    local revision = require("version"):getCurrentRevision()
+    if revision and G_reader_settings:readSetting("pocketbook_desktop_revision") ~= revision then
+        UIManager:tickAfterNext(function()
+            local ok, done = pcall(function()
+                return require("device/pocketbook/desktop").installIcon(self.home_dir)
+            end)
+            if not ok then
+                logger.warn("PocketBook: error updating the Applications menu:", done)
+            elseif done then
+                G_reader_settings:saveSetting("pocketbook_desktop_revision", revision)
+            end
+        end)
+    end
 end
 
 function PocketBook:setEventHandlers(uimgr)
