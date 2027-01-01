@@ -522,13 +522,13 @@ function PocketBook:UIManagerReady(uimgr)
     local revision = require("version"):getCurrentRevision()
     if revision and G_reader_settings:readSetting("pocketbook_desktop_revision") ~= revision then
         UIManager:tickAfterNext(function()
-            local ok, err = pcall(function()
-                require("device/pocketbook/desktop").installIcon(self.home_dir)
+            local ok, done = pcall(function()
+                return require("device/pocketbook/desktop").installIcon(self.home_dir)
             end)
-            if ok then
+            if not ok then
+                logger.warn("PocketBook: error updating the Applications menu:", done)
+            elseif done then
                 G_reader_settings:saveSetting("pocketbook_desktop_revision", revision)
-            else
-                logger.warn("PocketBook: error updating the Applications menu:", err)
             end
         end)
     end
