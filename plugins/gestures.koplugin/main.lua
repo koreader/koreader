@@ -1264,9 +1264,11 @@ function Gestures:setupGesture(ges)
     elseif ges == "spread_gesture" then
         ges_type = "spread"
         zone = zone_fullscreen
+        overrides = { "paging_spread" }
     elseif ges == "pinch_gesture" then
         ges_type = "pinch"
         zone = zone_fullscreen
+        overrides = { "paging_pinch" }
     elseif ges == "rotate_cw" then
         ges_type = "rotate"
         zone = zone_fullscreen
@@ -1284,6 +1286,24 @@ function Gestures:setupGesture(ges)
         local pan_release_gesture = ges.."_pan_release"
         self:registerGesture(pan_gesture, "pan", zone, overrides_swipe_pan, direction, distance)
         self:registerGesture(pan_release_gesture, "pan_release", zone, overrides_swipe_pan_release, direction, distance)
+    end
+    -- make zone to hide the live zoom of paged documents (ReaderZooming:pinchZoomMove) when pinch or spread has an action here
+    if ges_type == "pinch" or ges_type == "spread" then
+        local pan_type = ges_type == "pinch" and "inward_pan" or "outward_pan"
+        self.ui:registerTouchZones({
+            {
+                id = ges.."_pan",
+                ges = pan_type,
+                screen_zone = zone,
+                handler = function()
+                    local action_list = self.gestures[ges]
+                    if action_list ~= nil and Dispatcher:hasEnabledAction(action_list) then
+                        return true
+                    end
+                end,
+                overrides = { "paging_"..pan_type },
+            },
+        })
     end
 end
 
@@ -1319,7 +1339,10 @@ function Gestures:gestureAction(action, ges)
     end
     local action_list = self.gestures[action]
     if action_list == nil
-        or (ges.ges == "hold" and self.ignore_hold_corners) then
+        or (ges.ges == "hold" and self.ignore_hold_corners)
+        -- Leave pinch and spread to the reader (zoom in paged documents) when none of their actions can run here,
+        -- as with the default font size actions in a PDF
+        or ((ges.ges == "pinch" or ges.ges == "spread") and not Dispatcher:hasEnabledAction(action_list)) then
         return
     else
         self.ui:handleEvent(Event:new("HandledAsSwipe"))

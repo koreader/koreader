@@ -1486,6 +1486,19 @@ function Dispatcher:isActionEnabled(action)
     return not disabled
 end
 
+--- Returns true if at least one of the actions in settings can run here (see Dispatcher:isActionEnabled).
+function Dispatcher:hasEnabledAction(settings)
+    for k, v in Dispatcher.iter_func(settings) do
+        if type(k) == "number" then
+            k = v
+        end
+        if Dispatcher:isActionEnabled(settingsList[k]) then
+            return true
+        end
+    end
+    return false
+end
+
 function Dispatcher._showAsMenu(settings, exec_props, rename_callback, rename_hold_callback)
     local title = settings.settings.name
     local keep_open_on_apply = settings.settings.keep_open_on_apply
