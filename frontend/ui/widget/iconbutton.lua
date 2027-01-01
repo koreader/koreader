@@ -123,17 +123,25 @@ function IconButton:onTapIconButton()
 
         -- Highlight
         --
+        -- self.image.dimen is only set once the icon has been painted
+        -- (ImageWidget:paintTo); a tap that lands before that would crash
+        -- widgetInvert(), so skip the flash in that case.
+        local image_dimen = self.image.dimen
         self.image.invert = true
-        UIManager:widgetInvert(self.image, self.dimen.x + h_padding, self.dimen.y + self.padding_top)
-        UIManager:setDirty(nil, "fast", self.dimen)
+        if image_dimen then
+            UIManager:widgetInvert(self.image, self.dimen.x + h_padding, self.dimen.y + self.padding_top)
+            UIManager:setDirty(nil, "fast", self.dimen)
 
-        UIManager:forceRePaint()
-        UIManager:yieldToEPDC()
+            UIManager:forceRePaint()
+            UIManager:yieldToEPDC()
+        end
 
         -- Unhighlight
         --
         self.image.invert = false
-        UIManager:widgetInvert(self.image, self.dimen.x + h_padding, self.dimen.y + self.padding_top)
+        if image_dimen then
+            UIManager:widgetInvert(self.image, self.dimen.x + h_padding, self.dimen.y + self.padding_top)
+        end
 
         -- Callback
         --
