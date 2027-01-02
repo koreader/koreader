@@ -969,7 +969,7 @@ function FileManagerMenu:getSortingMenuTable()
     return {
         text_func = function()
             local collate = self.ui.file_chooser:getCollate()
-            return T(_("Sort by: %1"), collate.text)
+            return T(_("Sort by: %1"), collate.selected_text or collate.text)
         end,
         sub_item_table = sub_item_table,
     }

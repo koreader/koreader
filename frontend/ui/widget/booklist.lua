@@ -104,9 +104,11 @@ function BookList.compareSortTitles(a_sort, b_sort, a_str, b_str, compare_func)
     return compare_func(a_str, b_str)
 end
 
+-- text is the menu choice. selected_text follows "Sort by" in the parent menu.
 BookList.collates = {
     strcoll = {
-        text = _("name"),
+        text = C_("File sorting", "Name"),
+        selected_text = _("name"),
         menu_order = 10,
         can_collate_mixed = true,
         init_sort_func = function()
@@ -119,7 +121,8 @@ BookList.collates = {
         end,
     },
     natural = {
-        text = _("name (natural sorting)"),
+        text = _("Name (natural sorting)"),
+        selected_text = _("name (natural sorting)"),
         menu_order = 20,
         can_collate_mixed = true,
         init_sort_func = function(cache)
@@ -134,7 +137,8 @@ BookList.collates = {
         end,
     },
     access = {
-        text = _("last read date"),
+        text = _("Last read date"),
+        selected_text = _("last read date"),
         menu_order = 30,
         compares_names = false,
         can_collate_mixed = true,
@@ -148,7 +152,8 @@ BookList.collates = {
         end,
     },
     date = {
-        text = _("date modified"),
+        text = _("Date modified"),
+        selected_text = _("date modified"),
         menu_order = 40,
         compares_names = false,
         can_collate_mixed = true,
@@ -162,7 +167,8 @@ BookList.collates = {
         end,
     },
     size = {
-        text = _("size"),
+        text = _("Size"),
+        selected_text = _("size"),
         menu_order = 50,
         compares_names = false,
         init_sort_func = function()
@@ -172,7 +178,8 @@ BookList.collates = {
         end,
     },
     type = {
-        text = _("type"),
+        text = _("Type"),
+        selected_text = _("type"),
         menu_order = 60,
         init_sort_func = function()
             return function(a, b)
@@ -188,7 +195,8 @@ BookList.collates = {
         end,
     },
     percent_unopened_first = {
-        text = _("percent - unopened first"),
+        text = _("Percent - unopened first"),
+        selected_text = _("percent - unopened first"),
         menu_order = 70,
         init_sort_func = function()
             return function(a, b)
@@ -213,7 +221,8 @@ BookList.collates = {
         end,
     },
     percent_unopened_last = {
-        text = _("percent - unopened last"),
+        text = _("Percent - unopened last"),
+        selected_text = _("percent - unopened last"),
         menu_order = 80,
         init_sort_func = function()
             return function(a, b)
@@ -239,7 +248,8 @@ BookList.collates = {
     },
     percent_natural = {
         -- sort 90% > 50% > 0% > on hold > unopened > 100%, finished or abandoned
-        text = _("percent – unopened – finished or abandoned last"),
+        text = _("Percent – unopened – finished or abandoned last"),
+        selected_text = _("percent – unopened – finished or abandoned last"),
         menu_order = 90,
         init_sort_func = function(cache)
             local natsort
@@ -281,6 +291,7 @@ BookList.collates = {
     },
     title = {
         text = _("Title"),
+        selected_text = _("title"),
         menu_order = 100,
         item_func = function(item, ui)
             local doc_props = ui.bookinfo:getDocProps(item.path or item.file)
@@ -296,6 +307,7 @@ BookList.collates = {
     },
     authors = {
         text = _("Authors"),
+        selected_text = _("authors"),
         menu_order = 110,
         item_func = function(item, ui)
             local doc_props = ui.bookinfo:getDocProps(item.path or item.file)
@@ -315,6 +327,7 @@ BookList.collates = {
     },
     series = {
         text = _("Series"),
+        selected_text = _("series"),
         menu_order = 120,
         item_func = function(item, ui)
             local doc_props = ui.bookinfo:getDocProps(item.path or item.file)
@@ -338,6 +351,7 @@ BookList.collates = {
     },
     keywords = {
         text = _("Keywords"),
+        selected_text = _("keywords"),
         menu_order = 130,
         item_func = function(item, ui)
             local doc_props = ui.bookinfo:getDocProps(item.path or item.file)
@@ -356,7 +370,8 @@ BookList.collates = {
         end,
     },
     rating = {
-        text = _("rating"),
+        text = _("Rating"),
+        selected_text = _("rating"),
         menu_order = 140,
         item_func = function(item, ui)
             local file = item.path or item.file
