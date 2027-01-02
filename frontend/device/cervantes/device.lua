@@ -110,6 +110,12 @@ end
 function Cervantes:init()
     self.screen = require("ffi/framebuffer_mxcfb"):new{device = self, debug = logger.dbg, is_always_portrait = self.isAlwaysPortrait()}
 
+    -- Later Cervantes TouchLight revisions (e.g., E60672 / Nubico) share PCB ID 23
+    -- with the original 600x800 (167 DPI) model, but ship with a 758x1024 (212 DPI) HD Pearl panel.
+    if self.model == "CervantesTouchLight" and math.min(self.screen:getWidth(), self.screen:getHeight()) >= 758 then
+        self.display_dpi = 212
+    end
+
     -- Automagically set this so we never have to remember to do it manually ;p
     if self:hasNaturalLight() and self.frontlight_settings and self.frontlight_settings.frontlight_mixer then
         self.hasNaturalLightMixer = yes
