@@ -178,7 +178,10 @@ function Cervantes:initNetworkManager(NetworkMgr)
     function NetworkMgr:restoreWifiAsync()
         os.execute("./restore-wifi-async.sh")
     end
-    NetworkMgr.isWifiOn = NetworkMgr.sysfsWifiOn
+    -- On PCB ID 22/23, disable-wifi.sh intentionally keeps the `dhd` module loaded
+    -- (rmmod freezes the Wi-Fi subsystem), so /sys/class/net/eth0 remains present when
+    -- Wi-Fi is off. Check the Linux IFF_UP bit in sysfs flags instead of path existence.
+    NetworkMgr.isWifiOn = NetworkMgr.sysfsInterfaceUp
     NetworkMgr.isConnected = NetworkMgr.ifHasAnAddress
 end
 
