@@ -27,19 +27,19 @@ local strcoll = BookList.strcoll
 local CloudStorage = BookList:extend{
     collates = {
         strcoll = {
-            text = _("name"),
+            text = BookList.collates.strcoll.text,
             sort_func = BookList.getCollateSortFunc(),
         },
         natural = {
-            text = _("name (natural sorting)"),
+            text = BookList.collates.natural.text,
             sort_func = BookList.getCollateSortFunc("natural"),
         },
         type = {
-            text = _("type"),
+            text = BookList.collates.type.text,
             sort_func = BookList.getCollateSortFunc("type"),
         },
         size = {
-            text = _("size"),
+            text = BookList.collates.size.text,
             sort_func = function(a, b)
                 if a.filesize and b.filesize then
                     return a.filesize < b.filesize
@@ -48,7 +48,7 @@ local CloudStorage = BookList:extend{
             end,
         },
         date = {
-            text = _("date modified"),
+            text = BookList.collates.date.text,
             sort_func = function(a, b)
                 if a.modification and b.modification then
                     return a.modification > b.modification
@@ -620,7 +620,7 @@ function CloudStorage:showPlusCloudDialog()
                     end,
                 },
                 {
-                    text = T(_("Sort by: %1"), self.collates[self.collate].text),
+                    text = T(_("Sort by: %1"), BookList.collates[self.collate].selected_text),
                     callback = function()
                         UIManager:show(ButtonSelector:new{
                             width_factor = 0.5,
