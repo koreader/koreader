@@ -160,7 +160,7 @@ function filemanagerutil.genStatusButton(doc_settings_or_file, caller, caller_ca
     local status, setStatus = getStatusAction(doc_settings_or_file, caller_callback)
     return {
         id = "book_status",
-        text = T(_("Book status: %1"), BookList.getBookStatusString(status, false, true)) .. " ▾",
+        text = T(_("Book status: %1"), BookList.getBookStatusValue(status, true)) .. " ▾",
         callback = function()
             local ButtonSelector = require("ui/widget/buttonselector")
             local dimen = caller.file_dialog:getButtonById("book_status").dimen
