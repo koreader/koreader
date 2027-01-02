@@ -93,7 +93,7 @@ while read -r line; do
             # Old OTA.
             case "${asset[platform]}" in
                 kobo*) opts=('--manifest=koreader/ota/package.index') pats=('-x!koreader.png') ;;
-                pocketbook*) opts=('--manifest=applications/koreader/ota/package.index' '--manifest-transform=s/^/..\//') pats=('-x!system') ;;
+                pocketbook*) opts=('--manifest=applications/.koreader/ota/package.index' '--manifest-transform=s/^/..\//') pats=('-x!system') ;;
                 *) opts=() pats=() ;;
             esac
             release_make "${opts[@]}" "${stem}.targz" "${asset[file]}" "${pats[@]}"

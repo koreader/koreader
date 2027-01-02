@@ -13,6 +13,7 @@ OPTIONS:
     -m ENTRY, --manifest ENTRY   add a manifest ENTRY to the release
     --manifest-transform SCRIPT  transform manifest using sed SCRIPT
     --no-dereference             keep links
+    --rename SCRIPT              rename release entries using sed SCRIPT
     -o OPTS, --options OPTS      forward options to compressor
 "
 
@@ -54,7 +55,7 @@ else
     declare -r TAR=tar
 fi
 
-if ! opt=$(getopt -o '+de:hj:m:o:' --long 'debug,epoch:,help,jobs:,manifest:,manifest-transform:,no-dereference,options:' --name "$0" -- "$@"); then
+if ! opt=$(getopt -o '+de:hj:m:o:' --long 'debug,epoch:,help,jobs:,manifest:,manifest-transform:,no-dereference,options:,rename:' --name "$0" -- "$@"); then
     echo "${USAGE}"
     exit 1
 fi
@@ -68,6 +69,7 @@ manifest=''
 manifest_transform=''
 dereference=1
 options=()
+rename=''
 
 eval set -- "${opt}"
 while [[ $# -gt 0 ]]; do
@@ -101,6 +103,10 @@ while [[ $# -gt 0 ]]; do
         -o | --options)
             declare -a a="($2)"
             options+=("${a[@]}")
+            shift
+            ;;
+        --rename)
+            rename="$2"
             shift
             ;;
         --)
@@ -143,6 +149,18 @@ fi
 patterns=("$@")
 if [[ -n "${manifest}" ]]; then
     patterns+=("-x!${manifest}")
+fi
+
+# Note: patterns and manifest are given using the original
+# names, only what ends up in the release is renamed.
+if [[ -n "${rename}" ]]; then
+    if [[ -n "${input_archive}" ]]; then
+        echo "ERROR: renaming the entries of an input archive is not supported!" 1>&2
+        exit 2
+    fi
+    if [[ -n "${manifest}" ]]; then
+        manifest="$(sed -e "${rename}" <<<"${manifest}")"
+    fi
 fi
 
 # }}}
@@ -209,6 +227,7 @@ if [[ -n "${debug}" ]]; then
     echo "manifest transform  : ${manifest_transform}"
     echo "epoch               : ${epoch}"
     echo "options             : ${options[*]@Q}"
+    echo "rename              : ${rename}"
     echo "input archive       : ${input_archive@Q}"
     echo "input extractor     : ${input_extractor}"
     echo "patterns            : ${patterns[*]@Q}"
@@ -249,6 +268,20 @@ rev <"${tmpdir}/manifest" | cut -f3- -d' ' | rev >"${tmpdir}/paths"
 if grep '^(/|\.\./)' <"${tmpdir}/paths"; then
     echo "ERROR: ^ some paths are outside the current directory!"
     exit 2
+fi
+
+# Rename entries, keeping the original paths for fetching the contents.
+if [[ -n "${rename}" ]]; then
+    cp "${tmpdir}/paths" "${tmpdir}/paths.orig"
+    for f in manifest paths; do
+        "${ised[@]}" "${rename}" "${tmpdir}/${f}"
+        sort -o "${tmpdir}/${f}" "${tmpdir}/${f}"
+    done
+    if dups="$(uniq -d "${tmpdir}/paths")" && [[ -n "${dups}" ]]; then
+        printf '%s\n' "${dups}"
+        echo "ERROR: ^ some paths are not unique after renaming!"
+        exit 2
+    fi
 fi
 
 # Don't forget the archive's internal manifest, if requested.
@@ -313,8 +346,9 @@ if [[ -z "${input_archive}" ]]; then
     # fix permissions to ensure reproducibility.
     "${TAR}" --create --no-recursion \
         ${dereference:+--dereference --hard-dereference} \
-        --verbatim-files-from --files-from="${tmpdir}/paths" |
-        "${TAR}" --extract --directory="${tmpdir}/contents"
+        --verbatim-files-from --files-from="${tmpdir}/paths${rename:+.orig}" |
+        "${TAR}" --extract --directory="${tmpdir}/contents" \
+            ${rename:+"--transform=flags=r;${rename}"}
 fi
 
 cd "${tmpdir}/contents"

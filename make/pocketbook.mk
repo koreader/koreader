@@ -16,7 +16,11 @@ update-prepare: all
 	$(SYMLINK) $(POCKETBOOK_DIR)/system_koreader.app $(INSTALL_DIR)/system/bin/koreader.app
 	$(SYMLINK) $(INSTALL_DIR)/koreader $(INSTALL_DIR)/applications/
 
+# The release is built from `applications/koreader`, but installed to a
+# hidden `applications/.koreader` directory: PocketBook's library would
+# otherwise list our own files as books. Renaming when packaging (instead
+# of in the staging directory) keeps hidden files excluded as usual.
 update-zip: update-prepare
-	$(strip $(call mkupdate,--manifest-transform=/^system\//d $(PB_PACKAGE),applications/koreader)) applications system
+	$(strip $(call mkupdate,--manifest-transform=/^system\//d --rename=s:^applications/koreader/:applications/.koreader/: $(PB_PACKAGE),applications/koreader)) applications system
 
 update: update-zip

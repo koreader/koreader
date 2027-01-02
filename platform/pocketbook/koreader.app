@@ -7,8 +7,11 @@ export GLIBC_TUNABLES="${GLIBC_TUNABLES}${GLIBC_TUNABLES:+:}glibc.rtld.execstack
 export LC_ALL="en_US.UTF-8"
 
 UNPACK_DIR='/mnt/ext1'
-# KOReader's working directory.
-KOREADER_DIR="${UNPACK_DIR}/applications/koreader"
+# KOReader's working directory. It's hidden: PocketBook's library
+# would otherwise list our own files (fonts, licenses, logs…) as books.
+KOREADER_DIR="${UNPACK_DIR}/applications/.koreader"
+# Where it used to be.
+OLD_KOREADER_DIR="${UNPACK_DIR}/applications/koreader"
 
 # Relocalize ourselves to /tmp: this is used by KOReader to detect if the
 # original script has changed after an update (requiring a complete restart
@@ -80,6 +83,51 @@ ko_update_check() {
         sync
     fi
 }
+
+# Move everything in directory $1 that does not exist in directory $2 there.
+ko_merge_dir() {
+    for src in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [ -e "${src}" ] || [ -L "${src}" ] || continue
+        dst="$2/${src##*/}"
+        if [ ! -e "${dst}" ] && [ ! -L "${dst}" ]; then
+            mv "${src}" "${dst}" || KO_MERGE_FAILED=1
+        elif [ -d "${src}" ] && [ ! -L "${src}" ] && [ -d "${dst}" ]; then
+            # NOTE: must stay last, as `src` & `dst` are clobbered.
+            ko_merge_dir "${src}" "${dst}"
+        fi
+    done
+}
+
+# Migrate the user's files (settings, history, fonts, patches, plugins…)
+# after updating from a version using the old, visible, directory.
+ko_migrate_check() {
+    [ -d "${OLD_KOREADER_DIR}" ] || return 0
+    if [ ! -d "${KOREADER_DIR}" ]; then
+        mv "${OLD_KOREADER_DIR}" "${KOREADER_DIR}"
+        return
+    fi
+    "${KOREADER_DIR}/fbink" -q -y -7 -pmh "Migrating KOReader"
+    # Drop the previous install, so only the user's files are left (anything
+    # removed from KOReader since must not find its way to the new install).
+    if [ -f "${OLD_KOREADER_DIR}/ota/package.index" ]; then
+        # Keep each path intact, including spaces, and restrict cleanup to the old tree.
+        (cd "${UNPACK_DIR}" && sed -n 's,^\.\./,,; /^applications\/koreader\//{ /\/\.\.\//d; p; }' \
+            "${OLD_KOREADER_DIR}/ota/package.index" | tr '\n' '\0' | xargs -0 -r rm -f)
+        find "${OLD_KOREADER_DIR}" -depth -type d -exec rmdir {} \; 2>/dev/null
+    fi
+    # Files are moved, not copied: it's fast, does not need any free space,
+    # and can't leave a truncated file behind if interrupted. Whatever is
+    # already in the new install wins.
+    KO_MERGE_FAILED=0
+    [ ! -d "${OLD_KOREADER_DIR}" ] || ko_merge_dir "${OLD_KOREADER_DIR}" "${KOREADER_DIR}"
+    # Only get rid of the leftovers if nothing went wrong (we'll try again on next start otherwise).
+    if [ "${KO_MERGE_FAILED}" -eq 0 ]; then
+        rm -rf "${OLD_KOREADER_DIR}"
+    fi
+    unset KO_MERGE_FAILED
+    sync
+}
+ko_migrate_check
 
 # we're always starting from our working directory
 cd ${KOREADER_DIR} || exit
