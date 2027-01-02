@@ -7,6 +7,7 @@ local InfoMessage = require("ui/widget/infomessage")
 local LuaSettings = require("luasettings")
 local MultiConfirmBox = require("ui/widget/multiconfirmbox")
 local UIManager = require("ui/uimanager")
+local bit = require("bit")
 local ffi = require("ffi")
 local ffiutil = require("ffi/util")
 local logger = require("logger")
@@ -206,6 +207,21 @@ function NetworkMgr:restoreWifiAsync() end
 function NetworkMgr:sysfsWifiOn()
     -- Network interface directory only exists as long as the Wi-Fi module is loaded
     return util.pathExists("/sys/class/net/".. self.interface)
+end
+
+function NetworkMgr:sysfsInterfaceUp()
+    -- Read Linux netdevice flags (netdevice(7)) from sysfs and check bit 0 (IFF_UP).
+    -- Needed on devices whose Wi-Fi kernel module cannot be safely unloaded on disable,
+    -- so /sys/class/net/<interface> remains present even after `ifconfig <interface> down`.
+    -- Also returns false when the module is unloaded (flags file does not exist).
+    local out
+    local file = io.open("/sys/class/net/" .. self.interface .. "/flags", "re")
+    if file then
+        out = file:read("*l")
+        file:close()
+    end
+    local flags = out and tonumber(out) or 0
+    return bit.band(flags, 1) == 1
 end
 
 function NetworkMgr:sysfsCarrierConnected()
