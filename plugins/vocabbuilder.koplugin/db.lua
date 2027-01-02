@@ -33,7 +33,8 @@ local VOCABULARY_DB_SCHEMA = [[
 ]]
 
 local VocabularyBuilder = {
-    path = db_location
+    path = db_location,
+    revision = 0, -- incremented each time words are added or removed
 }
 
 function VocabularyBuilder:init()
@@ -299,6 +300,15 @@ function VocabularyBuilder:insertOrUpdate(entry)
     stmt:step()
     stmt:clearbind():reset()
     conn:close()
+    self.revision = self.revision + 1
+end
+
+-- Returns an array with all the saved words, and the forms they were saved from when different
+function VocabularyBuilder:selectAllWords()
+    local conn = SQ3.open(db_location)
+    local results = conn:exec("SELECT word FROM vocabulary UNION SELECT highlight FROM vocabulary WHERE highlight IS NOT NULL;")
+    conn:close()
+    return results and results[1] or {}
 end
 
 function VocabularyBuilder:hasWord(word)
@@ -403,6 +413,7 @@ function VocabularyBuilder:remove(item)
     stmt:clearbind():reset()
 
     conn:close()
+    self.revision = self.revision + 1
 end
 
 function VocabularyBuilder:resetProgress()
@@ -416,6 +427,7 @@ function VocabularyBuilder:purge()
     local conn = SQ3.open(db_location)
     conn:exec("DELETE FROM vocabulary; DELETE FROM title;")
     conn:close()
+    self.revision = self.revision + 1
 end
 
 function VocabularyBuilder.walCheckpoint()
@@ -527,6 +539,7 @@ function VocabularyBuilder.onSync(local_path, cached_path, income_path)
         logger.warn("Failed compacting vocab database:", errmsg)
     end
     conn:close()
+    VocabularyBuilder.revision = VocabularyBuilder.revision + 1
     -- The merge above went to the WAL, and stays there if someone else has the DB open:
     -- move it to the main file, as only that one is uploaded (and kept as the cached DB).
     return VocabularyBuilder.walCheckpoint()

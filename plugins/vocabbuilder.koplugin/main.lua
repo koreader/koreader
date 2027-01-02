@@ -45,6 +45,7 @@ local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local WordMarker = require("wordmarker")
 local util = require("util")
 local _ = require("gettext")
 local C_ = _.pgettext
@@ -114,7 +115,8 @@ function MenuDialog:setupPluginMenu()
     -- Switch text translations could be long
     local w1 = TextWidget.getTextWidth(_("Auto add new words"), face)
     local w2 = TextWidget.getTextWidth(_("Save context"), face)
-    local switch_guide_width = math.max(w1, w2)
+    local w3 = TextWidget.getTextWidth(_("Mark saved words in books"), face)
+    local switch_guide_width = math.max(w1, w2, w3)
     switch_guide_width = math.min(math.max(switch_guide_width, math.ceil(width*0.39)), math.ceil(width*0.61))
 
     local switch_width = width - switch_guide_width - Size.padding.fullscreen - Size.padding.default
@@ -153,6 +155,23 @@ function MenuDialog:setupPluginMenu()
     }
     self.context_switch:setPosition(settings.with_context and 2 or 1)
     self:mergeLayoutInVertical(self.context_switch)
+
+    self.mark_words_switch = ToggleSwitch:new{
+        width = switch_width,
+        default_value = 1,
+        name_text = nil,
+        event = "ChangeMarkWordsStatus",
+        args = {"off", "on"},
+        default_arg = "off",
+        toggle = { _("off"), _("on") },
+        values = {1, 2},
+        alternate = false,
+        enabled = true,
+        config = self,
+        readonly = self.readonly,
+    }
+    self.mark_words_switch:setPosition(settings.mark_words and 2 or 1)
+    self:mergeLayoutInVertical(self.mark_words_switch)
 
     local filter_button = {
         text = _("Filter books"),
@@ -323,6 +342,19 @@ function MenuDialog:setupPluginMenu()
                     HorizontalSpan:new{width = Size.padding.fullscreen},
                     self.context_switch,
                 },
+                VerticalSpan:new{ width = Size.padding.default},
+                HorizontalGroup:new{
+                    RightContainer:new{
+                        dimen = Geom:new{w = switch_guide_width, h = switch:getSize().h},
+                        TextWidget:new{
+                            text = _("Mark saved words in books"),
+                            face = face,
+                            max_width = switch_guide_width
+                        }
+                    },
+                    HorizontalSpan:new{width = Size.padding.fullscreen},
+                    self.mark_words_switch,
+                },
                 VerticalSpan:new{ width = Size.padding.large},
                 LineWidget:new{
                     background = Blitbuffer.COLOR_GRAY,
@@ -460,6 +492,10 @@ function MenuDialog:onChangeContextStatus(args, position)
     settings.with_context = position == 2
 end
 
+function MenuDialog:onChangeMarkWordsStatus(args, position)
+    settings.mark_words = position == 2
+end
+
 function MenuDialog:onChangeEnableStatus(args, position)
     settings.enabled = position == 2
 end
@@ -471,6 +507,8 @@ function MenuDialog:onConfigChoose(values, name, event, args, position)
                 self:onChangeEnableStatus(args, position)
             elseif event == "ChangeContextStatus" then
                 self:onChangeContextStatus(args, position)
+            elseif event == "ChangeMarkWordsStatus" then
+                self:onChangeMarkWordsStatus(args, position)
             end
         end
         UIManager:setDirty(nil, "ui")
@@ -1963,6 +2001,19 @@ function VocabBuilder:init()
     self.ui.menu:registerToMainMenu(self)
     self:registerDictButtons()
     self:onDispatcherRegisterActions()
+    if self.ui.rolling then
+        self.word_marker = WordMarker:new{
+            ui = self.ui,
+            is_enabled_func = function() return settings.mark_words end,
+        }
+        self.ui.view:registerViewModule("word_marker", self.word_marker)
+    end
+end
+
+function VocabBuilder:onCloseDocument()
+    if self.word_marker then
+        self.word_marker:stop()
+    end
 end
 
 function VocabBuilder:addToMainMenu(menu_items)
