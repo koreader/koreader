@@ -675,8 +675,14 @@ function ReaderKeySelection:moveHighlightIndicator(args)
         end
     end
 
-    if moved and self._start_indicator_highlight then
-        self.ui.highlight:onHoldPan(nil, self:_createHighlightGesture("hold_pan"))
+    if self._start_indicator_highlight then
+        local selected_text = self.ui.highlight.selected_text
+        if moved then
+            self.ui.highlight:onHoldPan(nil, self:_createHighlightGesture("hold_pan"))
+        elseif selected_text and selected_text.pos0 then
+            -- Looking for a word to move to has replaced the selection drawn by crengine: restore it.
+            self.ui.document:getTextFromXPointers(selected_text.pos0, selected_text.pos1, true)
+        end
     end
     return true
 end
